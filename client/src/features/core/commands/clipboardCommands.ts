@@ -220,6 +220,7 @@ export const clipboardCommands: UICommand[] = [
     description: "Создать зависимый клон ноды (alt+d)",
     shortcuts: ["alt+d"],
     execute: async (e) => {
+      if (core.mode.textEditing) return;
       Tools.stopEvent(e);
       const nodes = Array.from(core.selectManager.selectedNodes.values());
 

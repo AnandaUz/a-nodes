@@ -65,7 +65,7 @@ export class ViewportCuller {
 
     const keepRect = this.getVisibleWorldRect(this.hysteresisMargin);
 
-    core.nodeManager.nodes.forEach((node) => {
+    const processNode = (node: LNode) => {
       if (node.hidden || node.inTrash) return;
 
       const isCandidateVisible = visibleNodes.has(node);
@@ -98,7 +98,10 @@ export class ViewportCuller {
           }
         }
       }
-    });
+    };
+
+    core.nodeManager.nodes.forEach(processNode);
+    core.nodeManager.virtualNodes.forEach(processNode);
   }
 
   destroy(): void {

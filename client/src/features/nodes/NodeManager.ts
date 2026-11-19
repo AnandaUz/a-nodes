@@ -31,6 +31,7 @@ import { calculateMaxLID, reassignNodeLID } from "./nodeLIDManager";
 
 export class NodeManager {
   nodes = new Set<LNode>();
+  virtualNodes = new Set<LNode>();
   nodesByLID = new Map<number, LNode>();
   nodesById = new Map<string, LNode>();
   private maxLID = 1;
@@ -39,6 +40,16 @@ export class NodeManager {
   spatialIndex = new SpatialIndex<LNode>();
   pageNode: LNode_Page | undefined;
   private unsubscribers: (() => void)[] = [];
+
+  registerVirtualNode(node: LNode): void {
+    this.virtualNodes.add(node);
+  }
+
+  unregisterVirtualNode(node: LNode): void {
+    this.virtualNodes.delete(node);
+    this.pendingUpdatedNodes.delete(node);
+    this.spatialIndex.remove(node);
+  }
 
   registerNode(node: LNode): void {
     this.nodes.add(node);
@@ -83,7 +94,7 @@ export class NodeManager {
     const batch = Array.from(this.pendingUpdatedNodes);
     this.pendingUpdatedNodes.clear();
     for (const node of batch) {
-      if (this.nodes.has(node)) {
+      if (this.nodes.has(node) || this.virtualNodes.has(node)) {
         this.spatialIndex.update(node);
       }
     }
@@ -94,7 +105,11 @@ export class NodeManager {
       node.frame?.parents?.forEach((p: any) => p.path?.remove?.());
       node.vNode?.remove();
     });
+    this.virtualNodes.forEach((node) => {
+      node.vNode?.remove();
+    });
     this.nodes.clear();
+    this.virtualNodes.clear();
     this.nodesByLID.clear();
     this.nodesById.clear();
     this.maxLID = 1;
@@ -177,8 +192,12 @@ export class NodeManager {
     this.rebuildSpatialIndex();
   }
 
-  applyDeltaSnapshot(snapshot: DeskSnapshot, dirtyNodes?: Set<LNode>): void {
-    diffDeskSnapshot(this, snapshot, { isDelta: true, dirtyNodes });
+  applyDeltaSnapshot(
+    snapshot: DeskSnapshot,
+    dirtyNodes?: Set<LNode>,
+    dirtyNodeIds?: Set<string>,
+  ): void {
+    diffDeskSnapshot(this, snapshot, { isDelta: true, dirtyNodes, dirtyNodeIds });
     this.rebuildSpatialIndex();
   }
 
@@ -430,14 +449,14 @@ export class NodeManager {
   }
 
   rebuildSpatialIndex(): void {
-    this.spatialIndex.load(this.nodes);
+    this.spatialIndex.load([...this.nodes, ...this.virtualNodes]);
   }
 
   ensureSpatialIndexSynced(): void {
     if (this.pendingUpdatedNodes.size > 0) {
       this.flushPendingUpdates();
     }
-    if (this.spatialIndex.size !== this.nodes.size) {
+    if (this.spatialIndex.size !== this.nodes.size + this.virtualNodes.size) {
       this.rebuildSpatialIndex();
     }
   }

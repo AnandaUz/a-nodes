@@ -131,18 +131,31 @@ export interface INodeDB {
   isLockedInOutFrame?: boolean | undefined;
   outFrameLID?: number | undefined;
 }
-const START_DATE = new Date("2026-10-13T00:00:00.000Z");
+const START_DATE_UTC_MS = Date.UTC(2020, 0, 1);
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 const daysFromStartDay = {
   getDate(days: number | undefined): Date | null {
-    if (days === undefined) return null;
-    return new Date(START_DATE.getTime() + days * 24 * 60 * 60 * 1000);
+    if (days === undefined || days <= 0) return null;
+    const utcDate = new Date(START_DATE_UTC_MS + (days - 1) * MS_PER_DAY);
+    return new Date(
+      utcDate.getUTCFullYear(),
+      utcDate.getUTCMonth(),
+      utcDate.getUTCDate(),
+    );
   },
   getDays(date: Date | undefined | null): number | undefined {
-    if (date === null || date === undefined) return undefined;
-    return Math.ceil(
-      (date.getTime() - START_DATE.getTime()) / (24 * 60 * 60 * 1000),
+    if (date === null || date === undefined || Number.isNaN(date.getTime())) {
+      return undefined;
+    }
+    const targetUtcMs = Date.UTC(
+      date.getFullYear(),
+      date.getMonth(),
+      date.getDate(),
     );
+    const diff = targetUtcMs - START_DATE_UTC_MS;
+    if (diff < 0) return undefined;
+    return Math.floor(diff / MS_PER_DAY) + 1;
   },
 };
 
@@ -175,10 +188,10 @@ class TPackedData<T> {
     let offset = 0;
     let ff = false;
     this.fields.forEach((f) => {
-      const mask = (1 << f.bits) - 1;
+      const mask = ((1 << f.bits) - 1) >>> 0;
       const rawVal = f.get(obj);
       if (rawVal !== undefined && rawVal !== null) {
-        const val = Number(rawVal) & mask;
+        const val = (Number(rawVal) & mask) >>> 0;
         if (val > 0) {
           result = (result | (val << offset)) >>> 0;
           ff = true;
@@ -186,7 +199,7 @@ class TPackedData<T> {
       }
       offset += f.bits;
     });
-    return ff ? result : null;
+    return ff ? result >>> 0 : null;
   }
 
   unpack(obj: T, packed: number | null | undefined): void {
@@ -194,7 +207,7 @@ class TPackedData<T> {
     const unsignedPacked = packed >>> 0;
     let offset = 0;
     this.fields.forEach((f) => {
-      const mask = (1 << f.bits) - 1;
+      const mask = ((1 << f.bits) - 1) >>> 0;
       const val = (unsignedPacked >>> offset) & mask;
       if (val > 0 || f.bits === 1) {
         f.set(obj, val);
@@ -412,7 +425,6 @@ export function toDB(node: ILNode): INodeDB {
   return res;
 }
 export function fromDB(db: INodeDB, node: ILNode) {
-  console.log("[DEBUG fromDB]", { db_id: db._id, db_T: db.T, db_type: (db as any).type, node_class: node.constructor?.name, node_type_before: node.type });
   node._id = db._id ?? "";
   node.userId = db.UI ?? (db as any).userId;
   node.pageId = db.pI ?? (db as any).pageId;
@@ -422,6 +434,21 @@ export function fromDB(db: INodeDB, node: ILNode) {
   node.x = db.x ?? 0;
   node.y = db.y ?? 0;
   node.title = db.t ?? (db as any).title;
+
+  // сброс полей перед распаковкой
+  if (node.repeatMode) {
+    node.repeatMode.mode = 0;
+    node.repeatMode.date = null;
+  }
+  if (node.frame) {
+    node.frame.isFrame = false;
+  }
+  node.hiddenBD = false;
+  if (node.clones) {
+    node.clones.sourceNodeId = undefined;
+    node.clones.mainNodeLID = undefined;
+  }
+
   // this.ok = db.ok;
   // распаковываем list
   if (node.list) {
@@ -447,10 +474,14 @@ export function fromDB(db: INodeDB, node: ILNode) {
     node.exData = undefined;
   }
   // распаковываем разные переменные
-  blockS.unpack(node, db.s);
+  if (db.s !== undefined && db.s !== null) {
+    blockS.unpack(node, db.s);
+  }
 
   // распаковываем TClones
-  blockA.unpack(node, db.A);
+  if (db.A !== undefined && db.A !== null) {
+    blockA.unpack(node, db.A);
+  }
   if (db.c && node.clones) {
     node.clones.sourceNodeId = String(db.c);
   }
@@ -466,7 +497,9 @@ export function fromDB(db: INodeDB, node: ILNode) {
   }
 
   // распаковываем repeatMode и разные дат
-  blockD.unpack(node, db.D);
+  if (db.D !== undefined && db.D !== null) {
+    blockD.unpack(node, db.D);
+  }
   // родители фреймов
   if (node.frame) {
     node.frame.parentsLID = db.f ? [...db.f] : [];

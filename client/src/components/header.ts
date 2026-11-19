@@ -9,12 +9,20 @@ export function renderHeader(): void {
 
   const isAuth = !!getToken();
   const user = getUser();
+  const path = window.location.pathname;
+  const isAuthPage = path === "/welcome" || path === "/register";
 
   header.innerHTML = `
     <nav>
+      ${
+        isAuth && !isAuthPage
+          ? `
       <div class="main-menu-bl">
         <c-main-menu></c-main-menu>
       </div>
+      `
+          : ""
+      }
       
       ${
         isAuth

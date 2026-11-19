@@ -3,7 +3,7 @@ import { core } from "./core";
 import { editorCommands } from "./commands/editorCommands";
 import { clipboardCommands } from "./commands/clipboardCommands";
 import { nodeCreationCommands, nodeActionCommands } from "./commands/nodeCommands";
-import { transformCommands } from "./commands/transformCommands";
+import { transformCommands, clearLastHiddenNodes } from "./commands/transformCommands";
 
 export type { UICommand };
 
@@ -58,7 +58,7 @@ function getShortcutMap(): Map<string, UICommand> {
     for (const cmd of getFlatCommands()) {
       if (!cmd.shortcuts) continue;
       for (const sc of cmd.shortcuts) {
-        const normalized = sc.toLowerCase().replace(/\bcmd\+/g, "ctrl+");
+        const normalized = sc.toLowerCase().replace(/\b(cmd|meta)\+/g, "ctrl+");
         shortcutMap.set(normalized, cmd);
       }
     }
@@ -74,6 +74,7 @@ export function resetCommands(): void {
     commandsAbortController.abort();
     commandsAbortController = null;
   }
+  clearLastHiddenNodes();
   isCommandsInited = false;
   shortcutMap = null;
   flatCommands = null;
@@ -96,6 +97,10 @@ export function initCommands(signal?: AbortSignal): () => void {
   window.addEventListener(
     "keydown",
     (e) => {
+      const path = window.location.pathname;
+      const isDeskRoute = path.startsWith("/desk/") || path === "/";
+      if (!isDeskRoute || !core.desk || !core.nodeManager) return;
+
       const key = e.code
         .replace("Key", "") // "KeyN" → "N"
         .replace("Digit", "") // "Digit1" → "1"
@@ -116,18 +121,26 @@ export function initCommands(signal?: AbortSignal): () => void {
       if (!cmd || !cmd.execute) return;
 
       const activeEl = document.activeElement as HTMLElement | null;
+      const isNodeTitleEditor = Boolean(
+        activeEl &&
+          activeEl.closest(".el-title") &&
+          (activeEl.isContentEditable ||
+            activeEl.closest("[contenteditable='true']")),
+      );
       const isFormInput = Boolean(
         activeEl &&
-          (activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA"),
+          !isNodeTitleEditor &&
+          (activeEl.tagName === "INPUT" ||
+            activeEl.tagName === "TEXTAREA" ||
+            activeEl.isContentEditable ||
+            activeEl.closest("input, textarea, [contenteditable='true']")),
       );
       if (isFormInput) return;
 
+      const isEditing = Boolean(core.mode.textEditing || isNodeTitleEditor);
+
       const when = cmd.when || "canvas";
       if (when !== "always") {
-        const isEditing = Boolean(
-          core.mode.textEditing || activeEl?.isContentEditable,
-        );
-
         if (when === "canvas" && isEditing) return;
         if (when === "editing" && !isEditing) return;
       }

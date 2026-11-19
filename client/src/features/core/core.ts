@@ -168,9 +168,9 @@ export class Core {
     resetCommands();
     this.history.clear();
     this.store.clear();
+    this.serverPersistence?.unmount();
     this.nodeManager.unmount();
     this.nodeRenderer.unmount();
-    this.serverPersistence.unmount();
     this.desk.unmount();
     if (this.selectManager) {
       this.selectManager.unmount();

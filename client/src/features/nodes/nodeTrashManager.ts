@@ -179,6 +179,7 @@ export function removeAllClones(manager: NodeManager, node: LNode): void {
 }
 
 export function hardDeleteNode(manager: NodeManager, node: LNode): void {
+  if (node.isLockedInOutFrame) return;
   const parent = node.list?.parentNode;
   const mainParent = node.list?.mainParent;
 

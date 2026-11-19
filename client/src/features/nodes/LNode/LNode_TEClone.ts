@@ -121,18 +121,24 @@ export class LNode_TEClone extends LNode_TextEdit {
   getVNodeType() {
     return VTextEditClone;
   }
+  override turnOn_EditTitleMode() {
+    if (this.isLockedInOutFrame || !this.clones.sourceNode) return;
+    super.turnOn_EditTitleMode();
+  }
   turnOff_EditTitleMode() {
+    if (!this.isEditMode) return;
     core.mode.textEditing = false;
     core.mode.textNode = false;
     this.isEditMode = false;
+    document.removeEventListener("keydown", this.turnOf_edit_byEsc);
 
     const vNode = this.vNode;
-    if (!vNode) return;
-    vNode.titleEl.contentEditable = "false";
+    if (vNode) {
+      vNode.body.classList.remove("is-editing");
+      vNode.titleEl.contentEditable = "false";
+    }
 
-    document.removeEventListener("keydown", this.turnOf_edit_byEsc);
-    if (!this.clones.sourceNode) {
-      core.nodeManager.hardDeleteNode(this);
+    if (this.isLockedInOutFrame || !this.clones.sourceNode) {
       return;
     }
     const sourceNode = this.clones.sourceNode as LNode_TextEdit;

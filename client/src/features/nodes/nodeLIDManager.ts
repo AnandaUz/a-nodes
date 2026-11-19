@@ -46,25 +46,69 @@ export function reassignNodeLID(
   const oldLID = node.lID;
   if (oldLID === newLID) return;
 
-  if (oldLID && nodesByLID.get(oldLID) === node) {
-    nodesByLID.delete(oldLID);
+  // Проверяем, остаётся ли oldLID у другой реальной ноды (ситуация коллизии lID)
+  let remainingOwner: LNode | undefined;
+  if (oldLID) {
+    for (const other of nodes) {
+      if (other === node || other.isLockedInOutFrame) continue;
+      if (other.lID === oldLID) {
+        remainingOwner = other;
+        break;
+      }
+    }
+  }
+
+  if (oldLID) {
+    if (remainingOwner) {
+      nodesByLID.set(oldLID, remainingOwner);
+    } else if (nodesByLID.get(oldLID) === node) {
+      nodesByLID.delete(oldLID);
+    }
   }
   node.lID = newLID;
   nodesByLID.set(newLID, node);
   getMaxLID();
 
-  // Каскадное обновление детей в списке
+  // Каскадное обновление прямых детей этой ноды в списке
   node.list.children?.forEach((child) => {
-    if (child.list) {
+    if (child.list && !child.isLockedInOutFrame) {
       child.list.parentLID = newLID;
       child.save();
     }
   });
 
-  // Каскадное обновление связанных фреймов и клонов по всей доске
+  // Каскадное обновление прямых дочерних фреймов и клонов этой ноды
   if (oldLID) {
+    node.frame?.children?.forEach((chFrame) => {
+      if (
+        !chFrame.isLockedInOutFrame &&
+        chFrame.frame &&
+        Array.isArray(chFrame.frame.parentsLID) &&
+        chFrame.frame.parentsLID.includes(oldLID)
+      ) {
+        chFrame.frame.parentsLID = chFrame.frame.parentsLID.map((id: number) =>
+          id === oldLID ? newLID : id,
+        );
+        chFrame.save();
+      }
+    });
+
+    node.clones?.nodes?.forEach((clone) => {
+      if (
+        !clone.isLockedInOutFrame &&
+        clone.clones &&
+        clone.clones.mainNode === node
+      ) {
+        clone.clones.mainNodeLID = newLID;
+        clone.save();
+      }
+    });
+  }
+
+  // Глобальный проход по старому oldLID выполняется только если нет коллизии (oldLID не остался у выжившей ноды)
+  if (oldLID && !remainingOwner) {
     for (const other of nodes) {
-      if (other === node) continue;
+      if (other === node || other.isLockedInOutFrame) continue;
       let changed = false;
 
       const frame = other.frame;

@@ -38,8 +38,7 @@ export class LNode_Page extends LNode_TextEdit {
       outNode.list._parentNode = null;
       outNode.list.children?.clear();
       outNode.vNode?.remove();
-      core.nodeManager?.nodes.delete(outNode);
-      core.nodeManager?.spatialIndex.remove(outNode);
+      core.nodeManager?.unregisterVirtualNode(outNode);
     }
     this.renderedOutNodes.clear();
     this.list.children?.clear();
@@ -120,8 +119,7 @@ export class LNode_Page extends LNode_TextEdit {
         let childNode = this.renderedOutNodes.get(itemKey);
         if (childNode && childNode.type !== targetType) {
           childNode.vNode?.remove();
-          core.nodeManager.nodes.delete(childNode);
-          core.nodeManager.spatialIndex.remove(childNode);
+          core.nodeManager.unregisterVirtualNode(childNode);
           this.renderedOutNodes.delete(itemKey);
           childNode = undefined;
         }
@@ -129,7 +127,7 @@ export class LNode_Page extends LNode_TextEdit {
         if (!childNode) {
           childNode = core.nodeManager.addNode(targetType);
           if (childNode) {
-            core.nodeManager.nodes.add(childNode);
+            core.nodeManager.registerVirtualNode(childNode);
             core.nodeRenderer.createVNode(childNode);
             this.renderedOutNodes.set(itemKey, childNode);
           }
@@ -149,6 +147,13 @@ export class LNode_Page extends LNode_TextEdit {
           },
           childNode,
         );
+
+        if (targetType === NODE_TYPES.TEXT_EDIT_CLONE.id && item.c && !childNode.title) {
+          const srcNode = core.nodeManager.getNodeById(item.c);
+          if (srcNode?.title) {
+            childNode.title = srcNode.title;
+          }
+        }
 
         childNode.isLockedInOutFrame = true;
         childNode.outFrameLID = frameData.lID;
@@ -192,8 +197,7 @@ export class LNode_Page extends LNode_TextEdit {
         oldNode.list._parentNode = null;
         oldNode.list.children?.clear();
         oldNode.vNode?.remove();
-        core.nodeManager.nodes.delete(oldNode);
-        core.nodeManager.spatialIndex.remove(oldNode);
+        core.nodeManager.unregisterVirtualNode(oldNode);
         this.renderedOutNodes.delete(key);
       }
     }
@@ -207,6 +211,11 @@ export class LNode_Page extends LNode_TextEdit {
       this.frame.initBtns();
       this.frame.setBtnsState();
       this.list.setPositionForChildren();
+      for (const [, outNode] of this.renderedOutNodes) {
+        if (core.nodeManager.virtualNodes.has(outNode)) {
+          core.nodeManager.spatialIndex.update(outNode);
+        }
+      }
       this.vNode?.renderSVG();
     } else {
       if (this.frame.isFrame || this.vNode?.isFrameMode) {

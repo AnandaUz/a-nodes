@@ -216,6 +216,7 @@ export const deleteNodeController = async (req: Request, res: Response) => {
             type: "nodes_updated",
             senderId,
             serverTime,
+            deletedIds: validIds,
           },
           senderId,
         );
@@ -249,6 +250,7 @@ export const deleteNodeController = async (req: Request, res: Response) => {
             type: "nodes_updated",
             senderId,
             serverTime: nowIso,
+            deletedIds: [id],
           },
           senderId,
         );

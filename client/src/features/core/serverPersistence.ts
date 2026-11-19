@@ -6,6 +6,7 @@ import { toDB, type INodeDB } from "@shared/types/INodeDB";
 import type { DeskSnapshot } from "./interfaces";
 import { areSnapshotsEqual } from "@/features/nodes/snapshotUtils";
 import { getToken } from "@services/auth.service";
+import { breadcrumbsService } from "@/features/breadcrumbs/breadcrumbsService";
 import {
   deskSnapshotStore,
   getPendingMutations,
@@ -25,6 +26,9 @@ export class ServerPersistence {
   private dirtyNodes: Set<LNode> = new Set();
   private restoredDirtyNodes: Map<string, INodeDB> = new Map();
   private pendingDeleteIds: Set<string> = new Set();
+  private inFlightDirtyNodes: Map<LNode, INodeDB> = new Map();
+  private inFlightRestoredNodes: Map<string, INodeDB> = new Map();
+  private inFlightDeleteIds: Set<string> = new Set();
   private pendingCreateCallbacks: Map<LNode, (id: string) => void> = new Map();
 
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -32,6 +36,7 @@ export class ServerPersistence {
   private unsubscribers: Array<() => void> = [];
   private isSaving = false;
   private isUnmounted = false;
+  private isFlushingUnmount = false;
 
   private eventSource: EventSource | null = null;
   private lastServerTime: string | null = null;
@@ -77,26 +82,34 @@ export class ServerPersistence {
         }
       }
 
-      if (cached && Array.isArray(cached.nodes) && cached.nodes.length > 0) {
-        if (pending) {
-          const mergedMap = new Map<string, INodeDB>();
-          for (const n of cached.nodes) {
-            if (n._id && this.pendingDeleteIds.has(n._id)) continue;
-            const key = n._id || String(n.s ?? "");
-            if (key) mergedMap.set(key, n);
-          }
-          for (const [key, n] of this.restoredDirtyNodes) {
-            if (n.inTrash || (n._id && this.pendingDeleteIds.has(n._id))) {
-              mergedMap.delete(key);
-            } else {
-              mergedMap.set(key, n);
-            }
-          }
-          cached.nodes = Array.from(mergedMap.values());
+      const mergedMap = new Map<string, INodeDB>();
+      if (cached && Array.isArray(cached.nodes)) {
+        for (const n of cached.nodes) {
+          if (n._id && this.pendingDeleteIds.has(n._id)) continue;
+          const key = n._id || String(n.s ?? "");
+          if (key) mergedMap.set(key, n);
         }
+      }
+      if (pending) {
+        for (const [key, n] of this.restoredDirtyNodes) {
+          if (n.inTrash || (n._id && this.pendingDeleteIds.has(n._id))) {
+            mergedMap.delete(key);
+          } else {
+            mergedMap.set(key, n);
+          }
+        }
+      }
+
+      const mergedNodes = Array.from(mergedMap.values());
+      if (mergedNodes.length > 0 || (cached && cached.pageNode)) {
+        const effectiveCached: DeskSnapshot = {
+          nodes: mergedNodes,
+          pageNode: cached?.pageNode ?? null,
+          ...(cached?.breadcrumbs ? { breadcrumbs: cached.breadcrumbs } : {}),
+        };
         hasCache = true;
-        cachedSnapshot = cached;
-        core.store.emit(EVENTS.server.loaded, cached);
+        cachedSnapshot = effectiveCached;
+        core.store.emit(EVENTS.server.loaded, effectiveCached);
       }
     } catch (e) {
       console.warn("[ServerPersistence] Ошибка чтения кэша:", e);
@@ -117,7 +130,7 @@ export class ServerPersistence {
     this.initSSE();
   }
 
-  private hasPendingMutations(): boolean {
+  private hasQueuedMutations(): boolean {
     return (
       this.dirtyNodes.size > 0 ||
       this.restoredDirtyNodes.size > 0 ||
@@ -125,24 +138,92 @@ export class ServerPersistence {
     );
   }
 
+  private hasInFlightMutations(): boolean {
+    return (
+      this.inFlightDirtyNodes.size > 0 ||
+      this.inFlightRestoredNodes.size > 0 ||
+      this.inFlightDeleteIds.size > 0
+    );
+  }
+
+  private hasPendingMutations(): boolean {
+    return this.hasQueuedMutations() || this.hasInFlightMutations();
+  }
+
+  private isPendingOrInFlightDelete(id?: string): boolean {
+    return Boolean(
+      id && (this.pendingDeleteIds.has(id) || this.inFlightDeleteIds.has(id)),
+    );
+  }
+
+  private getProtectedDirtySet(): { nodes: Set<LNode>; ids: Set<string> } {
+    const nodes = new Set<LNode>();
+    const ids = new Set<string>();
+    for (const node of this.dirtyNodes) {
+      nodes.add(node);
+      if (node._id) ids.add(node._id);
+    }
+    for (const [node, db] of this.inFlightDirtyNodes) {
+      nodes.add(node);
+      if (node._id) ids.add(node._id);
+      if (db._id) ids.add(db._id);
+    }
+    for (const db of this.restoredDirtyNodes.values()) {
+      if (db._id) ids.add(db._id);
+    }
+    for (const db of this.inFlightRestoredNodes.values()) {
+      if (db._id) ids.add(db._id);
+    }
+    return { nodes, ids };
+  }
+
+  private collectAllPendingSnapshot(): {
+    nodes: INodeDB[];
+    deleteIds: string[];
+  } {
+    const deleteIds = new Set<string>([
+      ...this.inFlightDeleteIds,
+      ...this.pendingDeleteIds,
+    ]);
+    const nodesMap = new Map<string, INodeDB>();
+    const put = (db: INodeDB, fallbackKey = "") => {
+      if (db._id && deleteIds.has(db._id)) return;
+      const key = db._id || fallbackKey || String(db.s ?? "");
+      if (key) nodesMap.set(key, db);
+    };
+
+    for (const [key, db] of this.inFlightRestoredNodes) {
+      put(db, key);
+    }
+    for (const [, db] of this.inFlightDirtyNodes) {
+      put(db);
+    }
+    for (const [key, db] of this.restoredDirtyNodes) {
+      put(db, key);
+    }
+    for (const node of this.dirtyNodes) {
+      if (node._id !== "") {
+        const db = toDB(node);
+        if (db._id) deleteIds.delete(db._id);
+        put(db, String(node.lID || ""));
+      }
+    }
+
+    return {
+      nodes: Array.from(nodesMap.values()),
+      deleteIds: Array.from(deleteIds),
+    };
+  }
+
   private persistPendingMutations(): void {
     try {
-      const nodesMap = new Map<string, INodeDB>(this.restoredDirtyNodes);
-      for (const node of this.dirtyNodes) {
-        if (node._id !== "") {
-          const dbNode = toDB(node);
-          const key = dbNode._id || String(node.lID || dbNode.s || "");
-          if (key) nodesMap.set(key, dbNode);
-        }
-      }
-      const nodes = Array.from(nodesMap.values());
-      const deleteIds = Array.from(this.pendingDeleteIds);
+      const { nodes, deleteIds } = this.collectAllPendingSnapshot();
       void savePendingMutations(this.opts.deskId, nodes, deleteIds);
     } catch {}
   }
 
   private async load(cachedSnapshot?: DeskSnapshot | null): Promise<void> {
-    if (this.hasPendingMutations()) {
+    if (this.hasQueuedMutations()) {
       await this.save();
     }
     if (this.isUnmounted || core.serverPersistence !== this) return;
@@ -154,7 +235,7 @@ export class ServerPersistence {
         this.lastServerTime = response.serverTime;
       }
       const nodes = (response.nodes || []).filter(
-        (n: { _id?: string }) => !n._id || !this.pendingDeleteIds.has(n._id),
+        (n: { _id?: string }) => !this.isPendingOrInFlightDelete(n._id),
       );
       const freshSnapshot: DeskSnapshot = {
         nodes,
@@ -173,7 +254,13 @@ export class ServerPersistence {
       if (!this.hasPendingMutations()) {
         core.store.emit(EVENTS.server.loaded, freshSnapshot);
       } else if (core.nodeManager) {
-        core.nodeManager.applyDeltaSnapshot(freshSnapshot, this.dirtyNodes);
+        const { nodes: protectedNodes, ids: protectedIds } =
+          this.getProtectedDirtySet();
+        core.nodeManager.applyDeltaSnapshot(
+          freshSnapshot,
+          protectedNodes,
+          protectedIds,
+        );
         this.cacheCurrentNodes();
       }
     }
@@ -213,31 +300,62 @@ export class ServerPersistence {
       this.scheduleSave();
     }
   }
-  private async save(): Promise<void> {
-    if (this.isUnmounted || core.serverPersistence !== this) {
+  private async save(allowWhenUnmounted = false): Promise<void> {
+    if (
+      !allowWhenUnmounted &&
+      (this.isUnmounted || core.serverPersistence !== this)
+    ) {
       return;
     }
-    if (this.isSaving || !this.hasPendingMutations()) {
+    if (this.isSaving || !this.hasQueuedMutations()) {
       return;
     }
     this.isSaving = true;
 
-    const restoredList = Array.from(this.restoredDirtyNodes.values());
     const dirtyList = Array.from(this.dirtyNodes).filter((n) => n._id !== "");
-    const snapshot = [...restoredList, ...dirtyList.map((node) => toDB(node))];
+    const liveDirtyIds = new Set(
+      dirtyList.map((n) => n._id).filter((id): id is string => Boolean(id)),
+    );
+    const restoredEntries = Array.from(this.restoredDirtyNodes.entries()).filter(
+      ([, db]) => !db._id || !liveDirtyIds.has(db._id),
+    );
+    const restoredList = restoredEntries.map(([, db]) => db);
+    const dirtySnapshots = dirtyList.map((node) => ({
+      node,
+      db: toDB(node),
+    }));
+    const snapshot = [...restoredList, ...dirtySnapshots.map((item) => item.db)];
     const deleteIds = Array.from(this.pendingDeleteIds);
+
+    this.inFlightRestoredNodes.clear();
+    for (const [key, db] of restoredEntries) {
+      this.inFlightRestoredNodes.set(key, db);
+    }
+    this.inFlightDirtyNodes.clear();
+    for (const { node, db } of dirtySnapshots) {
+      this.inFlightDirtyNodes.set(node, db);
+    }
+    this.inFlightDeleteIds.clear();
+    for (const id of deleteIds) {
+      this.inFlightDeleteIds.add(id);
+    }
 
     this.restoredDirtyNodes.clear();
     this.dirtyNodes.clear();
     this.pendingDeleteIds.clear();
 
+    let hasChanges = false;
     try {
-      let hasChanges = false;
-
       if (snapshot.length > 0) {
         try {
           const ids = await api.saveNodes(snapshot);
-          if (Array.isArray(ids)) {
+          this.inFlightRestoredNodes.clear();
+          this.inFlightDirtyNodes.clear();
+          if (
+            Array.isArray(ids) &&
+            !this.isUnmounted &&
+            core.serverPersistence === this
+          ) {
             const offset = restoredList.length;
             dirtyList.forEach((node, index) => {
               const savedId = ids[offset + index];
@@ -253,12 +371,35 @@ export class ServerPersistence {
           }
           hasChanges = true;
         } catch (err) {
-          // при ошибке возвращаем ноды обратно в dirty
-          restoredList.forEach((n) => {
-            const key = n._id || String(n.s ?? "");
-            if (key) this.restoredDirtyNodes.set(key, n);
+          this.inFlightRestoredNodes.clear();
+          this.inFlightDirtyNodes.clear();
+          // при ошибке возвращаем ноды обратно в очередь, не воскрешая удалённые
+          const currentLiveIds = new Set(
+            Array.from(this.dirtyNodes)
+              .map((n) => n._id)
+              .filter((id): id is string => Boolean(id)),
+          );
+          dirtySnapshots.forEach(({ node, db }) => {
+            const id = db._id || node._id;
+            if (id && this.isPendingOrInFlightDelete(id)) return;
+            if (this.isUnmounted) {
+              const key = id || String(db.s ?? "");
+              if (key && !this.restoredDirtyNodes.has(key)) {
+                this.restoredDirtyNodes.set(key, db);
+              }
+            } else {
+              this.dirtyNodes.add(node);
+              if (id) currentLiveIds.add(id);
+            }
           });
-          dirtyList.forEach((n) => this.dirtyNodes.add(n));
+          restoredList.forEach((n) => {
+            if (n._id && this.isPendingOrInFlightDelete(n._id)) return;
+            if (n._id && currentLiveIds.has(n._id)) return;
+            const key = n._id || String(n.s ?? "");
+            if (key && !this.restoredDirtyNodes.has(key)) {
+              this.restoredDirtyNodes.set(key, n);
+            }
+          });
           console.warn("[ServerPersistence] Ошибка сохранения:", err);
         }
       }
@@ -266,9 +407,20 @@ export class ServerPersistence {
       if (deleteIds.length > 0) {
         try {
           await api.deleteNodesBatch(deleteIds);
+          this.inFlightDeleteIds.clear();
           hasChanges = true;
         } catch (err) {
-          deleteIds.forEach((id) => this.pendingDeleteIds.add(id));
+          this.inFlightDeleteIds.clear();
+          const reEditedIds = new Set(
+            Array.from(this.dirtyNodes)
+              .map((n) => n._id)
+              .filter((id): id is string => Boolean(id)),
+          );
+          deleteIds.forEach((id) => {
+            if (!reEditedIds.has(id) && !this.restoredDirtyNodes.has(id)) {
+              this.pendingDeleteIds.add(id);
+            }
+          });
           console.warn("[ServerPersistence] Ошибка пакетного удаления нод:", err);
         }
       }
@@ -277,10 +429,22 @@ export class ServerPersistence {
         this.cacheCurrentNodes();
       }
     } finally {
+      this.inFlightRestoredNodes.clear();
+      this.inFlightDirtyNodes.clear();
+      this.inFlightDeleteIds.clear();
       this.persistPendingMutations();
       this.isSaving = false;
-      if (!this.isUnmounted && core.serverPersistence === this && this.hasPendingMutations()) {
+      if (
+        !this.isUnmounted &&
+        core.serverPersistence === this &&
+        this.hasQueuedMutations()
+      ) {
         this.scheduleSave();
+      } else if (this.isFlushingUnmount && this.hasQueuedMutations()) {
+        this.isFlushingUnmount = false;
+        if (hasChanges) {
+          void this.save(true);
+        }
       }
     }
   }
@@ -292,7 +456,7 @@ export class ServerPersistence {
     queueMicrotask(() => {
       this.isScheduleMicrotaskQueued = false;
       if (this.isUnmounted || core.serverPersistence !== this) return;
-      if (!this.hasPendingMutations()) return;
+      if (!this.hasQueuedMutations()) return;
       if (this.debounceTimer !== null) clearTimeout(this.debounceTimer);
       this.debounceTimer = setTimeout(() => {
         if (this.isUnmounted || core.serverPersistence !== this) return;
@@ -302,20 +466,14 @@ export class ServerPersistence {
     });
   }
 
-  /** Синхронный сброс грязных нод через sendBeacon (при закрытии/перезагрузке вкладки) */
+  /** Синхронный сброс грязных нод через keepalive/sendBeacon (при закрытии/перезагрузке вкладки) */
   private flushSync(): void {
-    if (!this.hasPendingMutations()) return;
+    const { nodes: snapshot, deleteIds } = this.collectAllPendingSnapshot();
+    if (snapshot.length === 0 && deleteIds.length === 0) return;
 
     const token =
-      (document.cookie.match(/token=([^;]+)/) || [])[1] || getToken();
+      (document.cookie.match(/(?:^|;\s*)token=([^;]+)/) || [])[1] || getToken();
     const API_URL = import.meta.env.VITE_API_URL;
-
-    const snapshot = [
-      ...Array.from(this.restoredDirtyNodes.values()),
-      ...Array.from(this.dirtyNodes)
-        .filter((n) => n._id !== "")
-        .map((node) => toDB(node)),
-    ];
 
     if (snapshot.length > 0) {
       const prepared = snapshot.map((node) =>
@@ -330,36 +488,38 @@ export class ServerPersistence {
 
       if (token) {
         // sendBeacon не поддерживает заголовки, используем keepalive fetch
-        fetch(`${API_URL}/nodes/saveNodes`, {
-          method: "PUT",
+        try {
+          fetch(`${API_URL}/nodes/saveNodes`, {
+            method: "PUT",
+            keepalive: true,
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${token}`,
+              "X-Client-Id": api.clientId,
+            },
+            body: JSON.stringify({ nodes: prepared }),
+          }).catch(() => {});
+        } catch {}
+      } else {
+        try {
+          navigator.sendBeacon(`${API_URL}/nodes/saveNodes`, blob);
+        } catch {}
+      }
+    }
+
+    if (deleteIds.length > 0 && token) {
+      try {
+        fetch(`${API_URL}/nodes`, {
+          method: "DELETE",
           keepalive: true,
           headers: {
             "Content-Type": "application/json",
             Authorization: `Bearer ${token}`,
             "X-Client-Id": api.clientId,
           },
-          body: JSON.stringify({ nodes: prepared }),
-        });
-      } else {
-        navigator.sendBeacon(`${API_URL}/nodes/saveNodes`, blob);
-      }
-
-      this.dirtyNodes.clear();
-    }
-
-    if (this.pendingDeleteIds.size > 0 && token) {
-      const deleteIds = Array.from(this.pendingDeleteIds);
-      fetch(`${API_URL}/nodes`, {
-        method: "DELETE",
-        keepalive: true,
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-          "X-Client-Id": api.clientId,
-        },
-        body: JSON.stringify({ ids: deleteIds }),
-      });
-      this.pendingDeleteIds.clear();
+          body: JSON.stringify({ ids: deleteIds }),
+        }).catch(() => {});
+      } catch {}
     }
   }
 
@@ -368,10 +528,20 @@ export class ServerPersistence {
       if (this.isUnmounted || core.serverPersistence !== this) return;
       if (!core.nodeManager?.nodes) return;
       const nodes = Array.from(core.nodeManager.nodes.values())
-        .filter((n) => !n.inTrash && (!n._id || !this.pendingDeleteIds.has(n._id)))
+        .filter(
+          (n) =>
+            !n.inTrash &&
+            !n.isLockedInOutFrame &&
+            !this.isPendingOrInFlightDelete(n._id),
+        )
         .map((n) => toDB(n));
       const pageNode = core.nodeManager.pageNode ? toDB(core.nodeManager.pageNode) : null;
-      void deskSnapshotStore.setSnapshot(this.opts.deskId, { nodes, pageNode });
+      const breadcrumbs = breadcrumbsService.getItems();
+      void deskSnapshotStore.setSnapshot(this.opts.deskId, {
+        nodes,
+        pageNode,
+        ...(breadcrumbs.length > 0 ? { breadcrumbs } : {}),
+      });
     } catch {}
   }
 
@@ -434,7 +604,7 @@ export class ServerPersistence {
           }
 
           const deltaNodes = (response.nodes || []).filter(
-            (n: { _id?: string }) => !n._id || !this.pendingDeleteIds.has(n._id),
+            (n: { _id?: string }) => !this.isPendingOrInFlightDelete(n._id),
           );
           const deltaSnapshot: DeskSnapshot = {
             nodes: deltaNodes,
@@ -447,7 +617,13 @@ export class ServerPersistence {
             core.nodeManager &&
             (deltaSnapshot.nodes.length > 0 || deltaSnapshot.pageNode)
           ) {
-            core.nodeManager.applyDeltaSnapshot(deltaSnapshot, this.dirtyNodes);
+            const { nodes: protectedNodes, ids: protectedIds } =
+              this.getProtectedDirtySet();
+            core.nodeManager.applyDeltaSnapshot(
+              deltaSnapshot,
+              protectedNodes,
+              protectedIds,
+            );
           }
           this.cacheCurrentNodes();
         }
@@ -497,11 +673,24 @@ export class ServerPersistence {
   }
 
   unmount() {
-    this.isUnmounted = true;
     if (this.debounceTimer !== null) {
       clearTimeout(this.debounceTimer);
       this.debounceTimer = null;
     }
+
+    // Сохраняем актуальный кэш доски и фиксируем dirty-ноды в plain INodeDB-снимки до очистки NodeManager
+    this.cacheCurrentNodes();
+    for (const node of this.dirtyNodes) {
+      if (node._id !== "") {
+        const db = toDB(node);
+        const key = db._id || String(node.lID || db.s || "");
+        if (key) this.restoredDirtyNodes.set(key, db);
+      }
+    }
+    this.dirtyNodes.clear();
+    this.persistPendingMutations();
+
+    this.isUnmounted = true;
     this.closeSSE();
     this.unsubscribers.forEach((fn) => fn());
     this.unsubscribers = [];
@@ -512,6 +701,14 @@ export class ServerPersistence {
     }
     if (typeof document !== "undefined") {
       document.removeEventListener("visibilitychange", this.onVisibilityOrFocus);
+    }
+
+    if (this.hasQueuedMutations()) {
+      if (this.isSaving) {
+        this.isFlushingUnmount = true;
+      } else {
+        void this.save(true);
+      }
     }
   }
 }

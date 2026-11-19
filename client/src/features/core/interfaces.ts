@@ -8,7 +8,7 @@ export interface BreadcrumbItem {
 export interface DeskSnapshot {
   nodes: INodeDB[];
   pageNode: INodeDB | null;
-  breadcrumbs?: BreadcrumbItem[];
+  breadcrumbs?: BreadcrumbItem[] | undefined;
 }
 export interface Command {
   execute: () => void;

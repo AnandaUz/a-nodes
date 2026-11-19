@@ -8,6 +8,10 @@ import Tools from "../Tools";
 
 let lastHiddenNodes: LNode[] = [];
 
+export function clearLastHiddenNodes(): void {
+  lastHiddenNodes = [];
+}
+
 export const transformCommands: UICommand[] = [
   {
     label: "Трансформации",
@@ -16,9 +20,9 @@ export const transformCommands: UICommand[] = [
         label: "Сдвиг по Tab",
         description: "Сдвигает выделенную ноду вправо по сетке",
         shortcuts: ["tab"],
-        when: "always",
+        when: "canvas",
         execute: (e: KeyboardEvent) => {
-          if (core.mode.selectedVNodeCount !== 1) return;
+          if (core.mode.textEditing || core.mode.selectedVNodeCount !== 1) return;
           e.preventDefault();
           const node = core.selectManager.selectedNodes.values().next().value;
           if (!node) return;
@@ -53,9 +57,9 @@ export const transformCommands: UICommand[] = [
         label: "Обратный сдвиг по Tab",
         description: "Сдвигает выделенную ноду влево по сетке",
         shortcuts: ["shift+tab"],
-        when: "always",
+        when: "canvas",
         execute: (e: KeyboardEvent) => {
-          if (core.mode.selectedVNodeCount !== 1) return;
+          if (core.mode.textEditing || core.mode.selectedVNodeCount !== 1) return;
           e.preventDefault();
           const node = core.selectManager.selectedNodes.values().next().value;
           if (!node) return;

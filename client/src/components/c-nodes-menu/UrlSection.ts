@@ -1,6 +1,6 @@
 import { core } from "@/features/core/core";
 import { OptionsBlock } from "./MenuControls";
-import { updateSelectedNodesEx } from "./nodeMenuActions";
+import type { LNode } from "@/features/nodes/LNode/LNode";
 
 export class UrlSection {
   block: OptionsBlock;
@@ -10,6 +10,7 @@ export class UrlSection {
     this.block = new OptionsBlock(urlBlock);
 
     const url = container.querySelector(".url") as HTMLDivElement;
+    let activeNodes: LNode[] = [];
 
     this.block.setRender(() => {
       let isVisible = true;
@@ -29,7 +30,9 @@ export class UrlSection {
 
       if (isVisible) {
         this.block.show();
-        url.textContent = urlValue !== "--" ? urlValue : "";
+        if (document.activeElement !== url) {
+          url.textContent = urlValue !== "--" ? urlValue : "";
+        }
       } else {
         this.block.hide();
       }
@@ -37,16 +40,28 @@ export class UrlSection {
 
     url.addEventListener("focus", () => {
       core.mode.textEditing = true;
+      activeNodes = Array.from(core.selectManager.selectedNodes.values());
+    });
+
+    url.addEventListener("keydown", (e: KeyboardEvent) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        url.blur();
+      }
     });
 
     url.addEventListener("blur", () => {
       core.mode.textEditing = false;
-      updateSelectedNodesEx(
-        (node) => {
-          node.exData!.url = url.textContent || "";
-        },
-        { renderVNode: false },
-      );
+      const targetNodes =
+        core.selectManager.selectedNodes.size > 0
+          ? Array.from(core.selectManager.selectedNodes.values())
+          : activeNodes;
+      for (const node of targetNodes) {
+        if (!node.exData) node.exData = {};
+        node.exData.url = url.textContent || "";
+        node.save();
+      }
+      activeNodes = [];
     });
   }
 

@@ -80,13 +80,13 @@ export function areHistoryStatesEqual(a: INodeDB, b: INodeDB): boolean {
   if (a.t !== b.t) return false;
   if (Boolean(a.inTrash) !== Boolean(b.inTrash)) return false;
   if ((a.L ?? 0) !== (b.L ?? 0)) return false;
-  if (a.L === undefined && b.L === undefined) {
+  if (a.L == null && b.L == null) {
     if ((a.x ?? 0) !== (b.x ?? 0) || (a.y ?? 0) !== (b.y ?? 0)) return false;
   }
   // В `s` младшие 17 бит — lID (может быть выдан через ensureLID без изменения состояния ноды),
   // старшие биты — флаги (isFrame, hiddenBD, isListOpen, isHiddenOpen).
-  const flagsA = (a.s ?? 0) >> 17;
-  const flagsB = (b.s ?? 0) >> 17;
+  const flagsA = ((a.s ?? 0) >>> 17) >>> 0;
+  const flagsB = ((b.s ?? 0) >>> 17) >>> 0;
   if (flagsA !== flagsB) return false;
 
   if ((a.A ?? 0) !== (b.A ?? 0)) return false;
@@ -237,7 +237,7 @@ export class SnapshotDiffCommand implements Command {
       if (prevLID && !node.lID) {
         node.lID = prevLID;
       }
-      if (db.x === undefined && db.y === undefined && db.L !== undefined) {
+      if (db.x == null && db.y == null && db.L != null) {
         node.x = prevX;
         node.y = prevY;
       }

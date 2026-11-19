@@ -18,20 +18,20 @@ export default class TRepeatMode {
   }
 
   setDelay(delay: number) {
-    const d = new Date();
-    d.setHours(0, 0, 0, 0);
-    d.setDate(d.getDate() + delay);
-
-    this.date = d;
+    const now = new Date();
+    this.date = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate() + delay,
+    );
     this.owner.hide();
   }
   get date() {
     return this._date;
   }
   set date(v: Date | null) {
-    if (v) {
-      this._date = new Date(v.getTime());
-      this._date.setHours(0, 0, 0, 0);
+    if (v && !Number.isNaN(v.getTime())) {
+      this._date = new Date(v.getFullYear(), v.getMonth(), v.getDate());
     } else {
       this._date = null;
     }

@@ -1,7 +1,13 @@
 import { Request, Response } from "express";
 import mongoose from "mongoose";
 import { User } from "../models/User";
+import { Node } from "../models/Node";
 import { AuthRequest } from "../middleware/auth.middleware";
+import {
+  canUserAccessPage,
+  invalidateUserPagesCache,
+  isValidObjectId,
+} from "../services/node.service";
 // import { createUserSchema } from "../schemas/user.schema"; // проверь путь до своей модели
 
 export const createUser = async (_req: Request, _res: Response) => {
@@ -19,7 +25,9 @@ export const createUser = async (_req: Request, _res: Response) => {
 };
 export const getAllUsers = async (_req: Request, res: Response) => {
   try {
-    const users = await User.find({}).select("-__v -token").lean();
+    const users = await User.find({})
+      .select("-__v -token -refreshTokenHash")
+      .lean();
     const mappedUsers = users.map((u: any) => {
       const { _id, ...rest } = u;
       return { id: _id, ...rest };
@@ -31,14 +39,28 @@ export const getAllUsers = async (_req: Request, res: Response) => {
       .json({ message: "Не удалось получить пользователей", error });
   }
 };
-export const getUserById = async (req: Request, res: Response) => {
+export const getUserById = async (req: AuthRequest, res: Response) => {
   try {
+    const requesterId = req.user?.id;
+    if (!requesterId) {
+      return res.status(401).json({ error: "Не авторизован" });
+    }
     const { id } = req.params; // Берем ID из URL: /api/users/123...
+    const isAdmin = Boolean(
+      process.env.ADMIN_USER_ID && requesterId === process.env.ADMIN_USER_ID,
+    );
+    if (id !== requesterId && !isAdmin) {
+      return res
+        .status(403)
+        .json({ error: "Нет доступа к данным другого пользователя" });
+    }
     if (!id || !mongoose.isValidObjectId(id)) {
       return res.status(404).json({ message: "Пользователь не найден" });
     }
 
-    const user = await User.findById(id).select("-__v -token").lean();
+    const user = await User.findById(id)
+      .select("-__v -token -refreshTokenHash")
+      .lean();
 
     if (!user) {
       return res.status(404).json({ message: "Пользователь не найден" });
@@ -59,16 +81,50 @@ export const updateSettings = async (req: AuthRequest, res: Response) => {
     }
     const { id } = req.params;
     if (id && id !== userId) {
-      return res.status(403).json({ error: "Нет доступа для изменения настроек другого пользователя" });
+      return res.status(403).json({
+        error: "Нет доступа для изменения настроек другого пользователя",
+      });
     }
-    const { settings } = req.body; // Фронтенд пришлет объект с изменениями
+    const { settings } = req.body;
+    if (!settings || typeof settings !== "object" || Array.isArray(settings)) {
+      return res.status(400).json({ error: "Некорректный формат настроек" });
+    }
 
-    // Мы обновляем только поле settings.
-    // { new: true } — возвращает уже обновленный документ.
-    // { runValidators: true } — проверяет данные на соответствие схеме (enum, типы).
+    const updateSet: Record<string, any> = {};
+    if (settings.homeId !== undefined) {
+      if (
+        typeof settings.homeId !== "string" ||
+        !isValidObjectId(settings.homeId)
+      ) {
+        return res
+          .status(400)
+          .json({ error: "Некорректный идентификатор домашней страницы" });
+      }
+      const targetNode = await Node.findById(settings.homeId)
+        .select("_id")
+        .lean();
+      if (
+        !targetNode ||
+        !(await canUserAccessPage(settings.homeId, userId, "write"))
+      ) {
+        return res
+          .status(403)
+          .json({ error: "Нет прав на указанную домашнюю страницу" });
+      }
+      updateSet["settings.homeId"] = settings.homeId;
+    }
+
+    if (Object.keys(updateSet).length === 0) {
+      const currentUser = await User.findById(userId).select("settings").lean();
+      if (!currentUser) {
+        return res.status(404).json({ message: "Пользователь не найден" });
+      }
+      return res.json(currentUser.settings ?? {});
+    }
+
     const updatedUser = await User.findByIdAndUpdate(
       userId,
-      { $set: { settings: settings } },
+      { $set: updateSet },
       { new: true, runValidators: true },
     );
 
@@ -76,6 +132,7 @@ export const updateSettings = async (req: AuthRequest, res: Response) => {
       return res.status(404).json({ message: "Пользователь не найден" });
     }
 
+    invalidateUserPagesCache(userId);
     return res.json(updatedUser.settings);
   } catch (error) {
     console.error("Ошибка обновления настроек:", error);

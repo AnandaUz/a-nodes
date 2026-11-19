@@ -83,6 +83,17 @@ export class LNode_TextEdit extends LNode {
     const text = (this.title || "").trim();
     if (!text) {
       this.isCreatedByEnter = false;
+      if (this.isLockedInOutFrame) {
+        this.title = this.startTitle ?? "";
+        const lockedVNode = this.vNode as VTextEdit | undefined;
+        if (lockedVNode) {
+          lockedVNode.body.classList.remove("is-editing");
+          lockedVNode.titleEl.contentEditable = "false";
+          lockedVNode.render(true);
+        }
+        this.startTitle = undefined;
+        return;
+      }
       core.nodeManager.hardDeleteNode(this);
       return;
     }

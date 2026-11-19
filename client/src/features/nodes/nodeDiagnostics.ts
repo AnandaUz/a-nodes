@@ -80,9 +80,10 @@ export function validateNodeGraph(manager: NodeManager): string[] {
     }
   }
 
-  if (manager.spatialIndex.size !== manager.nodes.size) {
+  const expectedSpatialSize = manager.nodes.size + manager.virtualNodes.size;
+  if (manager.spatialIndex.size !== expectedSpatialSize) {
     errors.push(
-      `Рассинхрон SpatialIndex: spatialIndex.size=${manager.spatialIndex.size}, nodes.size=${manager.nodes.size}`,
+      `Рассинхрон SpatialIndex: spatialIndex.size=${manager.spatialIndex.size}, expected=${expectedSpatialSize}`,
     );
   }
 

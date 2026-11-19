@@ -129,21 +129,32 @@ export default class TFrame {
   }
   /** подключаем детей к родителям */
   init() {
-    this.destroyConnections();
+    this.clearParentConnections();
     (this.owner.vNode as VTextEdit)?.turnOn_frameMode();
     this.updateIoClasses();
-    if (this.parentsLID.length === 0) return;
 
-    this.parentsLID.forEach((id) => {
-      const parentNode = core.nodeManager.getNodeByLID(id) as LNode_TextEdit;
-      if (parentNode) {
+    const seenParents = new Set<LNode_TextEdit>();
+    for (const id of this.parentsLID) {
+      const parentNode = core.nodeManager.getNodeByLID(id) as
+        | LNode_TextEdit
+        | undefined;
+      if (
+        parentNode &&
+        parentNode !== this.owner &&
+        parentNode.frame?.isFrame &&
+        !seenParents.has(parentNode) &&
+        this.canLinkTo(parentNode)
+      ) {
+        seenParents.add(parentNode);
         const path = this.makePath(parentNode);
         this.parents.add({ node: parentNode, path });
         parentNode.frame.children.add(this.owner);
       }
-    });
+    }
 
-    this.redrawPaths();
+    if (this.parents.size > 0 || this.children.size > 0) {
+      this.redrawPaths();
+    }
   }
   redrawPaths(visited = new Set<TFrame>()) {
     if (visited.has(this)) return;
@@ -293,12 +304,15 @@ export default class TFrame {
     this.owner.vNode?.turnOn_frameMode();
     this.updateIoClasses();
   }
-  destroyConnections() {
+  clearParentConnections() {
     this.parents.forEach((p) => {
       p.path.remove();
       p.node.frame?.children.delete(this.owner);
     });
     this.parents.clear();
+  }
+  destroyConnections() {
+    this.clearParentConnections();
 
     this.children.forEach((ch) => {
       if (ch.frame) {

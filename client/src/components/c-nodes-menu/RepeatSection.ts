@@ -1,5 +1,6 @@
 import { core } from "@/features/core/core";
 import Tools from "@/features/core/Tools";
+import type { LNode } from "@/features/nodes/LNode/LNode";
 import {
   clearSelectedNodesRepeat,
   setSelectedNodesRepeatDate,
@@ -29,6 +30,7 @@ export class RepeatSection {
     const hotBtnsBlock = container.querySelector(".hot-btns") as HTMLDivElement;
     const elHotDaysBlock = container.querySelector(".el-hot-days-btns-block") as HTMLElement;
     const btnClear = container.querySelector(".btn-clear") as HTMLElement;
+    let activeNodes: LNode[] = [];
 
     btnClear.addEventListener("click", () => {
       this.inpEl.textContent = "";
@@ -67,7 +69,21 @@ export class RepeatSection {
       }
 
       if (isChanged) {
-        setSelectedNodesRepeatDate(repeatDay);
+        if (core.selectManager.selectedNodes.size > 0) {
+          setSelectedNodesRepeatDate(repeatDay);
+        } else {
+          for (const node of activeNodes) {
+            node.clones?.doForAll((clone) => {
+              if (clone === node) return;
+              clone.repeatMode.date = repeatDay;
+              clone.save();
+            });
+            node.repeatMode.date = repeatDay;
+            node.save();
+            node.vNode?.render();
+          }
+        }
+        activeNodes = [];
         this.inpEl.blur();
       }
     };
@@ -80,6 +96,7 @@ export class RepeatSection {
     });
     this.inpEl.addEventListener("focus", () => {
       core.mode.textEditing = true;
+      activeNodes = Array.from(core.selectManager.selectedNodes.values());
     });
     this.inpEl.addEventListener("blur", () => {
       core.mode.textEditing = false;
@@ -99,9 +116,7 @@ export class RepeatSection {
       });
       el.addEventListener("pointerup", (e) => {
         if (e.button !== 0) return;
-        if (e.pointerType === "mouse") {
-          this.clearDayBtns();
-        }
+        this.clearDayBtns();
         Tools.stopEvent(e);
 
         const isToggledOn = toggleSelectedNodesRepeatDay(i + 1);
@@ -157,7 +172,9 @@ export class RepeatSection {
   render() {
     this.repeatBlock.classList.add("active");
     this.clearDayBtns();
-    this.inpEl.textContent = "";
+    if (document.activeElement !== this.inpEl) {
+      this.inpEl.textContent = "";
+    }
 
     core.selectManager.selectedNodes.forEach((node) => {
       if (node.repeatMode.mode) {
@@ -166,7 +183,7 @@ export class RepeatSection {
           this.dayBtns[idx - 1]?.classList.add("active");
         }
       }
-      if (node.repeatMode.date) {
+      if (node.repeatMode.date && document.activeElement !== this.inpEl) {
         this.inpEl.textContent = Tools.formatDate(node.repeatMode.date);
       }
     });

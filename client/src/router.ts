@@ -2,10 +2,12 @@ import { Router } from "@base/client/features/router/router";
 import { getToken, getUser } from "@/services/auth.service";
 import api from "@/features/core/api";
 import { breadcrumbsService } from "@/features/breadcrumbs/breadcrumbsService";
+import { renderHeader } from "@/components/header";
 
 export class AppRouter extends Router {
   override async render(): Promise<void> {
     await super.render();
+    renderHeader();
     const path = window.location.pathname;
     if (path === "/" || path === "/welcome" || path === "/register") {
       breadcrumbsService.clear();
