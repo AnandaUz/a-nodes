@@ -69,7 +69,9 @@ export const clipboardCommands: UICommand[] = [
           if (importedNodes.length > 0) {
             core.selectManager.clearSelection();
             importedNodes.forEach((node) => {
-              core.selectManager.selectNode(node, { ctrlKey: true });
+              if (!node.list.parentNode) {
+                core.selectManager.selectNode(node, { ctrlKey: true });
+              }
             });
             core.history.push({
               execute: () => {
@@ -94,8 +96,8 @@ export const clipboardCommands: UICommand[] = [
       let minX = Infinity;
       let minY = Infinity;
       rawNodes.forEach((n) => {
-        if (n.x !== undefined && n.x < minX) minX = n.x;
-        if (n.y !== undefined && n.y < minY) minY = n.y;
+        if (n.x !== undefined && n.x !== null && n.x < minX) minX = n.x;
+        if (n.y !== undefined && n.y !== null && n.y < minY) minY = n.y;
       });
 
       if (minX === Infinity) minX = 0;
@@ -118,9 +120,11 @@ export const clipboardCommands: UICommand[] = [
         offset,
       );
 
-      // Выделяем все вставленные ноды
+      // Выделяем только корневые вставленные ноды
       createdNodes.forEach((node) => {
-        core.selectManager.selectNode(node, { ctrlKey: true });
+        if (!node.list.parentNode) {
+          core.selectManager.selectNode(node, { ctrlKey: true });
+        }
       });
 
       if (createdNodes.length > 0) {
@@ -192,7 +196,9 @@ export const clipboardCommands: UICommand[] = [
       if (newNodes.length === 0) return;
 
       newNodes.forEach((newNode) => {
-        core.selectManager.selectNode(newNode, { ctrlKey: true });
+        if (!newNode.list.parentNode) {
+          core.selectManager.selectNode(newNode, { ctrlKey: true });
+        }
       });
 
       core.history.push({

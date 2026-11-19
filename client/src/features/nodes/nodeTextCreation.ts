@@ -10,6 +10,7 @@ import type { NodeManager } from "./NodeManager";
 import type { LNode } from "./LNode/LNode";
 import type { LNode_TextEdit } from "./LNode/LNode_TextEdit";
 import type VTextEdit from "./VNode/VTextEdit";
+import { restoreSubtreeVisibility } from "./VNode/textEditListVisibility";
 
 export async function addTextEditNodeByEnter(
   manager: NodeManager,
@@ -109,10 +110,19 @@ export async function addTextEditNodeByEnter(
     if (!selection?.rangeCount) return;
 
     const range = selection.getRangeAt(0);
+    if (!node.isEditMode || !vNode?.titleEl?.contains(range.startContainer)) {
+      return;
+    }
+
     const cursorIndex = Tools.getCursorIndex(vNode.titleEl, range);
 
     leftText = rawTitle.slice(0, cursorIndex).trimEnd();
     rightText = rawTitle.slice(cursorIndex).trimStart();
+
+    if (!leftText.trim()) {
+      leftText = rawTitle;
+      rightText = "";
+    }
   }
 
   vNode.title = leftText;
@@ -134,6 +144,11 @@ export async function addTextEditNodeByEnter(
 
   const newNode = manager.copyNode(node, options) as LNode_TextEdit;
   if (newNode) {
+    if (!node.list.isListOpen) {
+      node.list.isListOpen = true;
+      restoreSubtreeVisibility(node);
+    }
+
     core.nodeRenderer.createVNode(newNode);
 
     newNode.list.setParent(node, 0);
@@ -208,6 +223,11 @@ export function addTextEditNodeUnderSelected(
   }) as LNode_TextEdit;
 
   if (newNode) {
+    if (!parent.list.isListOpen) {
+      parent.list.isListOpen = true;
+      restoreSubtreeVisibility(parent);
+    }
+
     if (core.nodeRenderer) {
       core.nodeRenderer.createVNode(newNode);
     }

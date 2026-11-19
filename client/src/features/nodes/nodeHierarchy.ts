@@ -143,7 +143,12 @@ function findDropCandidate(
     const expectedParent = isSibling ? cand.list.parentNode! : cand;
     const parentTab = Math.round((targetRef.x - expectedParent.x) / GRID.x);
     if (parentTab < 0) return false;
-    if (parentTab > 2) return false;
+    const isSameTree = Boolean(refRoot && candRoot && refRoot === candRoot);
+    const isChild = Boolean(
+      targetRef.list.parentNode &&
+      (isSameTree || targetRef.list.parentNode === cand)
+    );
+    if (!isChild && parentTab > 2) return false;
     return true;
   });
 
@@ -290,14 +295,28 @@ function detachOrKeepNodes(
           height: 30,
         };
         const toleranceY = 5;
-        const maxTabX = mainParent.x + 2 * GRID.x + GRID.x / 2;
+        const isChild = Boolean(
+          node.list.parentNode &&
+            (node.list.parentNode.list.mainParent === mainParent ||
+              node.list.parentNode === mainParent),
+        );
+        const maxAllowedX = isChild
+          ? Math.max(
+              mainParent.x + 4 * GRID.x,
+              mainParent.x + (mainParent.vNode?.width || 0) + GRID.x,
+            )
+          : mainParent.x + 2 * GRID.x + GRID.x / 2;
+
         const isStillInList =
-          node.x <= maxTabX &&
+          node.x <= maxAllowedX &&
           nodeRect.x + nodeRect.width > listRect.x - GRID.x &&
           nodeRect.y <= listRect.y + listRect.height + toleranceY &&
           nodeRect.y + nodeRect.height >= listRect.y - toleranceY;
 
         if (isStillInList) {
+          if (isChild && node.x > mainParent.x + 2 * GRID.x) {
+            node.x = mainParent.x + 2 * GRID.x;
+          }
           adoptChildren(node, isShift);
           willRefParent.push(mainParent);
           return;
@@ -338,10 +357,22 @@ function refreshModifiedTrees(
     wasRef.add(mainParent);
 
     const oldPositions = new Map<LNode, { x: number; y: number }>();
-    const oldFrameRect =
-      mainParent.frame?.isFrame && mainParent.vNode?.elFrameBg
-        ? mainParent.getNodeRect()
-        : null;
+    const frameBgEl = mainParent.vNode?.elFrameBg;
+    let oldFrameRect: DOMRect | null = null;
+    if (mainParent.frame?.isFrame && frameBgEl) {
+      const transform = frameBgEl.style.transform;
+      const match = /translate\(([-\d.]+)px,\s*([-\d.]+)px\)/.exec(transform);
+      if (match && match[1] && match[2]) {
+        oldFrameRect = new DOMRect(
+          parseFloat(match[1]),
+          parseFloat(match[2]),
+          parseFloat(frameBgEl.style.width) || 0,
+          parseFloat(frameBgEl.style.height) || 0,
+        );
+      } else {
+        oldFrameRect = mainParent.getNodeRect();
+      }
+    }
     mainParent.list.forEachChildren((ch) => {
       oldPositions.set(ch, { x: ch.x, y: ch.y });
     });

@@ -50,37 +50,18 @@ export class ResizeController {
   }
 
   checkInRect(selectedArea: DOMRect): boolean {
-    let f_x = false;
-    let f_y = false;
-
     const x = selectedArea.x;
     const y = selectedArea.y;
     const w = selectedArea.width;
     const h = selectedArea.height;
 
     const rect = this.bodyRect;
-
-    const b_x = rect.x; // + dx
+    const b_x = rect.x;
     const b_w = rect.width;
-
-    const b_y = rect.y; // + dy
+    const b_y = rect.y;
     const b_h = rect.height;
 
-    if (x < b_x && x + w > b_x) {
-      f_x = true;
-    } else {
-      if (x > b_x && x < b_x + b_w) {
-        f_x = true;
-      }
-    }
-    if (y < b_y && y + h > b_y) {
-      f_y = true;
-    } else {
-      if (y > b_y && y < b_y + b_h) {
-        f_y = true;
-      }
-    }
-    return f_x && f_y;
+    return x < b_x + b_w && x + w > b_x && y < b_y + b_h && y + h > b_y;
   }
 
   animateFrameBg(

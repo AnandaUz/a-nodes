@@ -18,7 +18,6 @@ import {
   refreshListBtns,
   toggleHiddenOpen,
   toggleListOpen,
-  toggleRepeatsOpen,
 } from "./textEditListVisibility";
 
 export default class VTextEdit extends VNode {
@@ -26,7 +25,6 @@ export default class VTextEdit extends VNode {
   isFrameMode: boolean = false;
   elListBtns?: HTMLElement | null;
   btnOpen?: HTMLElement | null;
-  btnRepeats?: HTMLElement | null;
   btnHidden?: HTMLElement | null;
   dividerEl: HTMLElement | null = null;
 
@@ -54,23 +52,16 @@ export default class VTextEdit extends VNode {
     el.className = "el-list-btns";
     el.innerHTML = `            
       <div class="bt btn-open" title="Показать/скрыть список"></div>
-      <div class="bt btn-repeats" title="Отложенные задачи"></div>
       <div class="bt btn-hidden" title="Спрятанные ноды"></div>             
     `;
 
     this.btnOpen = el.querySelector(".btn-open");
-    this.btnRepeats = el.querySelector(".btn-repeats");
     this.btnHidden = el.querySelector(".btn-hidden");
 
     this.btnOpen?.addEventListener("pointerdown", (e) => {
       if (e.button !== 0) return;
       Tools.stopEvent(e);
       this.toggleListOpen();
-    });
-    this.btnRepeats?.addEventListener("pointerdown", (e) => {
-      if (e.button !== 0) return;
-      Tools.stopEvent(e);
-      this.toggleRepeatsOpen();
     });
     this.btnHidden?.addEventListener("pointerdown", (e) => {
       if (e.button !== 0) return;
@@ -87,7 +78,6 @@ export default class VTextEdit extends VNode {
     this.elListBtns.remove();
     this.elListBtns = null;
     this.btnOpen = null;
-    this.btnRepeats = null;
     this.btnHidden = null;
   }
 
@@ -154,7 +144,7 @@ export default class VTextEdit extends VNode {
   render(measure = true) {
     super.render(false);
     const title = this.title;
-    if (title) {
+    if (title !== undefined && title !== null) {
       const str = escapeHtml(title).replace(/\n/g, "<br/>");
       if (str !== this.titleEl.innerHTML) {
         this.titleEl.innerHTML = str;
@@ -182,10 +172,6 @@ export default class VTextEdit extends VNode {
 
   toggleListOpen() {
     toggleListOpen(this);
-  }
-
-  toggleRepeatsOpen() {
-    toggleRepeatsOpen(this);
   }
 
   toggleHiddenOpen() {

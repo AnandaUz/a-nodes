@@ -31,6 +31,7 @@ export class ServerPersistence {
   private isScheduleMicrotaskQueued = false;
   private unsubscribers: Array<() => void> = [];
   private isSaving = false;
+  private isUnmounted = false;
 
   private eventSource: EventSource | null = null;
   private lastServerTime: string | null = null;
@@ -64,6 +65,7 @@ export class ServerPersistence {
         deskSnapshotStore.getSnapshot(this.opts.deskId),
         getPendingMutations(this.opts.deskId),
       ]);
+      if (this.isUnmounted || core.serverPersistence !== this) return;
 
       if (pending) {
         for (const node of pending.nodes) {
@@ -101,9 +103,6 @@ export class ServerPersistence {
     }
 
     if (hasCache) {
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(new CustomEvent("loader:hide"));
-      }
       this.load(cachedSnapshot).catch((err) => {
         console.warn("[ServerPersistence] Фоновая загрузка нод не удалась:", err);
       });
@@ -112,6 +111,8 @@ export class ServerPersistence {
         console.warn("[ServerPersistence] Загрузка нод не удалась:", err);
       });
     }
+
+    if (this.isUnmounted || core.serverPersistence !== this) return;
 
     this.initSSE();
   }
@@ -144,8 +145,10 @@ export class ServerPersistence {
     if (this.hasPendingMutations()) {
       await this.save();
     }
+    if (this.isUnmounted || core.serverPersistence !== this) return;
 
     const response = await api.loadNodes(this.opts.deskId);
+    if (this.isUnmounted || core.serverPersistence !== this) return;
     if (response) {
       if (response.serverTime) {
         this.lastServerTime = response.serverTime;
@@ -159,13 +162,14 @@ export class ServerPersistence {
         breadcrumbs: response.breadcrumbs || [],
       };
 
-      if (!this.hasPendingMutations()) {
+      if (!this.hasPendingMutations() && !this.isUnmounted && core.serverPersistence === this) {
         void deskSnapshotStore.setSnapshot(this.opts.deskId, freshSnapshot);
       }
 
       if (cachedSnapshot && areSnapshotsEqual(cachedSnapshot, freshSnapshot)) {
         return;
       }
+      if (this.isUnmounted || core.serverPersistence !== this) return;
       if (!this.hasPendingMutations()) {
         core.store.emit(EVENTS.server.loaded, freshSnapshot);
       } else if (core.nodeManager) {
@@ -210,6 +214,9 @@ export class ServerPersistence {
     }
   }
   private async save(): Promise<void> {
+    if (this.isUnmounted || core.serverPersistence !== this) {
+      return;
+    }
     if (this.isSaving || !this.hasPendingMutations()) {
       return;
     }
@@ -266,26 +273,29 @@ export class ServerPersistence {
         }
       }
 
-      if (hasChanges) {
+      if (hasChanges && !this.isUnmounted && core.serverPersistence === this) {
         this.cacheCurrentNodes();
       }
     } finally {
       this.persistPendingMutations();
       this.isSaving = false;
-      if (this.hasPendingMutations()) {
+      if (!this.isUnmounted && core.serverPersistence === this && this.hasPendingMutations()) {
         this.scheduleSave();
       }
     }
   }
 
   scheduleSave(): void {
+    if (this.isUnmounted || core.serverPersistence !== this) return;
     if (this.isScheduleMicrotaskQueued) return;
     this.isScheduleMicrotaskQueued = true;
     queueMicrotask(() => {
       this.isScheduleMicrotaskQueued = false;
+      if (this.isUnmounted || core.serverPersistence !== this) return;
       if (!this.hasPendingMutations()) return;
       if (this.debounceTimer !== null) clearTimeout(this.debounceTimer);
       this.debounceTimer = setTimeout(() => {
+        if (this.isUnmounted || core.serverPersistence !== this) return;
         void this.save();
         this.debounceTimer = null;
       }, DEBOUNCE_MS);
@@ -355,6 +365,7 @@ export class ServerPersistence {
 
   private cacheCurrentNodes(): void {
     try {
+      if (this.isUnmounted || core.serverPersistence !== this) return;
       if (!core.nodeManager?.nodes) return;
       const nodes = Array.from(core.nodeManager.nodes.values())
         .filter((n) => !n.inTrash && (!n._id || !this.pendingDeleteIds.has(n._id)))
@@ -402,6 +413,7 @@ export class ServerPersistence {
   };
 
   private async applyDelta(targetServerTime?: string): Promise<void> {
+    if (this.isUnmounted || core.serverPersistence !== this) return;
     if (this.isFetchingDelta) {
       this.hasPendingDelta = true;
       return;
@@ -413,6 +425,7 @@ export class ServerPersistence {
         this.lastDeltaFetchTime = Date.now();
         const since = this.lastServerTime ?? undefined;
         const response = await api.loadNodes(this.opts.deskId, since);
+        if (this.isUnmounted || core.serverPersistence !== this) return;
         if (response) {
           if (response.serverTime) {
             this.lastServerTime = response.serverTime;
@@ -428,6 +441,8 @@ export class ServerPersistence {
             pageNode: response.pageNode || null,
           };
 
+          if (this.isUnmounted || core.serverPersistence !== this) return;
+
           if (
             core.nodeManager &&
             (deltaSnapshot.nodes.length > 0 || deltaSnapshot.pageNode)
@@ -436,7 +451,7 @@ export class ServerPersistence {
           }
           this.cacheCurrentNodes();
         }
-      } while (this.hasPendingDelta);
+      } while (this.hasPendingDelta && !this.isUnmounted && core.serverPersistence === this);
     } catch (err) {
       console.warn("[ServerPersistence] Ошибка применения SSE-дельты:", err);
     } finally {
@@ -482,6 +497,11 @@ export class ServerPersistence {
   }
 
   unmount() {
+    this.isUnmounted = true;
+    if (this.debounceTimer !== null) {
+      clearTimeout(this.debounceTimer);
+      this.debounceTimer = null;
+    }
     this.closeSSE();
     this.unsubscribers.forEach((fn) => fn());
     this.unsubscribers = [];

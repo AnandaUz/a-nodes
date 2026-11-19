@@ -27,7 +27,7 @@ export function putNodeInTrash(
     }
     node.hide();
     node.save();
-    node.remove();
+    node.vNode?.remove();
   } else {
     node.inTrash = true;
     node.save();

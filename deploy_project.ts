@@ -7,7 +7,7 @@ const projectName = "a-nodes";
 const SERVER_PORT = "4010";
 const CLIENT_PORT = "4000";
 
-const DEPLOY = `D:/_sites/worked/${projectName}`;
+const DEPLOY = `A:/pProd/${projectName}`;
 const SOURCE = __dirname.replace(/\\/g, "/");
 
 function stopPort(port: string) {

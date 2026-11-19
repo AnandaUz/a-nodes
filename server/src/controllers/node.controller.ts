@@ -75,6 +75,7 @@ export const deskEventsController = async (req: Request, res: Response) => {
       res.write(": ping\n\n");
     } catch {
       clearInterval(pingInterval);
+      unsubscribe();
     }
   }, 25000);
 
@@ -351,6 +352,22 @@ export const quickAddNodeController = async (req: Request, res: Response) => {
       customUserId,
       customS,
     });
+
+    const targetDesk = node.pageId || "root";
+    const channelId =
+      targetDesk === "root" && customUserId
+        ? `root:${customUserId}`
+        : targetDesk;
+    sseService.broadcastToDesk(channelId, {
+      type: "nodes_updated",
+      serverTime: new Date().toISOString(),
+    });
+    if (targetDesk === "root") {
+      sseService.broadcastToDesk("root", {
+        type: "nodes_updated",
+        serverTime: new Date().toISOString(),
+      });
+    }
 
     res.status(201).json({
       success: true,

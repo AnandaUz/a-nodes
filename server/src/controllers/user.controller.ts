@@ -1,4 +1,5 @@
 import { Request, Response } from "express";
+import mongoose from "mongoose";
 import { User } from "../models/User";
 import { AuthRequest } from "../middleware/auth.middleware";
 // import { createUserSchema } from "../schemas/user.schema"; // проверь путь до своей модели
@@ -33,6 +34,9 @@ export const getAllUsers = async (_req: Request, res: Response) => {
 export const getUserById = async (req: Request, res: Response) => {
   try {
     const { id } = req.params; // Берем ID из URL: /api/users/123...
+    if (!id || !mongoose.isValidObjectId(id)) {
+      return res.status(404).json({ message: "Пользователь не найден" });
+    }
 
     const user = await User.findById(id).select("-__v -token").lean();
 

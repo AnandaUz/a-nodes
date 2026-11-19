@@ -7,7 +7,7 @@ export const S_BITMASKS = {
   FRAME_BIT: 17,
   HIDDEN_BD_BIT: 18,
   LIST_CLOSED_BIT: 19,
-  REPEATS_OPEN_BIT: 20,
+  RESERVED_BIT_20: 20,
   HIDDEN_OPEN_BIT: 21,
 } as const;
 
@@ -28,14 +28,13 @@ export function extractFlagsFromS(s: number | null | undefined) {
     isFrame: Boolean((unsigned >>> S_BITMASKS.FRAME_BIT) & 1),
     hiddenBD: Boolean((unsigned >>> S_BITMASKS.HIDDEN_BD_BIT) & 1),
     isListOpen: !Boolean((unsigned >>> S_BITMASKS.LIST_CLOSED_BIT) & 1),
-    isRepeatsOpen: Boolean((unsigned >>> S_BITMASKS.REPEATS_OPEN_BIT) & 1),
     isHiddenOpen: Boolean((unsigned >>> S_BITMASKS.HIDDEN_OPEN_BIT) & 1),
   };
 }
 
 export function patchFlagInS(
   s: number | null | undefined,
-  flag: "isFrame" | "hiddenBD" | "isListClosed" | "isRepeatsOpen" | "isHiddenOpen",
+  flag: "isFrame" | "hiddenBD" | "isListClosed" | "isHiddenOpen",
   value: boolean,
 ): number {
   const current = (s ?? 0) >>> 0;
@@ -49,9 +48,6 @@ export function patchFlagInS(
       break;
     case "isListClosed":
       bitOffset = S_BITMASKS.LIST_CLOSED_BIT;
-      break;
-    case "isRepeatsOpen":
-      bitOffset = S_BITMASKS.REPEATS_OPEN_BIT;
       break;
     case "isHiddenOpen":
       bitOffset = S_BITMASKS.HIDDEN_OPEN_BIT;
@@ -98,9 +94,9 @@ export interface IOutNodeItem {
   t?: string | undefined;
   tab?: number | undefined;
   index?: number | undefined;
-  c?: string | undefined;
-  s?: number | undefined;
-  D?: number | undefined;
+  c?: string | null | undefined;
+  s?: number | null | undefined;
+  D?: number | null | undefined;
 }
 
 export interface IOutFrameData {
@@ -117,19 +113,19 @@ export interface INodeDB {
   inTrash?: boolean | undefined;
   lU?: Date | undefined;
   T?: number | undefined;
-  x?: number | undefined;
-  y?: number | undefined;
+  x?: number | null | undefined;
+  y?: number | null | undefined;
   t?: string | undefined;
   ok?: boolean | undefined;
-  L?: number | undefined; //list - разные переменные
-  s?: number | undefined; //lID - разные переменные
-  A?: number | undefined; //переменные для клонов LNode_TEClone,
-  P?: number | undefined; //настройки LNode_Page (selectedOutLID + outLimit)
+  L?: number | null | undefined; //list - разные переменные
+  s?: number | null | undefined; //lID - разные переменные
+  A?: number | null | undefined; //переменные для клонов LNode_TEClone,
+  P?: number | null | undefined; //настройки LNode_Page (selectedOutLID + outLimit)
   out?: IOutFrameData[] | null | undefined; //слепок OUT-фреймов страницы
-  c?: string | undefined; // ID оригинальной ноды для клона (sourceNodeId / clone of)
+  c?: string | null | undefined; // ID оригинальной ноды для клона (sourceNodeId / clone of)
   exData?: IExData | undefined;
   f?: number[] | null | undefined;
-  D?: number | undefined; //переменные для repeatMode и разных дат
+  D?: number | null | undefined; //переменные для repeatMode и разных дат
   i?: boolean | null | undefined;
   o?: boolean | null | undefined;
   isLockedInOutFrame?: boolean | undefined;
@@ -174,7 +170,7 @@ class TPackedData<T> {
     return this;
   }
 
-  pack(obj: T): number | undefined {
+  pack(obj: T): number | null {
     let result = 0;
     let offset = 0;
     let ff = false;
@@ -190,7 +186,7 @@ class TPackedData<T> {
       }
       offset += f.bits;
     });
-    return ff ? result : undefined;
+    return ff ? result : null;
   }
 
   unpack(obj: T, packed: number | null | undefined): void {
@@ -298,12 +294,10 @@ const blockS = new TPackedData<ILNode>()
   )
   .add<boolean>(
     {
-      get: (node) => node.list?.isRepeatsOpen,
-      set: (node, v) => {
-        if (node.list) node.list.isRepeatsOpen = Boolean(v);
-      },
+      get: () => false,
+      set: () => {},
     },
-    1,
+    1, // Бит 20 зарезервирован (ранее isRepeatsOpen)
   )
   .add<boolean>(
     {
@@ -360,6 +354,10 @@ export function toDB(node: ILNode): INodeDB {
     res.f = node.frame.parents.size > 0 ? node.frame.pack() : null;
     res.i = node.frame.isFrameIn ? true : null;
     res.o = node.frame.isFrameOut ? true : null;
+  } else {
+    res.f = null;
+    res.i = null;
+    res.o = null;
   }
   // упаковываем данные в одну переменную listData
   if (node.list && node.list.parentLID !== undefined) {
@@ -367,33 +365,33 @@ export function toDB(node: ILNode): INodeDB {
     if (node.isLockedInOutFrame && restoreParentLID) {
       const origParentLID = node.list.parentLID;
       node.list.parentLID = restoreParentLID;
-      res.L = blockL.pack(node);
+      res.L = blockL.pack(node) ?? null;
       node.list.parentLID = origParentLID;
     } else {
-      res.L = blockL.pack(node);
+      res.L = blockL.pack(node) ?? null;
     }
-    res.x = undefined;
-    res.y = undefined;
+    res.x = null;
+    res.y = null;
   } else {
-    res.x = node.x;
-    res.y = node.y;
-    res.L = undefined;
+    res.x = node.x ?? null;
+    res.y = node.y ?? null;
+    res.L = null;
   }
   // упаковка - s - разные переменные
-  res.s = blockS.pack(node);
+  res.s = blockS.pack(node) ?? null;
   // упаковка - TClones
-  res.A = blockA.pack(node);
+  res.A = blockA.pack(node) ?? null;
   if (node.type === 4) {
-    res.P = blockP.pack(node) ?? null as any;
+    res.P = blockP.pack(node) ?? null;
     if (node.out !== undefined) {
       res.out = node.out;
     }
+  } else {
+    res.P = null;
   }
-  if (node.clones?.sourceNodeId) {
-    res.c = node.clones.sourceNodeId;
-  }
+  res.c = node.clones?.sourceNodeId ?? null;
   // переменные для repeatMode и разных дат
-  res.D = blockD.pack(node);
+  res.D = blockD.pack(node) ?? null;
 
   if (node.exData) {
     res.exData = {

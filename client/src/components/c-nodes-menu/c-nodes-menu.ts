@@ -49,6 +49,16 @@ export class CNodesMenu extends HTMLElement {
         this.repeatSection?.render();
       }),
       core.store.on(EVENTS.node.unselected, (_node) => {
+        if (core.mode.selectedVNodeCount > 0) {
+          const remainingNode =
+            core.selectManager?.selectedNodes.values().next().value;
+          this.styleSection?.render();
+          this.frameIoSection?.render(remainingNode);
+          this.pageOutSection?.render(remainingNode);
+          this.urlSection?.render();
+          this.repeatSection?.render();
+          return;
+        }
         this.styleSection?.hide();
         this.frameIoSection?.hide();
         this.pageOutSection?.hide();

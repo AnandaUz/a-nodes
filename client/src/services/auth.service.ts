@@ -78,33 +78,52 @@ export async function googleAuth(credential: string): Promise<AuthResponse> {
 
 // --- обновление токена ---
 
+let refreshPromise: Promise<string | null> | null = null;
+
 export async function refreshAccessToken(): Promise<string | null> {
+  if (refreshPromise) {
+    return refreshPromise;
+  }
+
   const refreshToken = getRefreshToken();
 
   if (!refreshToken) {
     return null;
   }
 
-  try {
-    const response = await fetch(`${API_URL}/api/auth/refresh`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ refreshToken }),
-    });
+  refreshPromise = (async () => {
+    try {
+      const response = await fetch(`${API_URL}/api/auth/refresh`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refreshToken }),
+      });
 
-    const data = await response.json();
+      if (!response.ok) {
+        if (response.status === 401 || response.status === 403) {
+          removeTokens();
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(new CustomEvent("auth:logout"));
+          }
+        }
+        return null;
+      }
 
-    if (!response.ok) {
-      removeTokens();
+      const data = (await response.json()) as {
+        token: string;
+        refreshToken: string;
+      };
+      saveTokens(data.token, data.refreshToken);
+      return data.token;
+    } catch (e) {
+      console.error("ошибка refresh запроса:", e);
       return null;
+    } finally {
+      refreshPromise = null;
     }
+  })();
 
-    saveTokens(data.token, data.refreshToken);
-    return data.token;
-  } catch (e) {
-    console.error("ошибка refresh запроса:", e);
-    return null;
-  }
+  return refreshPromise;
 }
 
 // --- logout ---
@@ -138,7 +157,12 @@ export function getUser(): IUser | null {
     localStorage.getItem(STORAGE_KEYS.AUTH_USER) ??
     localStorage.getItem(LEGACY_STORAGE_KEYS.AUTH_USER);
   if (!raw) return null;
-  return JSON.parse(raw) as IUser;
+  try {
+    return JSON.parse(raw) as IUser;
+  } catch {
+    removeUser();
+    return null;
+  }
 }
 
 export function removeUser(): void {

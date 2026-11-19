@@ -3,6 +3,7 @@ import { Viewport } from "./desk.viewport";
 import "./desk.scss";
 import "@components/c-nodes-menu/c-nodes-menu";
 import "@components/c-mobi-submenu/c-mobi-submenu";
+import "@components/c-breadcrumbs";
 
 import html from "./desk.html?raw";
 import { EVENTS } from "../core/store";
@@ -82,7 +83,7 @@ export class Desk {
   }
   updateTitle() {
     const title = core.nodeManager.pageNode?.title || "a-nodes";
-    if (this.h1El) this.h1El.innerHTML = title;
+    if (this.h1El) this.h1El.textContent = title;
 
     const [firstSegment] = new Intl.Segmenter(undefined, {
       granularity: "grapheme",

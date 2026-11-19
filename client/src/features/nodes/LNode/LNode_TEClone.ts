@@ -132,9 +132,16 @@ export class LNode_TEClone extends LNode_TextEdit {
 
     document.removeEventListener("keydown", this.turnOf_edit_byEsc);
     if (!this.clones.sourceNode) {
+      core.nodeManager.hardDeleteNode(this);
       return;
     }
     const sourceNode = this.clones.sourceNode as LNode_TextEdit;
+    const text = (sourceNode.title || "").trim();
+    if (!text) {
+      core.nodeManager.hardDeleteNode(this);
+      sourceNode.turnOff_EditTitleMode();
+      return;
+    }
     sourceNode.turnOff_EditTitleMode();
   }
   protected _cachedTitle: string | undefined;

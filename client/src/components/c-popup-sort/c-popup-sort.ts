@@ -36,6 +36,10 @@ export class CPopupSort extends CPopup {
     super.toggle();
 
     let questionsAsked = 0;
+    let cancelSort: ((err?: any) => void) | null = null;
+    this.onClose = () => {
+      cancelSort?.(new Error("Сортировка прервана"));
+    };
 
     // Реальное сравнение через попап: показываем пару чисел как вопрос
     // и "замораживаем" промис до тех пор, пока пользователь не нажмёт
@@ -46,22 +50,31 @@ export class CPopupSort extends CPopup {
     ) => {
       questionsAsked++;
 
-      return new Promise((resolve) => {
+      return new Promise((resolve, reject) => {
+        cancelSort = reject;
         this.setQuestion(String(a.value), String(b.value));
 
         // setAction перезаписывается на каждое сравнение — это ок,
         // т.к. предыдущий resolve уже отработал к этому моменту.
         this.setAction((n) => {
+          cancelSort = null;
           // n === 1 -> выбран первый вариант (a) -> a раньше -> -1
           // n === 2 -> выбран второй вариант (b) -> b раньше -> 1
           resolve(n === 1 ? -1 : 1);
         });
       });
     };
-    const sorted = await mergeSortAsync(ss, popupCompareAsync);
-    console.log("Отсортировано:", sorted, "вопросов задано:", questionsAsked);
-    this.close();
-    return sorted;
+    try {
+      const sorted = await mergeSortAsync(ss, popupCompareAsync);
+      console.log("Отсортировано:", sorted, "вопросов задано:", questionsAsked);
+      this.close();
+      return sorted;
+    } catch {
+      this.close();
+      return ss;
+    } finally {
+      this.onClose = () => {};
+    }
   }
 }
 

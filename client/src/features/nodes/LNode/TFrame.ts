@@ -83,7 +83,12 @@ export default class TFrame {
             chFrame.frame.addCloneOfNode(this.owner);
           },
           () => {
-            core.nodeManager.removeAllClones(this.owner);
+            const cloneToDelete = Array.from(this.owner.clones.nodes).find(
+              (cl) => cl.list.mainParent === chFrame,
+            );
+            if (cloneToDelete) {
+              core.nodeManager.hardDeleteNode(cloneToDelete);
+            }
             vNode.setRating(-1, chFrame.lID || 0);
           },
           chFrame.lID || 0,
@@ -124,6 +129,7 @@ export default class TFrame {
   }
   /** подключаем детей к родителям */
   init() {
+    this.destroyConnections();
     (this.owner.vNode as VTextEdit)?.turnOn_frameMode();
     this.updateIoClasses();
     if (this.parentsLID.length === 0) return;
@@ -287,7 +293,28 @@ export default class TFrame {
     this.owner.vNode?.turnOn_frameMode();
     this.updateIoClasses();
   }
+  destroyConnections() {
+    this.parents.forEach((p) => {
+      p.path.remove();
+      p.node.frame?.children.delete(this.owner);
+    });
+    this.parents.clear();
+
+    this.children.forEach((ch) => {
+      if (ch.frame) {
+        for (const p of Array.from(ch.frame.parents)) {
+          if (p.node === this.owner) {
+            p.path.remove();
+            ch.frame.parents.delete(p);
+          }
+        }
+      }
+    });
+    this.children.clear();
+  }
+
   turnOff_frameMode() {
+    this.destroyConnections();
     this.isFrame = false;
     this._isFrameIn = false;
     this._isFrameOut = false;

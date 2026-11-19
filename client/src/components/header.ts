@@ -12,9 +12,7 @@ export function renderHeader(): void {
 
   header.innerHTML = `
     <nav>
-      <div class="logo-bl">
-        <a href="/" class="logo" title="На главную"></a>
-        <c-breadcrumbs></c-breadcrumbs>
+      <div class="main-menu-bl">
         <c-main-menu></c-main-menu>
       </div>
       

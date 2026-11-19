@@ -56,6 +56,10 @@ export class SSEService {
         client.res.write(payload);
       } catch (err) {
         console.warn(`[SSEService] Ошибка отправки клиенту ${client.id}:`, err);
+        room.delete(client);
+        if (room.size === 0) {
+          this.rooms.delete(normalizedDeskId);
+        }
       }
     }
   }

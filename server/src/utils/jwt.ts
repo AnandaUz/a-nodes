@@ -16,11 +16,11 @@ export interface TokenPayload {
 }
 
 export const generateToken = (payload: TokenPayload): string => {
-  return jwt.sign(payload, JWT_SECRET, { expiresIn: '15m' });
+  return jwt.sign(payload, JWT_SECRET, { expiresIn: '14d' });
 };
 
 export const generateRefreshToken = (payload: TokenPayload): string => {
-  return jwt.sign({ id: payload.id }, JWT_REFRESH_SECRET, { expiresIn: '30d' });
+  return jwt.sign({ id: payload.id }, JWT_REFRESH_SECRET, { expiresIn: '60d' });
 };
 
 export const verifyToken = (token: string): TokenPayload | null => {

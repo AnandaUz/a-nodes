@@ -188,12 +188,12 @@ describe("TList (листГруппа)", () => {
     const childHidden = new LNode();
 
     childNormal.list.initParent(parent);
-    expect(parent.list.hasRepeatChildren()).toBe(false);
+    expect(parent.list.hasSimpleChildren()).toBe(true);
     expect(parent.list.hasHiddenChildren()).toBe(false);
 
     childRepeat.repeatMode.mode = 1;
     childRepeat.list.initParent(parent);
-    expect(parent.list.hasRepeatChildren()).toBe(true);
+    expect(parent.list.hasSimpleChildren()).toBe(true);
 
     childHidden.hiddenBD = true;
     childHidden.list.initParent(parent);

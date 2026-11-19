@@ -73,6 +73,7 @@ export class LNode_TextEdit extends LNode {
     }
   }
   turnOff_EditTitleMode() {
+    if (!this.isEditMode) return;
     // console.log("turnOff", this.title);
     core.mode.textEditing = false;
     core.mode.textNode = false;

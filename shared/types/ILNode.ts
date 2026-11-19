@@ -6,7 +6,6 @@ export interface ITList {
   index?: number | undefined;
   tab?: number | undefined;
   isListOpen?: boolean;
-  isRepeatsOpen?: boolean;
   isHiddenOpen?: boolean;
 }
 export interface IFrame {

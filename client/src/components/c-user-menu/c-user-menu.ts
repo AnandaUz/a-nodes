@@ -3,7 +3,20 @@ import "./c-user-menu.scss";
 import Tools from "@/features/core/Tools";
 import { escapeHtml } from "@/features/core/escapeHtml";
 class CUserMenu extends HTMLElement {
+  private isInitialized = false;
+  private abortController: AbortController | null = null;
+
+  disconnectedCallback() {
+    this.abortController?.abort();
+    this.abortController = null;
+  }
+
   connectedCallback() {
+    if (this.isInitialized) return;
+    this.isInitialized = true;
+    this.abortController = new AbortController();
+    const signal = this.abortController.signal;
+
     const user = getUser();
     const content = this.innerHTML;
 
@@ -46,16 +59,24 @@ class CUserMenu extends HTMLElement {
       });
 
       // клик в любом другом месте — закрывает меню
-      document.addEventListener("click", function (e) {
-        if (!wrap.contains(e.target as Node)) {
-          wrap.classList.remove("open");
-        }
-      });
+      document.addEventListener(
+        "click",
+        function (e) {
+          if (!wrap.contains(e.target as Node)) {
+            wrap.classList.remove("open");
+          }
+        },
+        { signal },
+      );
 
       // ESC тоже закрывает
-      document.addEventListener("keydown", function (e) {
-        if (e.key === "Escape") wrap.classList.remove("open");
-      });
+      document.addEventListener(
+        "keydown",
+        function (e) {
+          if (e.key === "Escape") wrap.classList.remove("open");
+        },
+        { signal },
+      );
     }
   }
 }

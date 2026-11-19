@@ -208,7 +208,17 @@ header {
     padding: 6px 12px;
     box-sizing: border-box;
     width: 100%;
+    position: relative;
   }
+}
+
+.main-menu-bl {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  pointer-events: auto;
 }
 
 .logo-bl {

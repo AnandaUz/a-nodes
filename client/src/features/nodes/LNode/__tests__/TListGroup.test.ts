@@ -136,9 +136,9 @@ describe("TList (листГруппа)", () => {
     expect(node1.list.children?.has(node2)).toBe(true);
     expect(node1.list.children?.has(node3)).toBe(true);
 
-    // Хватаем 3 ноду и перемещаем на 10 пикселей вниз — должна оторваться от дерева
+    // Хватаем 3 ноду и перемещаем вниз за пределы дерева (> DROP_TREE_BOTTOM_MARGIN = 10) — должна оторваться от дерева
     core.selectManager.selectNode(node3);
-    dragNode(node3, node3.x, node3.y + 10);
+    dragNode(node3, node3.x, node3.y + 25);
 
     node1.list.checkTree();
 

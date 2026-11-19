@@ -46,6 +46,7 @@ export class DndController {
     this.movingElement.addEventListener("pointerdown", this.onPointerDown);
     this.movingElement.addEventListener("pointermove", this.onPointerMove);
     this.movingElement.addEventListener("pointerup", this.onPointerUp);
+    this.movingElement.addEventListener("pointercancel", this.onPointerCancel);
   }
 
   unbind() {
@@ -58,8 +59,13 @@ export class DndController {
       this.movingElement.removeEventListener("pointerdown", this.onPointerDown);
       this.movingElement.removeEventListener("pointermove", this.onPointerMove);
       this.movingElement.removeEventListener("pointerup", this.onPointerUp);
+      this.movingElement.removeEventListener("pointercancel", this.onPointerCancel);
     }
   }
+
+  private onPointerCancel = (_e: PointerEvent) => {
+    this.cancelDrag();
+  };
 
   cancelDrag() {
     if (!this.isDragging) return;

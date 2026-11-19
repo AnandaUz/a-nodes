@@ -531,6 +531,7 @@ export async function bulkSaveNodes(nodes: any[], userId?: string) {
     const targetPageId = updateData.pI ?? updateData.pageId;
     if (
       targetPageId &&
+      targetPageId !== "root" &&
       !allowedPageIds.has(String(targetPageId))
     ) {
       return;
@@ -548,11 +549,26 @@ export async function bulkSaveNodes(nodes: any[], userId?: string) {
       }
     }
 
+    const rawPI = updateData.pI ?? updateData.pageId;
+    if (rawPI === "root" || rawPI === "") {
+      delete setFields.pI;
+      unsetFields.pI = "";
+    } else if (rawPI !== undefined) {
+      if (isValidObjectId(String(rawPI))) {
+        setFields.pI = new mongoose.Types.ObjectId(String(rawPI));
+      } else {
+        delete setFields.pI;
+        unsetFields.pI = "";
+      }
+    }
+
     const effectiveType = setFields.T ?? existingDoc?.T;
     const effectivePageId =
-      "pI" in setFields || "pI" in unsetFields
+      "pI" in setFields
         ? setFields.pI
-        : existingDoc?.pI;
+        : "pI" in unsetFields
+          ? undefined
+          : existingDoc?.pI;
     const isRootNode = !effectivePageId;
 
     if (isRootNode) {
@@ -567,8 +583,13 @@ export async function bulkSaveNodes(nodes: any[], userId?: string) {
       }
     }
 
-    if (setFields.c && isValidObjectId(setFields.c)) {
-      setFields.c = new mongoose.Types.ObjectId(setFields.c);
+    if (setFields.c !== undefined) {
+      if (setFields.c && isValidObjectId(String(setFields.c))) {
+        setFields.c = new mongoose.Types.ObjectId(String(setFields.c));
+      } else {
+        delete setFields.c;
+        unsetFields.c = "";
+      }
     }
 
     setFields.lU = now;
@@ -813,7 +834,8 @@ export async function createQuickNode(input: QuickAddNodeInput) {
     if (typeof n.L === "number") {
       const pLID = (n.L >> 15) & 0x1ffff;
       if (pLID === targetParentLID) {
-        const cIdx = (n.L >> 3) & 0xfff;
+        const rawIdx = (n.L >> 3) & 0xfff;
+        const cIdx = rawIdx > 0 ? rawIdx - 1 : 0;
         if (cIdx > maxChildIndex) maxChildIndex = cIdx;
       }
     }
@@ -824,9 +846,7 @@ export async function createQuickNode(input: QuickAddNodeInput) {
       ? customIndex
       : maxChildIndex !== -1
         ? maxChildIndex + 1
-        : customParentTitle || customParentLID !== undefined
-          ? 1
-          : 22;
+        : 0;
 
   // Упаковываем L: tab (3 бита), index (12 бит), parentLID (17 бит)
   const newL = packL(targetTab, finalIndex, targetParentLID);

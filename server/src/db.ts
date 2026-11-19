@@ -17,15 +17,28 @@ export const waitForDb = async (timeoutMs = 6000): Promise<boolean> => {
     if (mongoose.connection.readyState !== 2) return false;
 
     return new Promise((resolve) => {
-        const timer = setTimeout(() => resolve(isDbReady()), timeoutMs);
-        mongoose.connection.once('connected', () => {
-            clearTimeout(timer);
+        let cleanup = () => {};
+        const onConnected = () => {
+            cleanup();
             resolve(true);
-        });
-        mongoose.connection.once('error', () => {
-            clearTimeout(timer);
+        };
+        const onError = () => {
+            cleanup();
             resolve(false);
-        });
+        };
+        const timer = setTimeout(() => {
+            cleanup();
+            resolve(isDbReady());
+        }, timeoutMs);
+
+        cleanup = () => {
+            clearTimeout(timer);
+            mongoose.connection.off('connected', onConnected);
+            mongoose.connection.off('error', onError);
+        };
+
+        mongoose.connection.once('connected', onConnected);
+        mongoose.connection.once('error', onError);
     });
 };
 

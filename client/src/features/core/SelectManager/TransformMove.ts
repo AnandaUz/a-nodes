@@ -42,6 +42,7 @@ export class TransformMove {
 
     window.addEventListener("pointermove", this.onPointerMove);
     window.addEventListener("pointerup", this.onPointerUp);
+    window.addEventListener("pointercancel", this.onPointerUp);
     core.mode.selectMoving = true;
 
     if (e) {
@@ -146,12 +147,39 @@ export class TransformMove {
     this.active = false;
     core.mode.selectMoving = false;
     core.mode.wasMoving = false;
+    core.mode.isShiftDrag = false;
     window.removeEventListener("pointermove", this.onPointerMove);
     window.removeEventListener("pointerup", this.onPointerUp);
+    window.removeEventListener("pointercancel", this.onPointerUp);
 
     if (movedList.length > 0) {
       core.store.emit(EVENTS.node.selectedMoved, movedList);
     }
     commitMoveHistoryTransaction(movedList);
   };
+
+  cancel() {
+    if (!this.active) return;
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    this.lastPointerEvent = null;
+    DropSlotService.getInstance().hideIndicator();
+    this.startPositions.forEach((startPos, node) => {
+      node.vNode?.body.classList.remove("is-dragging");
+      node.x = startPos.x;
+      node.y = startPos.y;
+      node.vNode?.applyPosition(false);
+      node.vNode?.onStop();
+    });
+    this.startPositions.clear();
+    this.active = false;
+    core.mode.selectMoving = false;
+    core.mode.wasMoving = false;
+    core.mode.isShiftDrag = false;
+    window.removeEventListener("pointermove", this.onPointerMove);
+    window.removeEventListener("pointerup", this.onPointerUp);
+    window.removeEventListener("pointercancel", this.onPointerUp);
+  }
 }

@@ -28,8 +28,10 @@ export function checkTree(owner: LNode): void {
   const gather = (node: LNode) => {
     if (node.list.children) {
       for (const child of node.list.children) {
-        descendants.push(child);
-        gather(child);
+        if (!child.hidden) {
+          descendants.push(child);
+          gather(child);
+        }
       }
     }
   };
@@ -188,6 +190,15 @@ export function clearParent(list: TList, owner: LNode): LNode[] {
   return willRefParent;
 }
 
+export function isNodeOrAncestorCollapsed(node: LNode): boolean {
+  let curr: LNode | null | undefined = node;
+  while (curr) {
+    if (!curr.list?.isListOpen || curr.hidden) return true;
+    curr = curr.list?.parentNode;
+  }
+  return false;
+}
+
 function isDescendant(candidate: LNode, root: LNode): boolean {
   let curr: LNode | null | undefined = candidate.list.parentNode;
   const seen = new Set<LNode>();
@@ -272,6 +283,8 @@ export function setParent(
     owner.refresh();
   }
 
+  const isCollapsed = isNodeOrAncestorCollapsed(parent);
+
   if (!parent.list.children) parent.list.children = new Set();
   parent.list.children.add(owner);
 
@@ -279,7 +292,9 @@ export function setParent(
     .filter((ch) => ch !== owner)
     .sort((a, b) => (a.list.index ?? 0) - (b.list.index ?? 0));
 
-  const targetIdx = Math.max(0, Math.min(Math.round(newIndex), siblings.length));
+  const targetIdx = isCollapsed
+    ? siblings.length
+    : Math.max(0, Math.min(Math.round(newIndex), siblings.length));
   siblings.splice(targetIdx, 0, owner);
 
   siblings.forEach((node, index) => {
@@ -288,6 +303,30 @@ export function setParent(
       node.save();
     }
   });
+
+  if (isCollapsed) {
+    owner.hidden = true;
+    owner.vNode?.hide();
+    core.selectManager?.unselectNode(owner);
+    if (owner.list.children?.size) {
+      owner.list.forEachChildren((child) => {
+        child.hidden = true;
+        child.vNode?.hide();
+        core.selectManager?.unselectNode(child);
+      });
+    }
+  } else if (!owner.hiddenBD && owner.hidden) {
+    owner.hidden = false;
+    owner.vNode?.show();
+    if (owner.list.children?.size && owner.list.isListOpen) {
+      owner.list.forEachChildren((child) => {
+        if (!child.hiddenBD) {
+          child.hidden = false;
+          child.vNode?.show();
+        }
+      });
+    }
+  }
 
   parent.list.invalidateChildrenOrder();
   parent.list.invalidateRectCache();

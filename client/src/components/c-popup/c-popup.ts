@@ -2,6 +2,7 @@ import "./c-popup.scss";
 
 export class CPopup extends HTMLElement {
   targetElement: HTMLElement | null = null;
+  private _outsideClickTimer: any = null;
   private _onOutsideClick = (e: PointerEvent) => {
     if (!this.contains(e.target as Node)) this.close();
   };
@@ -9,6 +10,10 @@ export class CPopup extends HTMLElement {
   onClose: (owner: any) => void = () => {};
 
   open(anchor?: HTMLElement) {
+    if (this._outsideClickTimer) {
+      clearTimeout(this._outsideClickTimer);
+      this._outsideClickTimer = null;
+    }
     this.setAttribute("open", "");
 
     if (!this.parentElement) {
@@ -29,15 +34,23 @@ export class CPopup extends HTMLElement {
     }
     this.onOpen(this.targetElement);
 
-    setTimeout(
-      () => document.addEventListener("click", this._onOutsideClick),
+    this._outsideClickTimer = setTimeout(
+      () => {
+        this._outsideClickTimer = null;
+        document.addEventListener("click", this._onOutsideClick);
+      },
       0,
     );
   }
 
   close() {
+    if (this._outsideClickTimer) {
+      clearTimeout(this._outsideClickTimer);
+      this._outsideClickTimer = null;
+    }
     this.removeAttribute("open");
     document.removeEventListener("click", this._onOutsideClick);
+    this.onClose(this.targetElement);
   }
 
   toggle(anchor?: HTMLElement, targetElement: any = null) {

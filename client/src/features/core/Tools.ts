@@ -7,6 +7,17 @@ export default {
   },
   getCursorIndex(container: HTMLElement, range: Range): number {
     let index = 0;
+    if (range.startContainer.nodeType === Node.ELEMENT_NODE) {
+      const parent = range.startContainer as Element;
+      for (let i = 0; i < range.startOffset && i < parent.childNodes.length; i++) {
+        const child = parent.childNodes[i];
+        if (child) {
+          index += child.textContent?.length ?? 0;
+        }
+      }
+      return index;
+    }
+
     const walk = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
 
     let node = walk.nextNode();
@@ -35,7 +46,8 @@ export default {
     // 0 = пн, 1 = вт, 2 = ср, 3 = чт, 4 = пт, 5 = сб, 6 = вс
     const today = new Date();
     const current = (today.getDay() + 6) % 7; // конвертируем JS (вс=0) в (пн=0)
-    const diff = (dayOfWeek - current + 7) % 7 || 7;
+    const targetDay = (dayOfWeek - 1 + 7) % 7;
+    const diff = (targetDay - current + 7) % 7 || 7;
     const result = new Date(today);
     result.setDate(today.getDate() + diff);
     return result;
@@ -57,7 +69,9 @@ export default {
         : parseInt(parts[2])
       : new Date().getFullYear();
 
-    return new Date(year, month, day);
+    const d = new Date(year, month, day);
+    if (Number.isNaN(d.getTime())) return null;
+    return d;
   },
   /** Определяет тип ввода - мышка или тачпад, а также ширину экрана */
   getInputMode() {

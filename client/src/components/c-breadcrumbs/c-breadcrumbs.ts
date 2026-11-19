@@ -79,34 +79,26 @@ export class CBreadcrumbs extends HTMLElement {
   private renderItems(items: BreadcrumbItem[]): void {
     if (!this.listEl) return;
 
-    if (!items || items.length === 0) {
+    if (!items || items.length <= 1) {
       this.listEl.innerHTML = "";
       return;
     }
 
+    const parentItems = items.slice(0, -1);
     const htmlParts: string[] = [];
 
-    items.forEach((item, index) => {
-      const isLast = index === items.length - 1;
+    parentItems.forEach((item, index) => {
       const safeTitle = this.escapeHtml(item.title || "Без названия");
-
-      if (isLast) {
-        htmlParts.push(`
-          <span class="crumb-item">
-            ${index > 0 ? SEPARATOR_SVG : ""}
-            <span class="crumb-current" title="${safeTitle}" aria-current="page">${safeTitle}</span>
-          </span>
-        `);
-      } else {
-        const href = this.resolveHref(item);
-        htmlParts.push(`
-          <span class="crumb-item">
-            ${index > 0 ? SEPARATOR_SVG : ""}
-            <a class="crumb-link" href="${href}" data-href="${href}" title="${safeTitle}">${safeTitle}</a>
-          </span>
-        `);
-      }
+      const href = this.resolveHref(item);
+      htmlParts.push(`
+        <span class="crumb-item">
+          ${index > 0 ? SEPARATOR_SVG : ""}
+          <a class="crumb-link" href="${href}" data-href="${href}" title="${safeTitle}">${safeTitle}</a>
+        </span>
+      `);
     });
+
+    htmlParts.push(SEPARATOR_SVG);
 
     this.listEl.innerHTML = htmlParts.join("");
   }

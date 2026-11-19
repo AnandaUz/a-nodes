@@ -308,6 +308,7 @@ export class Viewport {
     this.scene.addEventListener("pointerdown", this.onPointerDown);
     this.scene.addEventListener("pointermove", this.onPointerMove);
     this.scene.addEventListener("pointerup", this.onPointerUp);
+    this.scene.addEventListener("pointercancel", this.onPointerUp);
     this.scene.addEventListener("wheel", this.onWheel, { passive: false });
 
     this.scene.addEventListener("touchstart", this.gestureController.onTouchStart, {
@@ -321,8 +322,17 @@ export class Viewport {
 
     window.addEventListener("keydown", this.onKeyDown);
     window.addEventListener("keyup", this.onKeyUp);
+    window.addEventListener("blur", this.onWindowBlur);
     window.addEventListener("popstate", this.onPopState);
   }
+
+  private onWindowBlur = () => {
+    this.isSpaceDown = false;
+    if (this.isPanning) {
+      this.stopPan();
+    }
+    this.scene.style.cursor = "";
+  };
 
   destroy() {
     this.el.classList.remove("is-panning");
@@ -337,6 +347,7 @@ export class Viewport {
     this.scene.removeEventListener("pointerdown", this.onPointerDown);
     this.scene.removeEventListener("pointermove", this.onPointerMove);
     this.scene.removeEventListener("pointerup", this.onPointerUp);
+    this.scene.removeEventListener("pointercancel", this.onPointerUp);
     this.scene.removeEventListener("wheel", this.onWheel);
 
     this.scene.removeEventListener("touchstart", this.gestureController.onTouchStart);
@@ -346,6 +357,7 @@ export class Viewport {
 
     window.removeEventListener("keydown", this.onKeyDown);
     window.removeEventListener("keyup", this.onKeyUp);
+    window.removeEventListener("blur", this.onWindowBlur);
     window.removeEventListener("popstate", this.onPopState);
   }
 }

@@ -1,0 +1,36 @@
+{
+  "name": "А-нодс",
+  "short_name": "А-нодс",
+  "description": "А-нодс — визуальный редактор узлов и связей",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": [
+    "tabbed",
+    "standalone"
+  ],
+  "tab_strip": {
+    "new_tab_button": {
+      "url": "/"
+    },
+    "home_tab": {
+      "scope_patterns": [
+        { "pathname": "/" }
+      ]
+    }
+  },
+  "background_color": "#ffffff",
+  "theme_color": "#002e50",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "192x192 512x512",
+      "type": "image/svg+xml"
+    },
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

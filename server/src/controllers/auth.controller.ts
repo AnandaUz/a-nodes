@@ -17,6 +17,9 @@ const hashRefreshToken = (token: string): string =>
 
 export const googleAuth = async (req: Request, res: Response) => {
   const { credential } = req.body;
+  if (!credential || typeof credential !== "string") {
+    return res.status(400).json({ error: "Невалидный токен Google" });
+  }
   try {
     const clientId = process.env.GOOGLE_CLIENT_ID;
     if (!clientId) throw new Error("GOOGLE_CLIENT_ID не задан");
@@ -119,7 +122,7 @@ export const registerUser = async (req: Request, res: Response) => {
   try {
     const { name } = req.body;
 
-    if (!name || name.trim().length < 2) {
+    if (typeof name !== "string" || name.trim().length < 2) {
       return res.status(400).json({ error: "Имя слишком короткое" });
     }
 
@@ -195,7 +198,6 @@ export const verifySession = async (req: Request, res: Response) => {
 
     if (!user.picture && payload.picture) {
       user.picture = payload.picture;
-      await user.save();
     }
     if (!user.email && payload.email) {
       user.email = payload.email;

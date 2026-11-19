@@ -18,7 +18,6 @@ export default class TList {
   private _sortedChildren: LNode[] | null = null;
   _cachedRect: DOMRect | null = null;
   isListOpen: boolean = true;
-  isRepeatsOpen: boolean = false;
   isHiddenOpen: boolean = false;
 
   get index(): number | undefined {
@@ -64,21 +63,10 @@ export default class TList {
     return (this.children?.size ?? 0) > 0;
   }
 
-  hasRepeatChildren(): boolean {
-    if (!this.children?.size) return false;
-    for (const child of this.children) {
-      if (child.repeatMode.mode > 0 || !!child.repeatMode.date) {
-        return true;
-      }
-    }
-    return false;
-  }
-
   hasHiddenChildren(): boolean {
     if (!this.children?.size) return false;
     for (const child of this.children) {
-      const isRepeat = child.repeatMode.mode > 0 || !!child.repeatMode.date;
-      if (child.hiddenBD && !isRepeat) {
+      if (child.hiddenBD) {
         return true;
       }
     }
@@ -88,8 +76,7 @@ export default class TList {
   hasSimpleChildren(): boolean {
     if (!this.children?.size) return false;
     for (const child of this.children) {
-      const isRepeat = child.repeatMode.mode > 0 || !!child.repeatMode.date;
-      if (!child.hiddenBD && !isRepeat) {
+      if (!child.hiddenBD) {
         return true;
       }
     }

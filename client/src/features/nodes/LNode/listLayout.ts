@@ -4,6 +4,17 @@ import type TList from "./TList";
 
 let isLayoutRunning = false;
 
+function syncHiddenSubtreeY(node: LNode, y: number): void {
+  node.y = y;
+  if (node.list.children?.size) {
+    for (const ch of node.list.children) {
+      if (ch.hidden) {
+        syncHiddenSubtreeY(ch, y);
+      }
+    }
+  }
+}
+
 /**
  * @contract
  *   Предусловия: owner должен иметь непустой список детей (list.children).
@@ -96,7 +107,10 @@ export function syncChildrenCoordinates(
   let h = 0;
   for (const child of m) {
     child.x = node.x + GRID.x * (child.list.tab ?? 0);
-    if (child.hidden) continue;
+    if (child.hidden) {
+      syncHiddenSubtreeY(child, node.y);
+      continue;
+    }
     child.y = startY + h;
     const chH = child.vNode?.height || 0;
     h += chH;
@@ -118,7 +132,11 @@ function propagateTabsAndFrameClass(
   const m = parent.list.getSortedChildren();
   for (const child of m) {
     child.x = parent.x + GRID.x * (child.list.tab ?? 0);
-    if (child.hidden) continue;
+    if (child.hidden) {
+      child.y = parent.y;
+      propagateTabsAndFrameClass(child, baseX, isFrame, depth + 1);
+      continue;
+    }
     const xx = Math.round((child.x - baseX) / GRID.x);
     const strTab = xx.toString();
     const chVNode = child.vNode;
@@ -191,10 +209,11 @@ function layoutTree(
   let y1 = node.y + (node.vNode?.height ?? 0);
 
   for (const child of m) {
-    if (child.hidden) continue;
+    if (child.hidden) {
+      syncHiddenSubtreeY(child, node.y);
+      continue;
+    }
     const prevPos = oldPositions?.get(child);
-    const oldX = prevPos ? prevPos.x : child.x;
-    const oldY = prevPos ? prevPos.y : child.y;
 
     child.y = startY + h;
     totalIndexRef.count++;
@@ -204,10 +223,11 @@ function layoutTree(
     if (chVNode) {
       if (
         animate &&
-        (oldX !== child.x || oldY !== child.y) &&
+        prevPos &&
+        (prevPos.x !== child.x || prevPos.y !== child.y) &&
         typeof chVNode.animateMove === "function"
       ) {
-        chVNode.animateMove(oldX, oldY, child.x, child.y);
+        chVNode.animateMove(prevPos.x, prevPos.y, child.x, child.y);
       }
       const skipChildSVG = !(chVNode.elSVG || chVNode.elFrameBg);
       chVNode.applyPosition(skipChildSVG);

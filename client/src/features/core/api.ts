@@ -1,7 +1,6 @@
 import {
   getToken,
   refreshAccessToken,
-  removeTokens,
 } from "@services/auth.service";
 import type { INodeDB } from "@shared/types/INodeDB";
 
@@ -37,9 +36,9 @@ class API {
       if (response.status === 401) {
         const newToken = await refreshAccessToken();
         if (!newToken) {
-          removeTokens();
-          history.pushState({}, "", "/welcome");
-          // router.render();
+          if (!getToken()) {
+            history.pushState({}, "", "/welcome");
+          }
           throw new Error("Сессия истекла");
         }
         headers.set("Authorization", `Bearer ${newToken}`);
@@ -92,6 +91,16 @@ class API {
       method: "PUT",
       body: JSON.stringify(data),
     });
+    if (!response.ok) {
+      let errMsg = `HTTP ${response.status}`;
+      try {
+        const errJson = await response.json();
+        if (errJson?.message || errJson?.error) {
+          errMsg = errJson.message || errJson.error;
+        }
+      } catch {}
+      throw new Error(`Ошибка сохранения нод: ${errMsg}`);
+    }
     const result = (await response.json()) as
       | { ids?: string[]; serverTime?: string }
       | string[];
@@ -103,6 +112,9 @@ class API {
     const response = await this.fetchWithAuth(`/nodes/${id}`, {
       method: "DELETE",
     });
+    if (!response.ok) {
+      throw new Error(`Ошибка удаления ноды: HTTP ${response.status}`);
+    }
     return response.ok;
   }
   async deleteNodesBatch(ids: string[]) {
@@ -111,6 +123,9 @@ class API {
       method: "DELETE",
       body: JSON.stringify({ ids }),
     });
+    if (!response.ok) {
+      throw new Error(`Ошибка пакетного удаления нод: HTTP ${response.status}`);
+    }
     return response.ok;
   }
 }

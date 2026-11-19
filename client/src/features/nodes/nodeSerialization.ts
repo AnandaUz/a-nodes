@@ -305,10 +305,15 @@ export function diffDeskSnapshot(
 
   // 1. Удаляем отсутствующие / помеченные в корзину
   for (const node of toRemove) {
+    core.selectManager?.selectedNodes.delete(node);
+    node.unselect();
     node.remove();
     manager.unregisterNode(node);
     manager.spatialIndex.remove(node);
     existingMap.delete(node._id!);
+  }
+  if (core.selectManager) {
+    core.mode.selectedVNodeCount = core.selectManager.selectedNodes.size;
   }
 
   const addedNodes: LNode[] = [];
@@ -325,7 +330,11 @@ export function diffDeskSnapshot(
       }
       const currentDB = toDB(existing);
       if (!areNodesEqual(currentDB, nodeData)) {
+        const oldLID = existing.lID;
         fromDB(nodeData, existing);
+        if (oldLID && oldLID !== existing.lID) {
+          manager.nodesByLID.delete(oldLID);
+        }
         manager.registerNode(existing);
         updatedNodes.push(existing);
       }
@@ -424,6 +433,21 @@ export function diffDeskSnapshot(
 
   manager.initCloneLinks();
   manager.setPositionForAllLinkedChildNodes();
+
+  const frames = Array.from(manager.nodes).filter(
+    (n) => (n as LNode_TextEdit).frame?.isFrame,
+  ) as LNode_TextEdit[];
+
+  for (const frameNode of frames) {
+    frameNode.frame.init();
+  }
+  for (const frameNode of frames) {
+    frameNode.frame.initBtns();
+  }
+  for (const frameNode of frames) {
+    frameNode.frame.setBtnsState();
+    frameNode.frame.bringToFront();
+  }
 
   for (const node of updatedNodes) {
     node.vNode?.renderSVG();

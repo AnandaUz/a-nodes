@@ -61,7 +61,11 @@ export class SelectManager {
       this.selectedNodes.add(node);
     }
     core.mode.selectedVNodeCount = this.selectedNodes.size;
-    core.store?.emit(EVENTS.node.selected, vnode.node);
+    if (node.isSelected) {
+      core.store?.emit(EVENTS.node.selected, vnode.node);
+    } else {
+      core.store?.emit(EVENTS.node.unselected, vnode.node);
+    }
   }
   selectNode(
     node: LNode,
@@ -79,7 +83,11 @@ export class SelectManager {
     }
     vnode.select();
     core.mode.selectedVNodeCount = this.selectedNodes.size;
-    core.store?.emit(EVENTS.node.selected, vnode.node);
+    if (node.isSelected) {
+      core.store?.emit(EVENTS.node.selected, vnode.node);
+    } else {
+      core.store?.emit(EVENTS.node.unselected, vnode.node);
+    }
     return vnode;
   }
   unselectNode(node: LNode) {
@@ -133,6 +141,7 @@ export class SelectManager {
   }
 
   unmount() {
+    this.transformMove.cancel();
     this.body.remove();
     this.selectionRect.destroy();
   }

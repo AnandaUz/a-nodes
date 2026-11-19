@@ -101,8 +101,8 @@ export class Core {
   }
 
   async init(_params: Record<string, string>) {
-    const currentPath = window.location.pathname;
-    const deskId = currentPath.split("/").pop() || "root";
+    const currentPath = window.location.pathname.replace(/\/+$/, "");
+    const deskId = _params.id || currentPath.split("/").pop() || "root";
     this.mode.deskId = deskId;
 
     this.store = new Store();

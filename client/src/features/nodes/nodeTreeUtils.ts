@@ -43,13 +43,12 @@ export function applyTreeVisibility(parent: LNode): void {
     if (parent.hidden || !list.isListOpen) {
       child.hidden = true;
     } else {
-      const isRepeat = child.repeatMode.mode > 0 || !!child.repeatMode.date;
-      if (isRepeat && list.isRepeatsOpen) {
-        child.hidden = false;
-      } else if (child.hiddenBD && list.isHiddenOpen) {
+      if (child.hiddenBD && list.isHiddenOpen) {
         child.hidden = false;
       } else if (child.hiddenBD) {
         child.hidden = true;
+      } else {
+        child.hidden = false;
       }
     }
     applyTreeVisibility(child);

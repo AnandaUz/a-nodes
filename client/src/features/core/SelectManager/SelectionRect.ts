@@ -28,6 +28,7 @@ export default class SelectionRect {
       return;
     }
     const target = e.target as HTMLElement | null;
+    if (document.querySelector(".desk-scene") && !target?.closest(".desk-scene")) return;
     if (target?.closest(".vNode, .frame-bg")) return;
 
     if (core.mode.textEditing) {

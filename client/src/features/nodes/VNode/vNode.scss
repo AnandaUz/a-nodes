@@ -269,6 +269,7 @@
 
         &:hover {
             border-bottom: none;
+
             .el-divider {
                 opacity: 0.85;
             }
@@ -276,6 +277,7 @@
 
         &.is-selected {
             border-bottom: none;
+
             .el-divider {
                 filter: drop-shadow(0 0 1px var(--orange-color, #d45500));
             }
@@ -302,6 +304,7 @@
                 display: block;
                 min-width: 60px;
             }
+
             .el-divider {
                 display: none;
             }
@@ -657,60 +660,81 @@
     }
 
     .el-list-btns {
+        --list-btn-size: 14px;
         grid-column: title;
         grid-row: p-end/end;
         display: flex;
-        align-items: flex-start;
-        gap: 4px;
-        height: 5px;
-        margin: -6px 0 0;
+        align-items: center;
+        gap: 2px;
+        height: var(--list-btn-size);
+        margin: calc(var(--list-btn-size) * -0.5) 0 0;
         z-index: 10;
 
         .bt {
             position: relative;
-            width: 5px;
-            height: 5px;
-            border-radius: 2px;
+            width: var(--list-btn-size);
+            height: var(--list-btn-size);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: transparent;
             border: none;
             cursor: pointer;
-            opacity: 0.85;
-            transition: width 0.15s ease, height 0.15s ease, opacity 0.15s ease;
+            padding: 0;
+            flex-shrink: 0;
+            user-select: none;
+            opacity: 0.9;
+            transition: opacity 0.15s ease;
 
-            &::before {
+            &::after {
                 content: "";
-                position: absolute;
-                top: -2px;
-                left: -2px;
-                right: -2px;
-                bottom: -2px;
+                display: block;
+                box-sizing: border-box;
+                border-radius: 50%;
+                width: 7px;
+                height: 7px;
+                background-color: transparent;
+                border: 2px solid var(--ring-color);
+                transition: width 0.15s ease, height 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
             }
 
             &:hover {
-                width: 10px;
                 opacity: 1;
+
+                &::after {
+                    width: 9px;
+                    height: 9px;
+                    background-color: transparent;
+                    border: 3px solid var(--ring-hover, var(--ring-color));
+                }
             }
 
             &.open {
-                width: 10px;
-                height: 2px;
-                opacity: 0.9;
-
-                &:hover {
+                &::after {
+                    width: 5px;
                     height: 5px;
-                    opacity: 1;
+                    background-color: var(--dot-color);
+                    border: none;
+                }
+
+                &:hover::after {
+                    width: 5px;
+                    height: 5px;
+                    background-color: var(--dot-hover, var(--dot-color));
+                    border: none;
                 }
             }
 
             &.btn-open {
-                background: #727374;
-            }
-
-            &.btn-repeats {
-                background: hsl(32, 95%, 56%);
+                --dot-color: #9a9a9a;
+                --dot-hover: #253d4a;
+                --ring-color: #253d4a;
             }
 
             &.btn-hidden {
-                background: #4a90e2;
+                --dot-color: #228ec9;
+                --dot-hover: #196f9e;
+                --ring-color: #228ec9;
             }
         }
     }
@@ -723,7 +747,8 @@
 
     .el-indicators {
         display: flex;
-        gap: 10px;
+        align-items: center;
+        gap: 8px;
         height: 0px;
         grid-row: 2;
         grid-column: ind/end;
@@ -740,7 +765,10 @@
             }
 
             &.ind-hidden {
-                background-color: #4a90e2;
+                width: 14px;
+                height: 7px;
+                border-radius: 0;
+                background: url("@/assets/ico-hidden.svg") no-repeat center / contain;
             }
         }
     }

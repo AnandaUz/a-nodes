@@ -50,7 +50,18 @@ class DeskSnapshotStore {
             db.createObjectStore(MUTATIONS_STORE_NAME, { keyPath: "deskId" });
           }
         };
-        req.onsuccess = () => resolve(req.result);
+        req.onblocked = () => {
+          console.warn("[DeskSnapshotStore] Открытие IndexedDB заблокировано");
+          resolve(null);
+        };
+        req.onsuccess = () => {
+          const db = req.result;
+          db.onversionchange = () => {
+            db.close();
+            this.dbPromise = null;
+          };
+          resolve(db);
+        };
         req.onerror = () => {
           console.warn("[DeskSnapshotStore] Ошибка открытия IndexedDB, используется fallback:", req.error);
           resolve(null);

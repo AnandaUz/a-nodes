@@ -140,6 +140,7 @@ export class LNode implements ILNode {
       });
     }
 
+    (this as any).frame?.destroyConnections?.();
     this.vNode?.remove();
     if (this.list.parentNode) {
       const parentNode = this.list.parentNode;

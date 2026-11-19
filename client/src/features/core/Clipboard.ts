@@ -40,8 +40,16 @@ export class Clipboard {
   }
 
   async copyVNode(nodes: LNode[]) {
-    // Копируем только непосредственно переданные (выделенные) ноды
-    const selectedNodes = nodes;
+    // Собираем всё поддерево выделенных нод, включая дочерние
+    const subgraphNodes = new Set<LNode>();
+    for (const node of nodes) {
+      subgraphNodes.add(node);
+      node.list?.forEachChildren((child) => {
+        subgraphNodes.add(child);
+      });
+    }
+
+    const selectedNodes = Array.from(subgraphNodes);
     const selectedLIDs = new Set<number>();
     selectedNodes.forEach((n) => {
       if (n.lID !== undefined) selectedLIDs.add(n.lID);
@@ -93,35 +101,49 @@ export class Clipboard {
   }
 
   private escapeHtml(str: string): string {
-    return str.replace(/'/g, "&#39;").replace(/"/g, "&quot;");
+    return str
+      .replace(/&/g, "&amp;")
+      .replace(/'/g, "&#39;")
+      .replace(/"/g, "&quot;");
   }
 
   async paste(): Promise<{ nodes?: INodeDB[]; text?: string }> {
-    const items = await navigator.clipboard.read();
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.read) {
+        const items = await navigator.clipboard.read();
 
-    for (const item of items) {
-      if (item.types.includes("text/html")) {
-        const blob = await item.getType("text/html");
-        const html = await blob.text();
+        for (const item of items) {
+          if (item.types.includes("text/html")) {
+            const blob = await item.getType("text/html");
+            const html = await blob.text();
 
-        const match = html.match(/data-a-nodes="([^"]+)"/);
-        if (match) {
-          try {
-            const data = JSON.parse(this.unescapeHtml(match[1] || ""));
-            if (data.type === "a-nodes") {
-              return { nodes: data.nodes };
+            const match = html.match(/data-a-nodes="([^"]+)"/);
+            if (match) {
+              try {
+                const data = JSON.parse(this.unescapeHtml(match[1] || ""));
+                if (data.type === "a-nodes") {
+                  return { nodes: data.nodes };
+                }
+              } catch {}
             }
-          } catch {}
+          }
         }
       }
-    }
+    } catch {}
 
     // fallback — обычный текст
-    const text = await navigator.clipboard.readText();
-    return { text };
+    try {
+      const text = await navigator.clipboard.readText();
+      return { text };
+    } catch {
+      return {};
+    }
   }
 
   private unescapeHtml(str: string): string {
-    return str.replace(/&#39;/g, "'").replace(/&quot;/g, '"');
+    return str
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/&amp;/g, "&");
   }
 }

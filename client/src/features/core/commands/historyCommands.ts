@@ -1,6 +1,6 @@
 import { core } from "../core";
 import type { Command } from "../interfaces";
-import { fromDB, toDB, type INodeDB } from "@shared/types/INodeDB";
+import { fromDB, toDB, extractLIDFromS, type INodeDB } from "@shared/types/INodeDB";
 import type { LNode } from "@/features/nodes/LNode/LNode";
 import type { LNode_TextEdit } from "@/features/nodes/LNode/LNode_TextEdit";
 import type VTextEdit from "@/features/nodes/VNode/VTextEdit";
@@ -25,7 +25,7 @@ function resolveLiveNode(key: string, db?: INodeDB): LNode | undefined {
     const lid = Number(key.slice(4));
     if (lid > 0) return manager.getNodeByLID(lid);
   }
-  const dbLid = db?.s !== undefined ? db.s & ((1 << 17) - 1) : 0;
+  const dbLid = extractLIDFromS(db?.s);
   if (dbLid > 0) {
     return manager.getNodeByLID(dbLid);
   }
@@ -84,7 +84,7 @@ export function areHistoryStatesEqual(a: INodeDB, b: INodeDB): boolean {
     if ((a.x ?? 0) !== (b.x ?? 0) || (a.y ?? 0) !== (b.y ?? 0)) return false;
   }
   // В `s` младшие 17 бит — lID (может быть выдан через ensureLID без изменения состояния ноды),
-  // старшие биты — флаги (isFrame, hiddenBD, isListOpen, isRepeatsOpen, isHiddenOpen).
+  // старшие биты — флаги (isFrame, hiddenBD, isListOpen, isHiddenOpen).
   const flagsA = (a.s ?? 0) >> 17;
   const flagsB = (b.s ?? 0) >> 17;
   if (flagsA !== flagsB) return false;

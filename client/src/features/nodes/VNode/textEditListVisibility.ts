@@ -6,13 +6,8 @@ export function restoreSubtreeVisibility(parent: LNode): void {
   if (!parent.list.children?.size) return;
   const parentList = parent.list;
   parentList.children?.forEach((child) => {
-    const isRepeat = child.repeatMode.mode > 0 || !!child.repeatMode.date;
-    const isHidden = child.hiddenBD && !isRepeat;
-
     let shouldShow = true;
-    if (isRepeat && !parentList.isRepeatsOpen) {
-      shouldShow = false;
-    } else if (isHidden && !parentList.isHiddenOpen) {
+    if (child.hiddenBD && !parentList.isHiddenOpen) {
       shouldShow = false;
     }
 
@@ -33,7 +28,42 @@ export function restoreSubtreeVisibility(parent: LNode): void {
   });
 }
 
-function updateLayoutAfterVisibilityToggle(node: LNode, view: VTextEdit): void {
+function captureTreePositions(mainParent: LNode): {
+  oldPositions: Map<LNode, { x: number; y: number }>;
+  oldFrameRect: DOMRect | null;
+} {
+  const oldPositions = new Map<LNode, { x: number; y: number }>();
+  mainParent.list.forEachChildren((ch) => {
+    if (!ch.hidden) {
+      oldPositions.set(ch, { x: ch.x, y: ch.y });
+    }
+  });
+  const frameBgEl = mainParent.vNode?.elFrameBg;
+  let oldFrameRect: DOMRect | null = null;
+  const frameOwner = mainParent as unknown as { frame?: { isFrame: boolean } };
+  if (frameOwner.frame?.isFrame && frameBgEl) {
+    const transform = frameBgEl.style.transform;
+    const match = /translate\(([-\d.]+)px,\s*([-\d.]+)px\)/.exec(transform);
+    if (match && match[1] && match[2]) {
+      oldFrameRect = new DOMRect(
+        parseFloat(match[1]),
+        parseFloat(match[2]),
+        parseFloat(frameBgEl.style.width) || 0,
+        parseFloat(frameBgEl.style.height) || 0,
+      );
+    } else {
+      oldFrameRect = mainParent.getNodeRect();
+    }
+  }
+  return { oldPositions, oldFrameRect };
+}
+
+function updateLayoutAfterVisibilityToggle(
+  node: LNode,
+  view: VTextEdit,
+  oldPositions?: Map<LNode, { x: number; y: number }>,
+  oldFrameRect?: DOMRect | null,
+): void {
   const mainParent = node.list.mainParent || node;
   mainParent.list.setPositionForChildren(
     undefined,
@@ -42,8 +72,10 @@ function updateLayoutAfterVisibilityToggle(node: LNode, view: VTextEdit): void {
     true,
     false,
     true,
+    oldPositions,
+    oldFrameRect,
   );
-  mainParent.vNode?.renderSVG(true);
+  mainParent.vNode?.renderSVG(true, oldFrameRect);
   const frameNode = mainParent as unknown as {
     frame?: { isFrame: boolean; initBtns(): void; setBtnsState(): void; bringToFront(): void };
   };
@@ -57,6 +89,8 @@ function updateLayoutAfterVisibilityToggle(node: LNode, view: VTextEdit): void {
 }
 
 export function toggleListOpen(view: VTextEdit): void {
+  const mainParent = view.node.list.mainParent || view.node;
+  const { oldPositions, oldFrameRect } = captureTreePositions(mainParent);
   const list = view.node.list;
   list.isListOpen = !list.isListOpen;
   if (!list.isListOpen) {
@@ -76,47 +110,12 @@ export function toggleListOpen(view: VTextEdit): void {
     restoreSubtreeVisibility(view.node);
   }
 
-  updateLayoutAfterVisibilityToggle(view.node, view);
-}
-
-export function toggleRepeatsOpen(view: VTextEdit): void {
-  const list = view.node.list;
-  list.isRepeatsOpen = !list.isRepeatsOpen;
-
-  if (list.isRepeatsOpen) {
-    if (!list.isListOpen) {
-      list.isListOpen = true;
-    }
-    list.children?.forEach((child) => {
-      if (child.repeatMode.mode > 0 || !!child.repeatMode.date) {
-        child.hidden = false;
-        if (!child.vNode && core.nodeRenderer) {
-          core.nodeRenderer.createVNode(child);
-        } else {
-          child.vNode?.show();
-        }
-        if (child.list.isListOpen) {
-          restoreSubtreeVisibility(child);
-        }
-      }
-    });
-  } else {
-    list.children?.forEach((child) => {
-      if (child.repeatMode.mode > 0 || !!child.repeatMode.date) {
-        child.hidden = true;
-        child.vNode?.hide();
-        child.list.forEachChildren((grandChild) => {
-          grandChild.hidden = true;
-          grandChild.vNode?.hide();
-        });
-      }
-    });
-  }
-
-  updateLayoutAfterVisibilityToggle(view.node, view);
+  updateLayoutAfterVisibilityToggle(view.node, view, oldPositions, oldFrameRect);
 }
 
 export function toggleHiddenOpen(view: VTextEdit): void {
+  const mainParent = view.node.list.mainParent || view.node;
+  const { oldPositions, oldFrameRect } = captureTreePositions(mainParent);
   const list = view.node.list;
   list.isHiddenOpen = !list.isHiddenOpen;
 
@@ -125,8 +124,7 @@ export function toggleHiddenOpen(view: VTextEdit): void {
       list.isListOpen = true;
     }
     list.children?.forEach((child) => {
-      const isRepeat = child.repeatMode.mode > 0 || !!child.repeatMode.date;
-      if (child.hiddenBD && !isRepeat) {
+      if (child.hiddenBD) {
         child.hidden = false;
         if (!child.vNode && core.nodeRenderer) {
           core.nodeRenderer.createVNode(child);
@@ -140,8 +138,7 @@ export function toggleHiddenOpen(view: VTextEdit): void {
     });
   } else {
     list.children?.forEach((child) => {
-      const isRepeat = child.repeatMode.mode > 0 || !!child.repeatMode.date;
-      if (child.hiddenBD && !isRepeat) {
+      if (child.hiddenBD) {
         child.hidden = true;
         child.vNode?.hide();
         child.list.forEachChildren((grandChild) => {
@@ -152,7 +149,7 @@ export function toggleHiddenOpen(view: VTextEdit): void {
     });
   }
 
-  updateLayoutAfterVisibilityToggle(view.node, view);
+  updateLayoutAfterVisibilityToggle(view.node, view, oldPositions, oldFrameRect);
 }
 
 export function refreshListBtns(view: VTextEdit): void {
@@ -184,22 +181,7 @@ export function refreshListBtns(view: VTextEdit): void {
     }
   }
 
-  // 2. Оранжевый индикатор (btn-repeats)
-  if (view.btnRepeats) {
-    const hasRepeats = list.hasRepeatChildren();
-    if (!hasRepeats) {
-      view.btnRepeats.style.display = "none";
-    } else {
-      view.btnRepeats.style.display = "";
-      if (list.isRepeatsOpen) {
-        view.btnRepeats.classList.add("open");
-      } else {
-        view.btnRepeats.classList.remove("open");
-      }
-    }
-  }
-
-  // 3. Синий индикатор (btn-hidden)
+  // 2. Синий индикатор (btn-hidden)
   if (view.btnHidden) {
     const hasHidden = list.hasHiddenChildren();
     if (!hasHidden) {
