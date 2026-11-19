@@ -133,6 +133,11 @@ export class DropSlotService {
     }
 
     const movedList = [...movedNodes];
+    const hasFrames = movedList.some(
+      (n) => (n as unknown as { frame?: { isFrame: boolean } }).frame?.isFrame,
+    );
+    if (hasFrames) return null;
+
     const regularNodes = movedList
       .filter(
         (n) =>
@@ -150,7 +155,7 @@ export class DropSlotService {
     if (allNodes) {
       for (const node of allNodes) {
         if (effectiveMovedNodes.has(node)) continue;
-        if (node.hidden || node.hiddenBD || node.inTrash) continue;
+        if (node.hidden || node.inTrash) continue;
         const isRoot = !node.list?.parentNode;
         if (isRoot) {
           candidateTrees.push(node);
@@ -170,7 +175,7 @@ export class DropSlotService {
         otherNodes.add(root);
       }
       root.list.forEachChildren((ch) => {
-        if (!effectiveMovedNodes.has(ch) && !ch.hidden && !ch.hiddenBD) {
+        if (!effectiveMovedNodes.has(ch) && !ch.hidden) {
           otherNodes.add(ch);
         }
       });
@@ -245,7 +250,7 @@ export class DropSlotService {
     const gatherChildren = (node: LNode) => {
       if (!node.list.children) return;
       for (const child of node.list.children) {
-        if (effectiveMovedNodes.has(child) || child.hidden || child.hiddenBD)
+        if (effectiveMovedNodes.has(child) || child.hidden)
           continue;
         visibleChildren.push(child);
         gatherChildren(child);

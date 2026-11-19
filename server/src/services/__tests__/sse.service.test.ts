@@ -50,5 +50,35 @@ describe("SSEService", () => {
     expect(resSender.write).not.toHaveBeenCalled();
     expect(resReceiver.write).toHaveBeenCalledWith(`data: ${JSON.stringify(payload)}\n\n`);
   });
+
+  it("createTicket генерирует одноразовый билет и сжигает его после consumeTicket", () => {
+    const sse = new SSEService();
+    const ticket = sse.createTicket("user-42");
+    expect(ticket).toBeDefined();
+
+    // Первый раз успешно потребляет билет
+    const userId = sse.consumeTicket(ticket);
+    expect(userId).toBe("user-42");
+
+    // Второй раз билет уже сожжён (single-use)
+    const secondTry = sse.consumeTicket(ticket);
+    expect(secondTry).toBeNull();
+  });
+
+  it("closeAll закрывает все открытые SSE-соединения", () => {
+    const sse = new SSEService();
+    const res1 = { write: vi.fn(), end: vi.fn(), writableEnded: false } as unknown as Response;
+    const res2 = { write: vi.fn(), end: vi.fn(), writableEnded: false } as unknown as Response;
+
+    sse.subscribe("desk-1", { id: "c1", res: res1 });
+    sse.subscribe("desk-2", { id: "c2", res: res2 });
+
+    sse.closeAll();
+
+    expect((res1 as any).end).toHaveBeenCalled();
+    expect((res2 as any).end).toHaveBeenCalled();
+    expect(sse.getClientCount("desk-1")).toBe(0);
+    expect(sse.getClientCount("desk-2")).toBe(0);
+  });
 });
 

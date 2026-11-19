@@ -36,7 +36,12 @@ export function setPositionForChildren(
   oldPositions?: Map<LNode, { x: number; y: number }>,
   customOldFrameRect?: DOMRect | null,
 ): number {
-  if (!list.children?.size) return 0;
+  if (!list.children?.size) {
+    if (isRoot) {
+      owner.vNode?.renderSVG(animate, customOldFrameRect ?? null);
+    }
+    return 0;
+  }
   if (isRoot && isLayoutRunning) return 0;
 
   if (isRoot) {
@@ -246,7 +251,9 @@ function layoutTree(
       const childRect = child.list._cachedRect ?? child.getNodeRect(true);
       x0 = Math.min(x0, childRect.x);
       y0 = Math.min(y0, childRect.y);
-      x1 = Math.max(x1, childRect.x + childRect.width);
+      x1 = child.isOutGroupHeader
+        ? x1
+        : Math.max(x1, childRect.x + childRect.width);
       y1 = Math.max(y1, childRect.y + childRect.height);
     } else {
       const chW = chVNode?.width ?? 0;
@@ -259,7 +266,7 @@ function layoutTree(
       } as DOMRect;
       x0 = Math.min(x0, child.x);
       y0 = Math.min(y0, child.y);
-      x1 = Math.max(x1, child.x + chW);
+      x1 = child.isOutGroupHeader ? x1 : Math.max(x1, child.x + chW);
       y1 = Math.max(y1, child.y + chH);
     }
   }

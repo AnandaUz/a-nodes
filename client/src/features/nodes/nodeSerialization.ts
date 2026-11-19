@@ -89,11 +89,22 @@ export function instantiateSubgraph(
     }
 
     if (node.clones) {
-      if (node.clones.mainNodeLID && lidMap.has(node.clones.mainNodeLID)) {
-        node.clones.mainNodeLID = lidMap.get(node.clones.mainNodeLID)!;
+      if (node.clones.mainNodeLID) {
+        if (lidMap.has(node.clones.mainNodeLID)) {
+          node.clones.mainNodeLID = lidMap.get(node.clones.mainNodeLID)!;
+        } else {
+          node.clones.mainNodeLID = 0;
+          if (node.type === NODE_TYPES.TEXT_EDIT_CLONE.id) {
+            node.type = NODE_TYPES.TEXT_EDIT.id;
+          }
+        }
       }
-      if (node.clones.sourceNodeId && idMap.has(node.clones.sourceNodeId)) {
-        node.clones.sourceNodeId = idMap.get(node.clones.sourceNodeId)!;
+      if (node.clones.sourceNodeId) {
+        if (idMap.has(node.clones.sourceNodeId)) {
+          node.clones.sourceNodeId = idMap.get(node.clones.sourceNodeId)!;
+        } else if (node.type === NODE_TYPES.TEXT_EDIT_CLONE.id) {
+          node.type = NODE_TYPES.TEXT_EDIT.id;
+        }
       }
     }
 
@@ -199,6 +210,9 @@ function processNodeLinksAndCompatibility(node: LNode, manager: NodeManager) {
     const now = new Date();
     if (node.repeatMode.date < now && node.hiddenBD) {
       node.hiddenBD = false;
+      if (!node.repeatMode.mode || node.repeatMode.mode <= 0) {
+        node.repeatMode.date = null;
+      }
       node.save();
     }
   }
@@ -207,7 +221,26 @@ function processNodeLinksAndCompatibility(node: LNode, manager: NodeManager) {
   if (node.isLockedInOutFrame) return;
   if (node.list.parentLID && node.list.parentLID !== node.lID) {
     const parentNode = manager.getNodeByLID(node.list.parentLID);
-    if (parentNode && !parentNode.inTrash) {
+    let hasCycle = false;
+    let check: LNode | null | undefined = parentNode;
+    const visited = new Set<LNode>([node]);
+    while (check) {
+      if (visited.has(check)) {
+        hasCycle = true;
+        break;
+      }
+      visited.add(check);
+      check = check.list?.parentNode;
+    }
+    if (hasCycle) {
+      node.list.parentLID = undefined;
+      if (node.list.parentNode) {
+        node.list.parentNode.list.children?.delete(node);
+        node.list.parentNode.list.invalidateChildrenOrder();
+        node.list.parentNode.vNode?.refreshListBtns?.();
+        node.list.parentNode = null;
+      }
+    } else if (parentNode && !parentNode.inTrash) {
       if (node.list.parentNode !== parentNode) {
         if (node.list.parentNode) {
           node.list.parentNode.list.children?.delete(node);
@@ -280,9 +313,11 @@ export function diffDeskSnapshot(
     const id = rawData._id;
     if (!id) continue;
     const nodeData = { ...rawData };
-    const rawType = nodeData.T ?? (nodeData as any).type;
-    if (rawType === NODE_TYPES.FRAME.main || rawType === 21) {
+    const rawType = rawData.T ?? (rawData as any).type;
+    const isLegacyFrame = rawType === NODE_TYPES.FRAME.main || rawType === 21;
+    if (isLegacyFrame) {
       nodeData.T = NODE_TYPES.TEXT_EDIT.id;
+      (nodeData as any)._isLegacyFrame = true;
     }
     snapshotMap.set(id, nodeData);
   }
@@ -355,8 +390,7 @@ export function diffDeskSnapshot(
         continue;
       }
       const rawType = nodeData.T ?? (nodeData as any).type;
-      const isFrameAdaptation =
-        rawType === NODE_TYPES.FRAME.main || rawType === 21;
+      const isFrameAdaptation = Boolean((nodeData as any)._isLegacyFrame);
       const newNode = manager.addNode(
         isFrameAdaptation ? NODE_TYPES.TEXT_EDIT.id : rawType || 0,
       );
@@ -494,7 +528,7 @@ export function loadDeskSnapshot(
   manager.clear();
 
   for (const nodeData of snapshot.nodes) {
-    if (nodeData.isLockedInOutFrame) continue;
+    if (nodeData.isLockedInOutFrame || nodeData.inTrash || nodeData.ok) continue;
     const { _id } = nodeData;
     if (!_id) continue;
 

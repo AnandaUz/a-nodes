@@ -5,6 +5,7 @@ import {
   clearAllAppData,
   cleanupLegacyStorage,
 } from "./storage";
+import { clearUsersCache } from "./users.service";
 
 if (typeof window !== "undefined") {
   cleanupLegacyStorage();
@@ -22,9 +23,9 @@ export interface AuthResponse {
 // --- токены ---
 
 export function saveTokens(token: string, refreshToken: string): void {
-  localStorage.setItem(STORAGE_KEYS.AUTH_TOKEN, token);
-  localStorage.setItem(STORAGE_KEYS.AUTH_REFRESH_TOKEN, refreshToken);
   try {
+    localStorage.setItem(STORAGE_KEYS.AUTH_TOKEN, token);
+    localStorage.setItem(STORAGE_KEYS.AUTH_REFRESH_TOKEN, refreshToken);
     localStorage.removeItem(LEGACY_STORAGE_KEYS.AUTH_TOKEN);
     localStorage.removeItem(LEGACY_STORAGE_KEYS.AUTH_REFRESH_TOKEN);
   } catch {}
@@ -45,6 +46,11 @@ export function getRefreshToken(): string | null {
 }
 
 export function removeTokens(): void {
+  localStorage.removeItem(STORAGE_KEYS.AUTH_TOKEN);
+  localStorage.removeItem(STORAGE_KEYS.AUTH_REFRESH_TOKEN);
+  localStorage.removeItem(LEGACY_STORAGE_KEYS.AUTH_TOKEN);
+  localStorage.removeItem(LEGACY_STORAGE_KEYS.AUTH_REFRESH_TOKEN);
+  clearUsersCache();
   void clearAllAppData();
 }
 
@@ -132,13 +138,16 @@ export async function logout(): Promise<void> {
   const token = getToken();
 
   try {
-    await fetch(`${API_URL}/api/auth/logout`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${token}` },
-    });
+    if (token) {
+      await fetch(`${API_URL}/api/auth/logout`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      }).catch(() => {});
+    }
   } finally {
     removeUser();
-    removeTokens();
+    clearUsersCache();
+    await clearAllAppData();
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("auth:logout"));
     }
@@ -146,8 +155,8 @@ export async function logout(): Promise<void> {
 }
 
 export function saveUser(user: IUser): void {
-  localStorage.setItem(STORAGE_KEYS.AUTH_USER, JSON.stringify(user));
   try {
+    localStorage.setItem(STORAGE_KEYS.AUTH_USER, JSON.stringify(user));
     localStorage.removeItem(LEGACY_STORAGE_KEYS.AUTH_USER);
   } catch {}
 }
@@ -192,15 +201,25 @@ export function loadGsi(): Promise<void> {
       'script[src="https://accounts.google.com/gsi/client"]',
     );
     if (existing) {
+      if ((existing as any).dataset?.loaded === "true") return resolve();
       existing.addEventListener("load", () => resolve());
-      existing.addEventListener("error", reject);
+      existing.addEventListener("error", (err) => {
+        existing.remove();
+        reject(err);
+      });
       return;
     }
     const script = document.createElement("script");
     script.src = "https://accounts.google.com/gsi/client";
     script.async = true;
-    script.onload = () => resolve();
-    script.onerror = reject;
+    script.onload = () => {
+      script.dataset.loaded = "true";
+      resolve();
+    };
+    script.onerror = (err) => {
+      script.remove();
+      reject(err);
+    };
     document.head.appendChild(script);
   });
 }

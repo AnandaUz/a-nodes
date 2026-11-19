@@ -25,6 +25,7 @@ export function intersects(a: BBox, b: BBox): boolean {
 }
 
 export function bboxArea(b: BBox): number {
+  if (!isFinite(b.minX) || !isFinite(b.maxX) || !isFinite(b.minY) || !isFinite(b.maxY)) return 0;
   return Math.max(0, b.maxX - b.minX) * Math.max(0, b.maxY - b.minY);
 }
 
@@ -33,10 +34,18 @@ export function enlargedArea(a: BBox, b: BBox): number {
   const minY = Math.min(a.minY, b.minY);
   const maxX = Math.max(a.maxX, b.maxX);
   const maxY = Math.max(a.maxY, b.maxY);
-  return (maxX - minX) * (maxY - minY);
+  if (!isFinite(minX) || !isFinite(maxX) || !isFinite(minY) || !isFinite(maxY)) return 0;
+  return Math.max(0, maxX - minX) * Math.max(0, maxY - minY);
 }
 
 function updateNodeBBox<T>(node: RTreeNode<T>): void {
+  if (node.children.length === 0) {
+    node.minX = 0;
+    node.minY = 0;
+    node.maxX = 0;
+    node.maxY = 0;
+    return;
+  }
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
@@ -268,7 +277,16 @@ export class RTree<T> {
 
             for (let p = stack.length - 2; p >= 0; p--) {
               const ancestor = stack[p]?.node;
-              if (ancestor) updateNodeBBox(ancestor);
+              if (ancestor) {
+                const childNode = stack[p + 1]?.node;
+                if (childNode && childNode.children.length === 0 && childNode !== this.root) {
+                  const idx = ancestor.children.indexOf(childNode as any);
+                  if (idx !== -1) {
+                    ancestor.children.splice(idx, 1);
+                  }
+                }
+                updateNodeBBox(ancestor);
+              }
             }
 
             const firstChild = this.root.children[0];

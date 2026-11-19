@@ -1,6 +1,12 @@
 @use "@/styles/breakpoints";
 
 c-nodes-menu {
+    display: none;
+
+    &:has(> div.active) {
+        display: block;
+    }
+
     border-radius: 5px;
     position: fixed;
     right: 3px;

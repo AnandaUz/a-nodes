@@ -10,12 +10,12 @@ export function renderHeader(): void {
   const isAuth = !!getToken();
   const user = getUser();
   const path = window.location.pathname;
-  const isAuthPage = path === "/welcome" || path === "/register";
+  const isDeskPage = path === "/" || path.startsWith("/desk");
 
   header.innerHTML = `
     <nav>
       ${
-        isAuth && !isAuthPage
+        isAuth && isDeskPage
           ? `
       <div class="main-menu-bl">
         <c-main-menu></c-main-menu>
@@ -30,6 +30,7 @@ export function renderHeader(): void {
           <div class="right-bl">
             
             <c-user-menu>
+              <a href="/">доска</a>
               ${user?.isAdmin ? `<a href="/admin">админка</a>` : ""}
               <a href="/settings" class="btn-settings"></a>
               <a href="/news">новости</a>
@@ -41,7 +42,9 @@ export function renderHeader(): void {
       }
     </nav>
   `;
-  header.querySelector("#logout-btn")?.addEventListener("click", () => {
+  header.querySelector("#logout-btn")?.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
     logout();
   });
   // подсвечивает текущую страницу

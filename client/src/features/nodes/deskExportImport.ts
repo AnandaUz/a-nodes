@@ -1,4 +1,5 @@
 import { core } from "../core/core";
+import { GRID } from "../core/CONST";
 import type { LNode } from "./LNode/LNode";
 import type { LNode_TextEdit } from "./LNode/LNode_TextEdit";
 import { NODE_TYPES } from "./node-registry";
@@ -96,7 +97,7 @@ export function importNodesFromMarkdown(
     }
 
     const newNode = core.nodeManager.createNode({
-      x: startPos.x,
+      x: startPos.x + level * GRID.x,
       y: currentY,
       type: NODE_TYPES.TEXT_EDIT.id,
     }) as LNode_TextEdit;
@@ -126,7 +127,7 @@ export function importNodesFromMarkdown(
       core.nodeManager.ensureLID(parent);
       const childCount = parent.list.children?.size ?? 0;
       newNode.list.setParent(parent, childCount);
-      newNode.list.tab = Math.max(0, level - topItem.level);
+      newNode.list.tab = Math.max(1, level - topItem.level);
     } else {
       rootNodes.push(newNode);
     }

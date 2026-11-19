@@ -6,12 +6,13 @@ import "./register.scss";
 export function registerPage() {
   return {
     html,
-    title: "Регистрация — Liner",
+    title: "Регистрация — A-Nodes",
     init() {
+      const form = document.querySelector(".register-form") as HTMLFormElement;
       const input = document.getElementById("name-input") as HTMLInputElement;
       const btn = document.getElementById("register-btn");
 
-      btn?.addEventListener("click", async () => {
+      const submitAction = async () => {
         const name = input.value.trim();
         if (!name) {
           input.focus();
@@ -41,6 +42,22 @@ export function registerPage() {
         } catch (e) {
           console.error("Ошибка регистрации:", e);
         }
+      };
+
+      form?.addEventListener("submit", (e) => {
+        e.preventDefault();
+        submitAction();
+      });
+
+      input?.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          submitAction();
+        }
+      });
+
+      btn?.addEventListener("click", () => {
+        submitAction();
       });
     },
   };

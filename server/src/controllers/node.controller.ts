@@ -39,6 +39,15 @@ export const getNodesByParentNodeId = async (req: Request, res: Response) => {
   }
 };
 
+export const getSSETicketController = (req: Request, res: Response) => {
+  const userId = (req as AuthRequest).user?.id;
+  if (!userId) {
+    return res.status(401).json({ error: "Не авторизован" });
+  }
+  const ticket = sseService.createTicket(userId);
+  res.json({ ticket });
+};
+
 export const deskEventsController = async (req: Request, res: Response) => {
   const nodeId = (req.params["nodeId"] as string) || "root";
   const clientId =
@@ -47,42 +56,70 @@ export const deskEventsController = async (req: Request, res: Response) => {
     undefined;
   const userId = (req as AuthRequest).user?.id;
 
-  if (!(await canUserAccessPage(nodeId, userId, "read"))) {
-    return res.status(403).json({ message: "Доступ к событиям страницы запрещён" });
-  }
+  if (res.writableEnded || (res as any).destroyed) return;
 
-  const channelId = nodeId === "root" && userId ? `root:${userId}` : nodeId;
-
-  res.setHeader("Content-Type", "text/event-stream");
-  res.setHeader("Cache-Control", "no-cache, no-transform");
-  res.setHeader("Connection", "keep-alive");
-  res.setHeader("X-Accel-Buffering", "no");
-  res.flushHeaders?.();
-
-  res.write(": connected\n\n");
-
-  const sseClient: SSEClient = {
-    id: `${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
-    clientId,
-    userId,
-    res,
-  };
-
-  const unsubscribe = sseService.subscribe(channelId, sseClient);
-
-  const pingInterval = setInterval(() => {
-    try {
-      res.write(": ping\n\n");
-    } catch {
-      clearInterval(pingInterval);
-      unsubscribe();
-    }
-  }, 25000);
+  let closed = false;
+  let cleanup = () => {};
 
   req.on("close", () => {
-    clearInterval(pingInterval);
-    unsubscribe();
+    closed = true;
+    cleanup();
   });
+  res.on("error", () => {
+    closed = true;
+    cleanup();
+  });
+
+  try {
+    const hasAccess = await canUserAccessPage(nodeId, userId, "read");
+    if (closed || res.writableEnded) return;
+
+    if (!hasAccess) {
+      return res.status(403).json({ message: "Доступ к событиям страницы запрещён" });
+    }
+
+    const channelId = nodeId === "root" && userId ? `root:${userId}` : nodeId;
+
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache, no-transform");
+    res.setHeader("Connection", "keep-alive");
+    res.setHeader("X-Accel-Buffering", "no");
+    res.flushHeaders?.();
+
+    if (closed || res.writableEnded) return;
+    res.write(": connected\n\n");
+
+    const sseClient: SSEClient = {
+      id: `${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
+      clientId,
+      userId,
+      res,
+    };
+
+    const unsubscribe = sseService.subscribe(channelId, sseClient);
+
+    const pingInterval = setInterval(() => {
+      if (closed || res.writableEnded) {
+        cleanup();
+        return;
+      }
+      try {
+        res.write(": ping\n\n");
+      } catch {
+        cleanup();
+      }
+    }, 25000);
+
+    cleanup = () => {
+      clearInterval(pingInterval);
+      unsubscribe();
+    };
+  } catch (err) {
+    cleanup();
+    if (!res.headersSent && !res.writableEnded) {
+      res.status(500).json({ message: "Ошибка подключения к событиям" });
+    }
+  }
 };
 
 export const saveNodesController = async (req: Request, res: Response) => {
@@ -98,31 +135,17 @@ export const saveNodesController = async (req: Request, res: Response) => {
     const ids = Array.isArray(saveResult) ? saveResult : saveResult.ids;
     const serverTime =
       (!Array.isArray(saveResult) && saveResult.serverTime) || new Date();
+    const affectedPageIds: string[] =
+      (!Array.isArray(saveResult) && saveResult.affectedPageIds) || [];
 
-    const affectedDesks = new Set<string>();
-    const nodeObjectIds: mongoose.Types.ObjectId[] = [];
-    const sourceObjectIds: mongoose.Types.ObjectId[] = [];
-    const pageObjectIds: mongoose.Types.ObjectId[] = [];
+    const affectedDesks = new Set<string>(affectedPageIds);
+    const validSavedIds = ids
+      .filter((id): id is string => typeof id === "string" && isValidObjectId(id))
+      .map((id) => new mongoose.Types.ObjectId(id));
 
-    for (const node of nodes) {
-      const pid = node.pI ?? (node as any).pageId;
-      affectedDesks.add(pid ? String(pid) : "root");
-      if (node._id && mongoose.isValidObjectId(node._id)) {
-        const oId = new mongoose.Types.ObjectId(node._id);
-        affectedDesks.add(String(node._id));
-        nodeObjectIds.push(oId);
-      }
-      if (node.c && mongoose.isValidObjectId(node.c)) {
-        sourceObjectIds.push(new mongoose.Types.ObjectId(node.c));
-      }
-      if (pid && mongoose.isValidObjectId(pid)) {
-        pageObjectIds.push(new mongoose.Types.ObjectId(pid));
-      }
-    }
-
-    if (nodeObjectIds.length > 0) {
+    if (validSavedIds.length > 0) {
       const clones = await Node.find({
-        c: { $in: nodeObjectIds },
+        c: { $in: validSavedIds },
         inTrash: { $ne: true },
       })
         .select("pI")
@@ -130,32 +153,6 @@ export const saveNodesController = async (req: Request, res: Response) => {
 
       for (const cl of clones) {
         affectedDesks.add(cl.pI ? String(cl.pI) : "root");
-      }
-    }
-
-    if (sourceObjectIds.length > 0) {
-      const sources = await Node.find({
-        _id: { $in: sourceObjectIds },
-        inTrash: { $ne: true },
-      })
-        .select("pI")
-        .lean();
-
-      for (const src of sources) {
-        affectedDesks.add(src.pI ? String(src.pI) : "root");
-      }
-    }
-
-    if (pageObjectIds.length > 0) {
-      const parentPages = await Node.find({
-        _id: { $in: pageObjectIds },
-        inTrash: { $ne: true },
-      })
-        .select("pI")
-        .lean();
-
-      for (const pp of parentPages) {
-        affectedDesks.add(pp.pI ? String(pp.pI) : "root");
       }
     }
 
@@ -177,7 +174,7 @@ export const saveNodesController = async (req: Request, res: Response) => {
     console.error("[saveNodes Error]:", err);
     res
       .status(500)
-      .json({ message: "Ошибка сохранения нод", error: err?.message });
+      .json({ message: "Ошибка сохранения нод" });
   }
 };
 
@@ -196,16 +193,26 @@ export const deleteNodeController = async (req: Request, res: Response) => {
       if (validIds.length === 0) {
         return res.status(400).json({ message: "Невалидный список ids" });
       }
-      const objectIds = validIds.map((id) => new mongoose.Types.ObjectId(id));
-      const existingNodes = await Node.find({ _id: { $in: objectIds } })
-        .select("pI")
-        .lean();
-      await deleteNodesByIds(validIds, userId);
+      const deleteResult = await deleteNodesByIds(validIds, userId);
+      const affectedDesks = new Set<string>(deleteResult.affectedPageIds || []);
 
-      const affectedDesks = new Set<string>();
-      for (const n of existingNodes) {
-        affectedDesks.add(n.pI ? String(n.pI) : "root");
+      const deletedObjIds = (deleteResult.allowedIds || []).map(
+        (id) => new mongoose.Types.ObjectId(id),
+      );
+
+      if (deletedObjIds.length > 0) {
+        const clones = await Node.find({
+          c: { $in: deletedObjIds },
+          inTrash: { $ne: true },
+        })
+          .select("pI")
+          .lean();
+
+        for (const cl of clones) {
+          affectedDesks.add(cl.pI ? String(cl.pI) : "root");
+        }
       }
+
       const serverTime = new Date().toISOString();
       for (const deskId of affectedDesks) {
         const channelId =
@@ -216,12 +223,15 @@ export const deleteNodeController = async (req: Request, res: Response) => {
             type: "nodes_updated",
             senderId,
             serverTime,
-            deletedIds: validIds,
+            deletedIds: deleteResult.allowedIds,
           },
           senderId,
         );
       }
-      return res.json({ success: true, ids: validIds });
+      if (!deleteResult.allowedIds || deleteResult.allowedIds.length === 0) {
+        return res.status(404).json({ success: false, error: "Ноды не найдены или нет прав для удаления" });
+      }
+      return res.json({ success: true, ids: deleteResult.allowedIds });
     }
 
     const id = req.params["id"] as string;
@@ -229,39 +239,41 @@ export const deleteNodeController = async (req: Request, res: Response) => {
       return res.status(400).json({ message: "Невалидный id" });
     }
     const deletedNode = await deleteNodeById(id, userId);
-    if (deletedNode) {
-      const targetDesks = new Set<string>();
-      const deskId = deletedNode.pI ? String(deletedNode.pI) : "root";
-      targetDesks.add(deskId);
-      if (deletedNode.pI && mongoose.isValidObjectId(deletedNode.pI)) {
-        const parentPage = await Node.findOne({ _id: deletedNode.pI })
-          .select("pI")
-          .lean();
-        if (parentPage) {
-          targetDesks.add(parentPage.pI ? String(parentPage.pI) : "root");
-        }
+    if (!deletedNode) {
+      return res.status(404).json({ error: "Нода не найдена или нет прав для удаления" });
+    }
+
+    const targetDesks = new Set<string>();
+    const deskId = deletedNode.pI ? String(deletedNode.pI) : "root";
+    targetDesks.add(deskId);
+    if (deletedNode.pI && mongoose.isValidObjectId(deletedNode.pI)) {
+      const parentPage = await Node.findOne({ _id: deletedNode.pI })
+        .select("pI")
+        .lean();
+      if (parentPage) {
+        targetDesks.add(parentPage.pI ? String(parentPage.pI) : "root");
       }
-      const nowIso = new Date().toISOString();
-      for (const dId of targetDesks) {
-        const channelId = dId === "root" && userId ? `root:${userId}` : dId;
-        sseService.broadcastToDesk(
-          channelId,
-          {
-            type: "nodes_updated",
-            senderId,
-            serverTime: nowIso,
-            deletedIds: [id],
-          },
+    }
+    const nowIso = new Date().toISOString();
+    for (const dId of targetDesks) {
+      const channelId = dId === "root" && userId ? `root:${userId}` : dId;
+      sseService.broadcastToDesk(
+        channelId,
+        {
+          type: "nodes_updated",
           senderId,
-        );
-      }
+          serverTime: nowIso,
+          deletedIds: [id],
+        },
+        senderId,
+      );
     }
     res.json({ success: true, id });
   } catch (err: any) {
     console.error("[deleteNode Error]:", err);
     res
       .status(500)
-      .json({ message: "Ошибка удаления ноды", error: err?.message });
+      .json({ message: "Ошибка удаления ноды" });
   }
 };
 
@@ -299,13 +311,19 @@ export const getQuickTargetsController = async (
           ? req.query.pageId
           : undefined;
 
-    const targets = await findQuickTargets(marker, pageId);
+    const userId =
+      (req as AuthRequest).user?.id ||
+      (typeof req.headers["x-user-id"] === "string"
+        ? req.headers["x-user-id"]
+        : undefined);
+
+    const targets = await findQuickTargets(marker, pageId, userId);
     res.json({ success: true, targets });
   } catch (err: any) {
     console.error("[getQuickTargets Error]:", err);
     res
       .status(500)
-      .json({ message: "Ошибка получения списка целей", error: err?.message });
+      .json({ message: "Ошибка получения списка целей" });
   }
 };
 
@@ -321,21 +339,41 @@ export const quickAddNodeController = async (req: Request, res: Response) => {
     let customParentLID: number | undefined;
     let customTab: number | undefined;
     let customIndex: number | undefined;
-    let customUserId: any;
+    let customUserId: any =
+      (req as AuthRequest).user?.id || req.headers["x-user-id"];
     let customS: number | undefined;
 
     if (typeof req.body === "string") {
       rawText = req.body.trim();
     } else if (req.body && typeof req.body === "object") {
       rawText = (req.body.text || req.body.t || req.body.title || "").toString().trim();
-      customParentTitle = req.body.parentTitle;
-      customPageId = req.body.pI || req.body.pageId;
-      if (req.body.parentLID !== undefined)
-        customParentLID = Number(req.body.parentLID);
-      if (req.body.tab !== undefined) customTab = Number(req.body.tab);
-      if (req.body.index !== undefined) customIndex = Number(req.body.index);
-      if (req.body.s !== undefined) customS = Number(req.body.s);
-      customUserId = req.body.UI || req.body.userId;
+      customParentTitle =
+        typeof req.body.parentTitle === "string" ? req.body.parentTitle.trim() : undefined;
+      customPageId =
+        typeof req.body.pI === "string"
+          ? req.body.pI
+          : typeof req.body.pageId === "string"
+            ? req.body.pageId
+            : undefined;
+      if (req.body.parentLID !== undefined) {
+        const parsed = Number(req.body.parentLID);
+        if (!isNaN(parsed)) customParentLID = parsed;
+      }
+      if (req.body.tab !== undefined) {
+        const parsed = Number(req.body.tab);
+        if (!isNaN(parsed)) customTab = parsed;
+      }
+      if (req.body.index !== undefined) {
+        const parsed = Number(req.body.index);
+        if (!isNaN(parsed)) customIndex = parsed;
+      }
+      if (req.body.s !== undefined) {
+        const parsed = Number(req.body.s);
+        if (!isNaN(parsed)) customS = parsed;
+      }
+      if (req.body.UI || req.body.userId) {
+        customUserId = req.body.UI || req.body.userId;
+      }
     }
 
     if (!rawText) {
@@ -379,7 +417,7 @@ export const quickAddNodeController = async (req: Request, res: Response) => {
     console.error("[quickAddNode Error]:", err);
     res
       .status(500)
-      .json({ message: "Ошибка добавления ноды", error: err?.message });
+      .json({ message: "Ошибка быстрого добавления ноды" });
   }
 };
 

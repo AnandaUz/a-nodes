@@ -7,6 +7,16 @@ export class ViewportCuller {
   private readonly defaultMargin = 600;
   private readonly hysteresisMargin = 1200;
 
+  constructor() {
+    if (typeof window !== "undefined") {
+      window.addEventListener("resize", this.onResize);
+    }
+  }
+
+  private onResize = (): void => {
+    this.scheduleUpdate();
+  };
+
   getVisibleWorldRect(margin = this.defaultMargin): {
     x: number;
     y: number;
@@ -51,15 +61,15 @@ export class ViewportCuller {
       core.nodeManager.searchInRect(visibleRect, false),
     );
 
-    // Если ребенок виден, гарантируем видимость его родительского фрейма
-    const frameRoots = new Set<LNode>();
+    // Если ребенок виден, гарантируем видимость его родительского дерева/фрейма (для фонов и линий elSVG)
+    const rootsToKeep = new Set<LNode>();
     for (const node of visibleNodes) {
       const mainP = node.list?.mainParent;
-      if (mainP && (mainP as unknown as { frame?: { isFrame: boolean } }).frame?.isFrame) {
-        frameRoots.add(mainP);
+      if (mainP) {
+        rootsToKeep.add(mainP);
       }
     }
-    for (const root of frameRoots) {
+    for (const root of rootsToKeep) {
       visibleNodes.add(root);
     }
 
@@ -72,7 +82,7 @@ export class ViewportCuller {
 
       if (isCandidateVisible) {
         if (!node.vNode && core.nodeRenderer) {
-          core.nodeRenderer.createVNode(node, false);
+          core.nodeRenderer.createVNode(node, true);
         }
         node.vNode?.setOffscreen(false);
       } else {
@@ -109,6 +119,9 @@ export class ViewportCuller {
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
+    }
+    if (typeof window !== "undefined") {
+      window.removeEventListener("resize", this.onResize);
     }
   }
 }

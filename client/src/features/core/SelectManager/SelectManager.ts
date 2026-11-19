@@ -7,7 +7,6 @@ import { TransformMove } from "./TransformMove";
 import type { LNode } from "@/features/nodes/LNode/LNode";
 
 export class SelectManager {
-  private body: HTMLElement;
   private selectionRect!: SelectionRect;
   private _movedNodes: Set<VNode> = new Set();
 
@@ -99,14 +98,10 @@ export class SelectManager {
     }
   }
   constructor() {
-    this.body = document.createElement("elSelection");
-    this.body.classList.add("selectBox");
-    document.body.appendChild(this.body);
-
     const mainBlock = document.body;
 
     this.selectionRect = new SelectionRect(mainBlock, (rect, pointerEvent) => {
-      if (!core.mode.selectMoving && (rect.width < 10 || rect.height < 10)) {
+      if (!core.mode.selectMoving && rect.width < 5 && rect.height < 5) {
         this.clearSelection();
         core.store?.emit(EVENTS.node.unselected, null);
         core.mode.wasMoving = false;
@@ -119,7 +114,7 @@ export class SelectManager {
         height: rect.height / core.mode.scale,
       } as DOMRect;
 
-      if (!core.mode.selectMoving && !pointerEvent.ctrlKey) {
+      if (!core.mode.selectMoving && !pointerEvent.ctrlKey && !pointerEvent.metaKey) {
         this.clearSelection();
         core.store?.emit(EVENTS.node.unselected, null);
       }
@@ -142,7 +137,7 @@ export class SelectManager {
 
   unmount() {
     this.transformMove.cancel();
-    this.body.remove();
+    this._movedNodes.clear();
     this.selectionRect.destroy();
   }
 
@@ -162,6 +157,7 @@ export class SelectManager {
   clearSelection() {
     this.selectedNodes.forEach((node) => node?.unselect());
     this.selectedNodes.clear();
+    this._movedNodes.clear();
     core.mode.selectedVNodeCount = 0;
   }
 }

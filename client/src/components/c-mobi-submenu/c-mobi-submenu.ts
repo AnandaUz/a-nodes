@@ -2,6 +2,7 @@ import "./c-mobi-submenu.scss";
 import html from "./c-mobi-submenu.html?raw";
 import Tools from "@/features/core/Tools";
 import { core } from "@/features/core/core";
+import { nodeCreationCommands } from "@/features/core/commands/nodeCommands";
 
 class Btn {
   private el: HTMLElement;
@@ -67,20 +68,16 @@ export class CMobiSubmenu extends HTMLElement {
     new Btn(
       btnAddNode,
       () => {
-        console.log("add-node");
+        nodeCreationCommands[0]?.execute?.(new MouseEvent("click"));
       },
-      () => {
-        console.log("add-node up");
-      },
+      () => {},
     );
     new Btn(
       btnSelectMode,
       () => {
-        console.log("select-mode");
+        core.mode.selectMoving = !core.mode.selectMoving;
       },
-      () => {
-        console.log("select-mode up");
-      },
+      () => {},
     );
     const btn_navigation = new Btn(
       btnNavigationMode,

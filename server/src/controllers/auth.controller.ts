@@ -8,7 +8,13 @@ import {
   generateRefreshToken,
   verifyToken,
   verifyRefreshToken,
+  hashToken,
 } from "../utils/jwt";
+import {
+  invalidateUserTokenCache,
+  setUserTokenCache,
+} from "../middleware/auth.middleware";
+import { invalidateUserPagesCache } from "../services/node.service";
 
 const client = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
 
@@ -16,11 +22,11 @@ const hashRefreshToken = (token: string): string =>
   crypto.createHash("sha256").update(token).digest("hex");
 
 export const googleAuth = async (req: Request, res: Response) => {
-  const { credential } = req.body;
-  if (!credential || typeof credential !== "string") {
-    return res.status(400).json({ error: "Невалидный токен Google" });
-  }
   try {
+    const { credential } = req.body || {};
+    if (!credential || typeof credential !== "string") {
+      return res.status(400).json({ error: "Невалидный токен Google" });
+    }
     const clientId = process.env.GOOGLE_CLIENT_ID;
     if (!clientId) throw new Error("GOOGLE_CLIENT_ID не задан");
 
@@ -47,14 +53,14 @@ export const googleAuth = async (req: Request, res: Response) => {
         picture: payload.picture,
         name: payload.name || "Anonymous",
         isRegistered: false,
-        // settings: {
-        //   homeId: "--homeId--",
-        // },
       });
       await user.save();
     } else {
       if (!user.isRegistered) {
         isNew = true;
+        if (payload.name) {
+          user.name = payload.name;
+        }
       } else if (!user.settings?.homeId) {
         const homeNode = new Node({
           t: "♥️ Главная",
@@ -63,9 +69,7 @@ export const googleAuth = async (req: Request, res: Response) => {
         });
         await homeNode.save();
         user.settings = { ...(user.settings || {}), homeId: homeNode._id.toString() };
-      }
-      if (payload.name) {
-        user.name = payload.name;
+        invalidateUserPagesCache(user._id.toString());
       }
       if (payload.picture) {
         user.picture = payload.picture;
@@ -73,7 +77,6 @@ export const googleAuth = async (req: Request, res: Response) => {
       if (payload.email) {
         user.email = payload.email;
       }
-      await user.save();
     }
 
     // Генерируем собственный JWT для сессии
@@ -89,11 +92,17 @@ export const googleAuth = async (req: Request, res: Response) => {
       id: user._id.toString(),
       googleId: user.googleId,
     });
-    // Сохраняем токен и хеш refreshToken в БД для пользователя
-    user.token = token;
-    user.refreshTokenHash = hashRefreshToken(refreshToken);
+    // Сохраняем хеш токена и хеш refreshToken в БД для пользователя
+    user.token = hashToken(token);
+    const newRefreshHash = hashRefreshToken(refreshToken);
+    user.refreshTokenHash = newRefreshHash;
+    const currentHashes: string[] = Array.isArray((user as any).refreshTokenHashes)
+      ? (user as any).refreshTokenHashes
+      : [];
+    (user as any).refreshTokenHashes = [...currentHashes, newRefreshHash].slice(-5);
     user.lastActiveAt = new Date();
     await user.save();
+    setUserTokenCache(user._id.toString(), user.token);
 
     return res.json({
       token,
@@ -135,8 +144,12 @@ export const registerUser = async (req: Request, res: Response) => {
     if (!payload) return res.status(401).json({ error: "Невалидный токен" });
 
     // Обновляем пользователя в базе
-    const user = await User.findById(payload.id);
+    const user = await User.findById(payload.id).select("+token");
     if (!user) return res.status(404).json({ error: "Пользователь не найден" });
+    if (!user.token || user.token !== hashToken(token)) {
+      invalidateUserTokenCache(payload.id);
+      return res.status(401).json({ error: "Сессия отозвана или недействительна" });
+    }
 
     user.name = name.trim();
     user.isRegistered = true;
@@ -162,6 +175,9 @@ export const registerUser = async (req: Request, res: Response) => {
       name: user.name,
       ...(payload.picture && { picture: payload.picture }),
     });
+    user.token = hashToken(newToken);
+    await user.save();
+    setUserTokenCache(user._id.toString(), user.token);
 
     return res.json({
       token: newToken,
@@ -193,8 +209,12 @@ export const verifySession = async (req: Request, res: Response) => {
     if (!payload)
       return res.status(401).json({ error: "Токен недействителен" });
 
-    const user = await User.findById(payload.id);
+    const user = await User.findById(payload.id).select("+token");
     if (!user) return res.status(404).json({ error: "Пользователь не найден" });
+    if (!user.token || user.token !== hashToken(token)) {
+      invalidateUserTokenCache(payload.id);
+      return res.status(401).json({ error: "Сессия отозвана или недействительна" });
+    }
 
     if (!user.picture && payload.picture) {
       user.picture = payload.picture;
@@ -235,8 +255,9 @@ export const logout = async (req: Request, res: Response) => {
     if (!payload) return res.status(401).json({ error: "Невалидный токен" });
 
     // Чистим токен и refreshTokenHash в базе
+    invalidateUserTokenCache(payload.id);
     await User.findByIdAndUpdate(payload.id, {
-      $unset: { token: "", refreshTokenHash: "" },
+      $unset: { token: "", refreshTokenHash: "", refreshTokenHashes: "" },
     });
 
     return res.json({ success: true });
@@ -246,7 +267,7 @@ export const logout = async (req: Request, res: Response) => {
 };
 export const refresh = async (req: Request, res: Response) => {
   try {
-    const { refreshToken } = req.body;
+    const { refreshToken } = req.body || {};
     if (!refreshToken || typeof refreshToken !== "string")
       return res.status(401).json({ error: "Нет refresh токена" });
 
@@ -254,11 +275,19 @@ export const refresh = async (req: Request, res: Response) => {
     if (!payload)
       return res.status(401).json({ error: "Невалидный refresh токен" });
 
-    const user = await User.findById(payload.id).select("+refreshTokenHash");
+    const user = await User.findById(payload.id).select(
+      "+refreshTokenHash +refreshTokenHashes",
+    );
     if (!user) return res.status(404).json({ error: "Пользователь не найден" });
 
     const incomingHash = hashRefreshToken(refreshToken);
-    if (!user.refreshTokenHash || user.refreshTokenHash !== incomingHash) {
+    const hashes: string[] = Array.isArray((user as any).refreshTokenHashes)
+      ? (user as any).refreshTokenHashes
+      : [];
+    const isMatched =
+      hashes.includes(incomingHash) || user.refreshTokenHash === incomingHash;
+
+    if (!isMatched) {
       return res
         .status(401)
         .json({ error: "Refresh токен отозван или недействителен" });
@@ -277,10 +306,15 @@ export const refresh = async (req: Request, res: Response) => {
       googleId: user.googleId,
     });
 
-    user.token = newToken;
-    user.refreshTokenHash = hashRefreshToken(newRefreshToken);
+    const newRefreshHash = hashRefreshToken(newRefreshToken);
+    user.token = hashToken(newToken);
+    user.refreshTokenHash = newRefreshHash;
+    const updatedHashes = hashes.filter((h) => h !== incomingHash);
+    updatedHashes.push(newRefreshHash);
+    (user as any).refreshTokenHashes = updatedHashes.slice(-5);
     user.lastActiveAt = new Date();
     await user.save();
+    setUserTokenCache(user._id.toString(), user.token);
 
     return res.json({
       token: newToken,

@@ -36,6 +36,14 @@ export default class VTextEdit extends VNode {
   init(): void {
     super.init();
     this.titleEl = this.body.querySelector(".el-title") as HTMLInputElement;
+    this.titleEl.addEventListener("touchstart", (e) => {
+      e.stopPropagation();
+    });
+    this.titleEl.addEventListener("paste", (e: ClipboardEvent) => {
+      e.preventDefault();
+      const text = e.clipboardData?.getData("text/plain") ?? "";
+      document.execCommand("insertText", false, text);
+    });
     this.titleEl.addEventListener("input", () => {
       (this.node as LNode_TextEdit).onInput();
     });
@@ -145,8 +153,8 @@ export default class VTextEdit extends VNode {
     super.render(false);
     const title = this.title;
     if (title !== undefined && title !== null) {
-      const str = escapeHtml(title).replace(/\n/g, "<br/>");
-      if (str !== this.titleEl.innerHTML) {
+      const str = escapeHtml(title).replace(/\n/g, "<br>");
+      if (this.titleEl.innerHTML.replace(/<br\s*\/?>/gi, "<br>") !== str) {
         this.titleEl.innerHTML = str;
       }
     }
@@ -183,6 +191,9 @@ export default class VTextEdit extends VNode {
   }
 
   remove(): void {
+    if ((this.node as LNode_TextEdit)?.isEditMode) {
+      (this.node as LNode_TextEdit).turnOff_EditTitleMode();
+    }
     if (this.dividerEl) {
       this.dividerEl.remove();
       this.dividerEl = null;

@@ -47,6 +47,12 @@ export class NodeRenderer {
   }
 
   renderAll() {
+    core.nodeManager.nodes.forEach((node) => {
+      if (node.vNode) {
+        node.vNode.remove();
+        node.vNode = undefined;
+      }
+    });
     if (this.nodesEl) {
       this.nodesEl.replaceChildren();
     }

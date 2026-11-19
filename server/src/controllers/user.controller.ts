@@ -125,7 +125,7 @@ export const updateSettings = async (req: AuthRequest, res: Response) => {
     const updatedUser = await User.findByIdAndUpdate(
       userId,
       { $set: updateSet },
-      { new: true, runValidators: true },
+      { returnDocument: "after", runValidators: true },
     );
 
     if (!updatedUser) {

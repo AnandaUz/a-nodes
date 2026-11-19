@@ -27,7 +27,25 @@ export class ViewportGestureController {
 
   constructor(callbacks: ViewportGestureCallbacks) {
     this.callbacks = callbacks;
+    if (typeof window !== "undefined") {
+      window.addEventListener("blur", this.onBlur);
+    }
   }
+
+  destroy(): void {
+    this.activeTouches.clear();
+    this.callbacks.setIsPanning(false);
+    core.mode.isPinching = false;
+    if (typeof window !== "undefined") {
+      window.removeEventListener("blur", this.onBlur);
+    }
+  }
+
+  private onBlur = (): void => {
+    this.activeTouches.clear();
+    this.callbacks.setIsPanning(false);
+    core.mode.isPinching = false;
+  };
 
   onTouchStart = (e: TouchEvent) => {
     const target = e.target as HTMLElement;
@@ -142,7 +160,8 @@ export class ViewportGestureController {
   private getPinchDist(): number {
     const [a, b] = Array.from(this.activeTouches.values());
     if (!a || !b) return 1;
-    return Math.hypot(b.x - a.x, b.y - a.y);
+    const d = Math.hypot(b.x - a.x, b.y - a.y);
+    return d > 0 ? d : 1;
   }
 
   private getPinchCenter(): { x: number; y: number } {

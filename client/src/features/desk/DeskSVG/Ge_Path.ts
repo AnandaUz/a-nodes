@@ -1,4 +1,5 @@
 import GElement from "./GElement";
+import { core } from "@/features/core/core";
 
 export class Ge_Path extends GElement {
   /** какая связь фреймов нарисована этим путём */
@@ -95,6 +96,9 @@ export class Ge_Path extends GElement {
     this.dot.style.display = v ? "" : "none";
   }
   remove() {
+    if (core.desk?.selectedPath === this) {
+      core.desk.selectedPath = null;
+    }
     this.hit.remove();
     this.dot.remove();
     super.remove();

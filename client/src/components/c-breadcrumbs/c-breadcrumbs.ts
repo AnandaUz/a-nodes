@@ -90,10 +90,11 @@ export class CBreadcrumbs extends HTMLElement {
     parentItems.forEach((item, index) => {
       const safeTitle = this.escapeHtml(item.title || "Без названия");
       const href = this.resolveHref(item);
+      const safeHref = this.escapeHtml(href);
       htmlParts.push(`
         <span class="crumb-item">
           ${index > 0 ? SEPARATOR_SVG : ""}
-          <a class="crumb-link" href="${href}" data-href="${href}" title="${safeTitle}">${safeTitle}</a>
+          <a class="crumb-link" href="${safeHref}" data-href="${safeHref}" title="${safeTitle}">${safeTitle}</a>
         </span>
       `);
     });

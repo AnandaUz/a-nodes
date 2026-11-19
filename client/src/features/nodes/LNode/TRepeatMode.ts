@@ -42,9 +42,9 @@ export default class TRepeatMode {
     const vNode = this.owner.vNode;
     if (vNode) {
       if (this.mode > 0 || this._date) {
-        vNode.repeatMode.showIndicator();
+        vNode.repeatMode?.showIndicator?.();
       } else {
-        vNode.repeatMode.hideIndicator();
+        vNode.repeatMode?.hideIndicator?.();
       }
     }
     const parentNode = this.owner.list.parentNode;

@@ -23,6 +23,7 @@ export async function addTextEditNodeByEnter(
 
   const node = core.selectManager.selectedNodes.values().next()
     .value as LNode_TextEdit;
+  if (!node || node.isLockedInOutFrame || node.isOutGroupHeader) return;
   const rawTitle = node.title || "";
   const title = rawTitle.trim();
   const vNode = node.vNode as VTextEdit;
@@ -125,11 +126,19 @@ export async function addTextEditNodeByEnter(
     }
   }
 
+  const sourceNode = (node as any).clones?.sourceNode as LNode_TextEdit | undefined;
+  const targetNode = sourceNode || node;
+  targetNode.title = leftText;
+  if (targetNode !== node) {
+    node.title = leftText;
+  }
   vNode.title = leftText;
   vNode.render();
   vNode.refreshBodyRect();
   manager.ensureLID(node);
 
+  node.startTitle = undefined;
+  if (sourceNode) sourceNode.startTitle = undefined;
   node.turnOff_EditTitleMode();
   core.selectManager.clearSelection();
 
@@ -173,19 +182,23 @@ export async function addTextEditNodeByEnter(
     if (core.history) {
       core.history.push({
         execute: () => {
-          node.title = leftText;
+          targetNode.title = leftText;
+          if (targetNode !== node) node.title = leftText;
           vNode.title = leftText;
           vNode.refreshBodyRect();
           vNode.render();
-          node.save();
+          targetNode.save();
+          if (targetNode !== node) node.save();
           manager.restoreNodeFromTrash(newNode);
         },
         undo: () => {
-          node.title = title;
-          vNode.title = title;
+          targetNode.title = rawTitle;
+          if (targetNode !== node) node.title = rawTitle;
+          vNode.title = rawTitle;
           vNode.refreshBodyRect();
           vNode.render();
-          node.save();
+          targetNode.save();
+          if (targetNode !== node) node.save();
           manager.putNodeInTrash(newNode);
         },
       });
@@ -197,6 +210,7 @@ export function addTextEditNodeUnderSelected(
   manager: NodeManager,
   selectedNode: LNode_TextEdit,
 ): LNode_TextEdit | null {
+  if (selectedNode.isLockedInOutFrame || selectedNode.isOutGroupHeader) return null;
   let parent: LNode;
   let targetIndex: number;
 
@@ -255,6 +269,17 @@ export function addTextEditNodeUnderSelected(
     core.selectManager.clearSelection();
     core.selectManager.selectNode(newNode);
     newNode.turnOn_EditTitleMode?.();
+
+    if (core.history) {
+      core.history.push({
+        execute: () => {
+          manager.restoreNodeFromTrash(newNode);
+        },
+        undo: () => {
+          manager.putNodeInTrash(newNode);
+        },
+      });
+    }
     return newNode;
   }
 

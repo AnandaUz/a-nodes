@@ -11,7 +11,11 @@ export interface IFrameCapableNode extends LNode {
 }
 
 export function isTextEditNode(node?: LNode | null): node is LNode_TextEdit {
-  return !!node && (node.type === NODE_TYPES.TEXT_EDIT.id || ("frame" in node && typeof (node as any).turnOn_EditTitleMode === "function"));
+  return (
+    !!node &&
+    (node.type === NODE_TYPES.TEXT_EDIT.id ||
+      node.type === NODE_TYPES.TEXT_EDIT_CLONE.id)
+  );
 }
 
 export function isCloneNode(node?: LNode | null): node is LNode_TEClone {
@@ -27,6 +31,11 @@ export function hasFrame(node?: LNode | null): node is IFrameCapableNode {
 }
 
 export function isVTextEdit(vNode?: VNode | null): vNode is VTextEdit {
-  return !!vNode && typeof (vNode as any).refreshListBtns === "function";
+  return (
+    !!vNode &&
+    (vNode.node.type === NODE_TYPES.TEXT_EDIT.id ||
+      vNode.node.type === NODE_TYPES.TEXT_EDIT_CLONE.id ||
+      "titleEl" in vNode)
+  );
 }
 

@@ -3,7 +3,6 @@ import Tools from "@/features/core/Tools";
 import type { LNode } from "@/features/nodes/LNode/LNode";
 import {
   clearSelectedNodesRepeat,
-  setSelectedNodesRepeatDate,
   toggleSelectedNodesRepeatDay,
   setSelectedNodesRepeatDelay,
   calcDayDelay,
@@ -31,6 +30,7 @@ export class RepeatSection {
     const elHotDaysBlock = container.querySelector(".el-hot-days-btns-block") as HTMLElement;
     const btnClear = container.querySelector(".btn-clear") as HTMLElement;
     let activeNodes: LNode[] = [];
+    let isSaving = false;
 
     btnClear.addEventListener("click", () => {
       this.inpEl.textContent = "";
@@ -39,40 +39,44 @@ export class RepeatSection {
     });
 
     const onInput = () => {
-      const value = this.inpEl.textContent?.replaceAll(",", ".") || "";
-      const regex = /\+(\d+)/;
-      const m = value.match(regex);
+      if (isSaving) return;
+      isSaving = true;
+      try {
+        const value = this.inpEl.textContent?.replaceAll(",", ".") || "";
+        const regex = /\+(\d+)/;
+        const m = value.match(regex);
 
-      let isChanged = false;
-      let repeatDay: Date | null = null;
+        let isChanged = false;
+        let repeatDay: Date | null = null;
 
-      if (m) {
-        const n = Number(m[1]);
-        if (n) {
-          isChanged = true;
-          const d = new Date();
-          d.setDate(d.getDate() + n);
-          repeatDay = d;
-          this.inpEl.innerHTML = Tools.formatDate(d);
-        }
-      } else {
-        const date = Tools.parseDate(value);
-        if (date) {
-          this.inpEl.innerHTML = Tools.formatDate(date);
-          isChanged = true;
-          repeatDay = date;
+        if (m) {
+          const n = Number(m[1]);
+          if (n) {
+            isChanged = true;
+            const d = new Date();
+            d.setDate(d.getDate() + n);
+            repeatDay = d;
+            this.inpEl.textContent = Tools.formatDate(d);
+          }
         } else {
-          this.inpEl.innerHTML = "";
-          isChanged = true;
-          repeatDay = null;
+          const date = Tools.parseDate(value);
+          if (date) {
+            this.inpEl.textContent = Tools.formatDate(date);
+            isChanged = true;
+            repeatDay = date;
+          } else {
+            this.inpEl.textContent = "";
+            isChanged = true;
+            repeatDay = null;
+          }
         }
-      }
 
-      if (isChanged) {
-        if (core.selectManager.selectedNodes.size > 0) {
-          setSelectedNodesRepeatDate(repeatDay);
-        } else {
-          for (const node of activeNodes) {
+        if (isChanged) {
+          const targetNodes =
+            activeNodes.length > 0
+              ? activeNodes
+              : Array.from(core.selectManager.selectedNodes.values());
+          for (const node of targetNodes) {
             node.clones?.doForAll((clone) => {
               if (clone === node) return;
               clone.repeatMode.date = repeatDay;
@@ -82,11 +86,19 @@ export class RepeatSection {
             node.save();
             node.vNode?.render();
           }
+          activeNodes = [];
+          this.inpEl.blur();
         }
-        activeNodes = [];
-        this.inpEl.blur();
+      } finally {
+        isSaving = false;
       }
     };
+
+    this.inpEl.addEventListener("paste", (e: ClipboardEvent) => {
+      e.preventDefault();
+      const text = e.clipboardData?.getData("text/plain") ?? "";
+      document.execCommand("insertText", false, text);
+    });
 
     this.inpEl.addEventListener("keydown", (e: KeyboardEvent) => {
       if (e.key === "Enter") {

@@ -76,6 +76,17 @@ export class LayoutAnimator {
     }
   }
 
+  cancelAll(): void {
+    for (const task of this.tasks.values()) {
+      if (task.delayTimer) clearTimeout(task.delayTimer);
+    }
+    this.tasks.clear();
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+  }
+
   private startLoopIfNeeded(): void {
     if (this.rafId !== null) return;
     this.rafId = requestAnimationFrame(this.tick);
@@ -90,8 +101,8 @@ export class LayoutAnimator {
         continue;
       }
 
-      const elapsed = now - task.startTime;
-      const t = Math.min(elapsed / task.duration, 1);
+      const elapsed = Math.max(0, now - task.startTime);
+      const t = Math.min(Math.max(0, elapsed / task.duration), 1);
       const ease = this.easeOut(t);
 
       const newX = task.startX + (task.targetX - task.startX) * ease;

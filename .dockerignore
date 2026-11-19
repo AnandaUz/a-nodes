@@ -3,3 +3,7 @@ client
 **/dist
 **/*.local
 .git
+.env
+.env.*
+db_backups
+db_backups/**

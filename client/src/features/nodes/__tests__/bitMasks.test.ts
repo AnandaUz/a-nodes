@@ -93,5 +93,40 @@ describe("Битовые маски и упаковка s / L", () => {
     expect(restored.hiddenBD).toBe(true);
     expect(restored.list.isListOpen).toBe(false);
   });
+
+  it("packL и patchLIDInS клампят значения без wrap-around в 0", () => {
+    // tab > 7 клампится в 7, а не в 0
+    const lTabOverflow = packL(8, 0, 10);
+    expect(lTabOverflow! & 0x7).toBe(7);
+
+    // index = 4095 не переполняет 12 бит в 0
+    const lIndexOverflow = packL(0, 4095, 10);
+    const extractedIdx = ((lIndexOverflow! >>> 3) & 0xfff) - 1;
+    expect(extractedIdx).toBe(4094); // clamped 4095 index value
+
+    // parentLID >= 131072 клампится в 131071
+    const lParentOverflow = packL(0, 0, 200000);
+    expect(extractParentLIDFromL(lParentOverflow)).toBe(131071);
+
+    // patchLIDInS клампит lid >= 131072 в 131071
+    const patched = patchLIDInS(0, 150000);
+    expect(extractLIDFromS(patched)).toBe(131071);
+  });
+
+  it("fromDB сбрасывает lID, isListOpen, isHiddenOpen и out при отсутствии полей в БД", () => {
+    const node = new LNode_TextEdit();
+    node.lID = 42;
+    node.list.isListOpen = false;
+    node.list.isHiddenOpen = true;
+    node.out = [{ lID: 1, items: [] }];
+
+    // Применяем пустой объект db без s и out
+    fromDB({ _id: "test1" }, node);
+
+    expect(node.lID).toBe(0);
+    expect(node.list.isListOpen).toBe(true);
+    expect(node.list.isHiddenOpen).toBe(false);
+    expect(node.out).toEqual([]);
+  });
 });
 

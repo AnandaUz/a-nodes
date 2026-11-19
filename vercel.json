@@ -7,29 +7,5 @@
       "source": "/(.*)",
       "destination": "/index.html"
     }
-  ],
-  "headers": [
-    {
-      "source": "/(.*).pdf",
-      "headers": [
-        {
-          "key": "Content-Disposition",
-          "value": "inline"
-        }
-      ]
-    },
-    {
-      "source": "/tracker.js",
-      "headers": [
-        {
-          "key": "Access-Control-Allow-Origin",
-          "value": "*"
-        },
-        {
-          "key": "Content-Type",
-          "value": "application/javascript"
-        }
-      ]
-    }
   ]
 }

@@ -237,7 +237,9 @@ export class Viewport {
 
     Tools.stopEvent(e);
     this.startPan(e.clientX, e.clientY);
-    (e.target as HTMLElement).setPointerCapture(e.pointerId);
+    try {
+      this.scene.setPointerCapture(e.pointerId);
+    } catch {}
     this.scene.style.cursor = "grabbing";
   };
 
@@ -250,16 +252,55 @@ export class Viewport {
   private onPointerUp = (e: PointerEvent) => {
     if (e.pointerType === "touch") return;
     if (!this.isPanning) return;
+    try {
+      this.scene.releasePointerCapture(e.pointerId);
+    } catch {}
     this.stopPan();
     this.scene.style.cursor = this.isSpaceDown ? "grab" : "";
   };
 
+  private reanchorPan(clientX: number, clientY: number) {
+    this.panOrigin = { x: this.state.x, y: this.state.y };
+    this.panStart = { x: clientX, y: clientY };
+    this.pendingPan = null;
+  }
+
   private onWheel = (e: WheelEvent) => {
     Tools.stopEvent(e);
 
+    const clientX = e.clientX ?? 0;
+    const clientY = e.clientY ?? 0;
+
+    if (Math.abs(e.deltaY) < 1e-4) {
+      if (Math.abs(e.deltaX) > 1e-4) {
+        if (this.isPanning) {
+          this.flushPan();
+        }
+        this.state = {
+          ...this.state,
+          x: Math.round(this.state.x - e.deltaX),
+        };
+        if (this.isPanning) {
+          this.reanchorPan(clientX, clientY);
+        }
+        this.applyTransform();
+        viewportStore.saveViewport(core.mode.deskId, this.state);
+        this.scheduleUrlSync(300);
+      }
+      return;
+    }
+
+    if (this.isPanning) {
+      this.flushPan();
+    }
+
     const factor = e.deltaY < 0 ? 1 + SCALE_STEP : 1 - SCALE_STEP;
     const rect = this.scene.getBoundingClientRect();
-    this.applyZoom(factor, e.clientX - rect.left, e.clientY - rect.top);
+    this.applyZoom(factor, clientX - rect.left, clientY - rect.top);
+
+    if (this.isPanning) {
+      this.reanchorPan(clientX, clientY);
+    }
 
     viewportStore.saveViewport(core.mode.deskId, this.state);
     this.scheduleUrlSync(300);
@@ -350,6 +391,7 @@ export class Viewport {
     this.scene.removeEventListener("pointercancel", this.onPointerUp);
     this.scene.removeEventListener("wheel", this.onWheel);
 
+    this.gestureController.destroy();
     this.scene.removeEventListener("touchstart", this.gestureController.onTouchStart);
     this.scene.removeEventListener("touchmove", this.gestureController.onTouchMove);
     this.scene.removeEventListener("touchend", this.gestureController.onTouchEnd);

@@ -19,19 +19,29 @@ export async function syncPageOutSnapshot(
   if (!isValidObjectId(pageIdStr)) return [];
   const pageObjId = new mongoose.Types.ObjectId(pageIdStr);
 
-  const outFrames = await Node.find({
+  const rawOutFrames = await Node.find({
     pI: pageObjId,
     o: true,
     inTrash: { $ne: true },
+    ok: { $ne: true },
   })
     .sort({ y: 1, x: 1, _id: 1 })
     .lean();
 
+  const outFrames = rawOutFrames.filter((f) => {
+    const flags = extractFlagsFromS(f.s);
+    return flags.isFrame && !f.ok;
+  });
+
+  const pageDoc = await Node.findById(pageObjId).select("out").lean();
+
   if (outFrames.length === 0) {
-    await Node.updateOne(
-      { _id: pageObjId },
-      { $set: { out: [], lU: new Date() } },
-    );
+    if (pageDoc?.out && pageDoc.out.length > 0) {
+      await Node.updateOne(
+        { _id: pageObjId },
+        { $set: { out: [], lU: new Date() } },
+      );
+    }
     return [];
   }
 
@@ -52,11 +62,11 @@ export async function syncPageOutSnapshot(
   const childrenByParentLID = new Map<number, ParsedChild[]>();
   for (const n of subNodes) {
     if (n.L === undefined || n.L === null) continue;
-    const parentLID = (n.L >> 15) & 0x1ffff;
+    const parentLID = (((n.L >>> 15) & 0x1ffff) >>> 0);
     if (parentLID <= 0) continue;
     const nodeLID = extractLIDFromS(n.s);
-    const tab = n.L & 0x7;
-    const rawIdx = (n.L >> 3) & 0xfff;
+    const tab = (n.L & 0x7) >>> 0;
+    const rawIdx = (((n.L >>> 3) & 0xfff) >>> 0);
     const index = rawIdx > 0 ? rawIdx - 1 : 0;
 
     let list = childrenByParentLID.get(parentLID);
@@ -81,7 +91,7 @@ export async function syncPageOutSnapshot(
       children.sort((a, b) => a.index - b.index);
       for (const ch of children) {
         const { hiddenBD } = extractFlagsFromS(ch.raw.s);
-        if (hiddenBD) continue;
+        if (hiddenBD || ch.nodeLID <= 0) continue;
         items.push({
           _id: String(ch.raw._id),
           lID: ch.nodeLID,
@@ -110,7 +120,10 @@ export async function syncPageOutSnapshot(
     });
   }
 
-  await Node.updateOne({ _id: pageObjId }, { $set: { out, lU: new Date() } });
+  const hasChanged = JSON.stringify(pageDoc?.out ?? []) !== JSON.stringify(out);
+  if (hasChanged) {
+    await Node.updateOne({ _id: pageObjId }, { $set: { out, lU: new Date() } });
+  }
 
   return out;
 }
@@ -291,8 +304,9 @@ export async function getNodesAndPageByNodeId(
   if (since && !isNaN(since.getTime())) {
     nodeQuery.lU = { $gt: since };
   } else {
+    nodeQuery.inTrash = { $ne: true };
     nodeQuery.$or = [
-      { inTrash: { $ne: true }, ok: { $ne: true } },
+      { ok: { $ne: true } },
       { "exData.repeatDay": { $lt: new Date() } },
     ];
   }
@@ -308,12 +322,17 @@ export async function getNodesAndPageByNodeId(
     pageQuery ? Node.findOne(pageQuery).select("-__v").lean() : null,
   ]);
 
+  if (pageNode && PUBLIC_READONLY_PAGE_IDS.has(nodeId)) {
+    delete (pageNode as any).UI;
+  }
+
   const isDelta = Boolean(since && !isNaN(since.getTime()));
 
-  // Однократная миграция `out` только для старых нод-страниц (T === 4), где `out` ещё не сохранён
+  // Фоновая синхронизация `out` для старых нод-страниц (T === 4), где `out` ещё не сохранён
   for (const n of nodes as any[]) {
     if (n.T === 4 && n.out === undefined && n._id) {
-      n.out = await syncPageOutSnapshot(n._id);
+      n.out = [];
+      void syncPageOutSnapshot(n._id);
     }
   }
 
@@ -344,9 +363,23 @@ export async function getNodesAndPageByNodeId(
       .filter((id) => isValidObjectId(id))
       .map((id) => new mongoose.Types.ObjectId(id));
 
+    const sourcePageFilters: any[] = [{ pI: { $in: ownedPageObjIds } }];
+    if (isValidObjectId(userId)) {
+      sourcePageFilters.push({
+        pI: null,
+        UI: new mongoose.Types.ObjectId(userId),
+      });
+    }
+    const publicPageObjIds = [...PUBLIC_READONLY_PAGE_IDS]
+      .filter((id) => isValidObjectId(id))
+      .map((id) => new mongoose.Types.ObjectId(id));
+    if (publicPageObjIds.length > 0) {
+      sourcePageFilters.push({ pI: { $in: publicPageObjIds } });
+    }
+
     const missingSources = await Node.find({
       _id: { $in: missingSourceIds },
-      pI: { $in: ownedPageObjIds },
+      $or: sourcePageFilters,
       inTrash: { $ne: true },
     })
       .select(exStr)
@@ -504,11 +537,21 @@ export async function bulkSaveNodes(nodes: any[], userId?: string) {
       : [];
   const existingMap = new Map(existingDocs.map((d) => [String(d._id), d]));
 
-  const isExistingDocOwned = (doc: { _id: any; pI?: any; UI?: any }) =>
-    doc.pI
-      ? ownedPages.has(String(doc.pI))
-      : Boolean(doc.UI && String(doc.UI) === userId) ||
-        ownedPages.has(String(doc._id));
+  const isExistingDocOwned = async (doc: { _id: any; pI?: any; UI?: any }) => {
+    if (doc.pI) {
+      if (allowedPageIds.has(String(doc.pI))) return true;
+      const canAccess = await canUserAccessPage(String(doc.pI), userId, "write");
+      if (canAccess) {
+        allowedPageIds.add(String(doc.pI));
+        return true;
+      }
+      return false;
+    }
+    if (Boolean(doc.UI && String(doc.UI) === userId) || allowedPageIds.has(String(doc._id))) {
+      return true;
+    }
+    return await canUserAccessPage(String(doc._id), userId, "write");
+  };
 
   const allowedPageIds = new Set(ownedPages);
   let addedAllowed = true;
@@ -523,7 +566,7 @@ export async function bulkSaveNodes(nodes: any[], userId?: string) {
       if (!idStr || allowedPageIds.has(idStr)) continue;
 
       const existingDoc = existingMap.get(idStr);
-      if (existingDoc && !isExistingDocOwned(existingDoc)) {
+      if (existingDoc && !(await isExistingDocOwned(existingDoc))) {
         continue;
       }
 
@@ -540,14 +583,15 @@ export async function bulkSaveNodes(nodes: any[], userId?: string) {
   const validNodeIndexes: number[] = [];
   const operations: any[] = [];
 
-  nodes.forEach((node: any, index: number) => {
-    if (!node || typeof node !== "object") return;
+  for (let index = 0; index < nodes.length; index++) {
+    const node = nodes[index];
+    if (!node || typeof node !== "object") continue;
     const { _id, UI: _ignoredUI, userId: _ignoredUserId, ...updateData } = node;
     const idStr = _id && isValidObjectId(String(_id)) ? String(_id) : undefined;
     const existingDoc = idStr ? existingMap.get(idStr) : undefined;
 
-    if (existingDoc && !isExistingDocOwned(existingDoc)) {
-      return;
+    if (existingDoc && !(await isExistingDocOwned(existingDoc))) {
+      continue;
     }
 
     const targetPageId = updateData.pI ?? updateData.pageId;
@@ -556,7 +600,7 @@ export async function bulkSaveNodes(nodes: any[], userId?: string) {
       targetPageId !== "root" &&
       !allowedPageIds.has(String(targetPageId))
     ) {
-      return;
+      continue;
     }
 
     const setFields: Record<string, any> = {};
@@ -570,6 +614,10 @@ export async function bulkSaveNodes(nodes: any[], userId?: string) {
         setFields[key] = value;
       }
     }
+
+    if (setFields.x !== undefined && setFields.x !== null) setFields.x = Number(setFields.x);
+    if (setFields.y !== undefined && setFields.y !== null) setFields.y = Number(setFields.y);
+    if (setFields.T !== undefined && setFields.T !== null) setFields.T = Number(setFields.T);
 
     const rawPI = updateData.pI ?? updateData.pageId;
     if (rawPI === "root" || rawPI === "") {
@@ -639,11 +687,11 @@ export async function bulkSaveNodes(nodes: any[], userId?: string) {
         upsert: true,
       },
     });
-  });
+  }
 
-  if (operations.length === 0) return { ids: [], serverTime: now };
+  if (operations.length === 0) return { ids: [], serverTime: now, affectedPageIds: [] };
 
-  const result = await Node.bulkWrite(operations, { ordered: true });
+  const result = await Node.bulkWrite(operations, { ordered: false });
 
   if (hasPageChanges) {
     invalidateUserPagesCache(userId);
@@ -651,7 +699,7 @@ export async function bulkSaveNodes(nodes: any[], userId?: string) {
 
   const upsertedByOriginalIndex = new Map<number, string>();
   validNodeIndexes.forEach((origIdx, opIdx) => {
-    const upsertedId = result.upsertedIds[opIdx];
+    const upsertedId = (result.upsertedIds as any)?.[opIdx];
     const resolvedId = upsertedId ? upsertedId.toString() : nodes[origIdx]._id;
     upsertedByOriginalIndex.set(origIdx, resolvedId);
   });
@@ -676,12 +724,17 @@ export async function bulkSaveNodes(nodes: any[], userId?: string) {
     if (pid && isValidObjectId(String(pid))) {
       affectedPageIds.add(String(pid));
     }
+    const idStr = node._id ? String(node._id) : undefined;
+    const existingDoc = idStr ? existingMap.get(idStr) : undefined;
+    if (existingDoc?.pI && isValidObjectId(String(existingDoc.pI))) {
+      affectedPageIds.add(String(existingDoc.pI));
+    }
   }
   for (const pId of affectedPageIds) {
     await syncPageOutSnapshot(pId);
   }
 
-  return { ids, serverTime: now };
+  return { ids, serverTime: now, affectedPageIds: Array.from(affectedPageIds) };
 }
 
 export async function deleteNodeById(id: string, userId?: string) {
@@ -690,17 +743,22 @@ export async function deleteNodeById(id: string, userId?: string) {
   const existing = await Node.findById(id).select("_id pI UI T").lean();
   if (!existing) return null;
 
-  const isOwned = existing.pI
+  let isOwned = existing.pI
     ? ownedPages.has(String(existing.pI))
     : (existing.UI && String(existing.UI) === userId) ||
       ownedPages.has(String(existing._id));
+
+  if (!isOwned && existing.pI && isValidObjectId(String(existing.pI))) {
+    isOwned = await canUserAccessPage(String(existing.pI), userId, "write");
+    if (isOwned) ownedPages.add(String(existing.pI));
+  }
   if (!isOwned) return null;
 
   const now = new Date();
   const deleted = await Node.findOneAndUpdate(
     { _id: new mongoose.Types.ObjectId(id) },
     { $set: { inTrash: true, lU: now } },
-    { new: true },
+    { returnDocument: "after" },
   ).lean();
   if (deleted?.T === 4) {
     invalidateUserPagesCache(userId);
@@ -713,13 +771,13 @@ export async function deleteNodeById(id: string, userId?: string) {
 
 export async function deleteNodesByIds(ids: string[], userId?: string) {
   if (!userId || !isValidObjectId(userId)) {
-    return { deletedCount: 0 };
+    return { deletedCount: 0, allowedIds: [], affectedPageIds: [] };
   }
   const objectIds = ids
     .filter((id) => isValidObjectId(id))
     .map((id) => new mongoose.Types.ObjectId(id));
   if (objectIds.length === 0) {
-    return { deletedCount: 0 };
+    return { deletedCount: 0, allowedIds: [], affectedPageIds: [] };
   }
 
   const ownedPages = await getUserOwnedPageIds(userId);
@@ -728,21 +786,31 @@ export async function deleteNodesByIds(ids: string[], userId?: string) {
     .lean();
 
   const allowedIds: mongoose.Types.ObjectId[] = [];
+  const affectedPages = new Set<string>();
   let hasDeletedPage = false;
 
   for (const doc of docs) {
-    const isOwned = doc.pI
+    let isOwned = doc.pI
       ? ownedPages.has(String(doc.pI))
       : (doc.UI && String(doc.UI) === userId) ||
         ownedPages.has(String(doc._id));
+
+    if (!isOwned && doc.pI && isValidObjectId(String(doc.pI))) {
+      isOwned = await canUserAccessPage(String(doc.pI), userId, "write");
+      if (isOwned) ownedPages.add(String(doc.pI));
+    }
+
     if (isOwned) {
       allowedIds.push(doc._id);
       if (doc.T === 4) hasDeletedPage = true;
+      if (doc.pI && isValidObjectId(String(doc.pI))) {
+        affectedPages.add(String(doc.pI));
+      }
     }
   }
 
   if (allowedIds.length === 0) {
-    return { deletedCount: 0 };
+    return { deletedCount: 0, allowedIds: [], affectedPageIds: [] };
   }
 
   const now = new Date();
@@ -753,12 +821,20 @@ export async function deleteNodesByIds(ids: string[], userId?: string) {
   if (hasDeletedPage) {
     invalidateUserPagesCache(userId);
   }
-  return res;
+  for (const pid of affectedPages) {
+    await syncPageOutSnapshot(pid);
+  }
+  return {
+    deletedCount: res.modifiedCount,
+    allowedIds: allowedIds.map((id) => id.toString()),
+    affectedPageIds: Array.from(affectedPages),
+  };
 }
 
 export async function findQuickTargets(
   marker: string = ">>",
   pageId?: string,
+  userId?: string,
 ): Promise<QuickTargetItem[]> {
   const safeMarker = String(marker || ">>").slice(0, 64);
   const escapedMarker = safeMarker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -774,6 +850,15 @@ export async function findQuickTargets(
     } else if (isValidObjectId(pageId)) {
       query.pI = new mongoose.Types.ObjectId(pageId);
     }
+  } else if (userId && isValidObjectId(userId)) {
+    const ownedPages = await getUserOwnedPageIds(userId);
+    const ownedObjIds = [...ownedPages]
+      .filter(isValidObjectId)
+      .map((id) => new mongoose.Types.ObjectId(id));
+    query.$or = [
+      { pI: { $in: ownedObjIds } },
+      { pI: null, UI: new mongoose.Types.ObjectId(userId) },
+    ];
   }
 
   const nodes = await Node.find(query).select("_id t pI s L").lean();
@@ -804,23 +889,43 @@ export async function createQuickNode(input: QuickAddNodeInput) {
     customS,
   } = input;
 
-  let targetPageId = customPageId || "6a217eec3f6bb77979b18240";
-  let targetParentLID = customParentLID !== undefined ? customParentLID : 136;
-  const targetTab = customTab !== undefined ? customTab : 1;
+  const cleanText = String(rawText || "").trim();
+  if (!cleanText) {
+    throw new Error("Текст ноды не может быть пустым");
+  }
+
+  const resolvedUserId = (customUserId && isValidObjectId(String(customUserId)))
+    ? String(customUserId)
+    : process.env.ADMIN_USER_ID;
+
+  let targetPageId = customPageId;
+  if (!targetPageId && resolvedUserId && isValidObjectId(resolvedUserId)) {
+    const userDoc = await User.findById(resolvedUserId).select("settings.homeId").lean();
+    targetPageId = userDoc?.settings?.homeId || "root";
+  }
+  if (!targetPageId) targetPageId = "root";
+
+  let targetParentLID =
+    typeof customParentLID === "number" && !isNaN(customParentLID)
+      ? customParentLID
+      : undefined;
+  const targetTab =
+    typeof customTab === "number" && !isNaN(customTab)
+      ? Math.max(0, Math.min(7, customTab))
+      : 1;
 
   // Поиск родителя по названию
-  if (customParentTitle && customParentLID === undefined) {
+  if (typeof customParentTitle === "string" && customParentTitle.trim() && targetParentLID === undefined) {
     const cleanParentSearch = customParentTitle.trim();
     const escaped = cleanParentSearch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const parentFilter: any = {
       t: { $regex: escaped, $options: "i" },
       inTrash: { $ne: true },
     };
-    if (customPageId) {
-      parentFilter.pI =
-        customPageId === "root"
-          ? null
-          : new mongoose.Types.ObjectId(customPageId);
+    if (targetPageId !== "root" && isValidObjectId(targetPageId)) {
+      parentFilter.pI = new mongoose.Types.ObjectId(targetPageId);
+    } else if (targetPageId === "root") {
+      parentFilter.pI = null;
     }
     const parentNode = await Node.findOne(parentFilter);
     if (parentNode) {
@@ -838,7 +943,7 @@ export async function createQuickNode(input: QuickAddNodeInput) {
           const curLID = extractLIDFromS(n.s);
           if (curLID > maxLID) maxLID = curLID;
         }
-        pLID = maxLID + 1;
+        pLID = Math.min(131071, maxLID + 1);
         parentNode.s = patchLIDInS(parentNode.s, pLID);
         await parentNode.save();
       }
@@ -849,11 +954,7 @@ export async function createQuickNode(input: QuickAddNodeInput) {
   const isRoot = !targetPageId || targetPageId === "root";
   const pageFilter = isRoot ? null : new mongoose.Types.ObjectId(targetPageId);
 
-  let targetUserId: any = isRoot ? customUserId : undefined;
-  if (isRoot && !targetUserId) {
-    const user = await User.findOne().select("_id").lean();
-    targetUserId = user?._id;
-  }
+  let targetUserId: any = isRoot ? resolvedUserId : undefined;
 
   // Ищем детей целевого родителя, чтобы вычислить следующий index
   const pageNodes = await Node.find({
@@ -866,9 +967,9 @@ export async function createQuickNode(input: QuickAddNodeInput) {
   let maxChildIndex = -1;
   for (const n of pageNodes) {
     if (typeof n.L === "number") {
-      const pLID = (n.L >> 15) & 0x1ffff;
+      const pLID = (n.L >>> 15) & 0x1ffff;
       if (pLID === targetParentLID) {
-        const rawIdx = (n.L >> 3) & 0xfff;
+        const rawIdx = (n.L >>> 3) & 0xfff;
         const cIdx = rawIdx > 0 ? rawIdx - 1 : 0;
         if (cIdx > maxChildIndex) maxChildIndex = cIdx;
       }
@@ -876,28 +977,27 @@ export async function createQuickNode(input: QuickAddNodeInput) {
   }
 
   const finalIndex =
-    customIndex !== undefined
+    typeof customIndex === "number" && !isNaN(customIndex)
       ? customIndex
       : maxChildIndex !== -1
         ? maxChildIndex + 1
         : 0;
 
-  // Упаковываем L: tab (3 бита), index (12 бит), parentLID (17 бит)
   const newL = packL(targetTab, finalIndex, targetParentLID);
 
   const nodeData: Record<string, any> = {
-    t: rawText,
+    t: cleanText,
     T: 1, // TEXT_EDIT
     pI: pageFilter,
     L: newL,
     lU: new Date(),
   };
 
-  if (customS !== undefined) {
+  if (typeof customS === "number" && !isNaN(customS)) {
     nodeData.s = customS >>> 0;
   }
 
-  if (targetUserId) {
+  if (targetUserId && isValidObjectId(targetUserId)) {
     nodeData.UI = new mongoose.Types.ObjectId(targetUserId);
   }
 

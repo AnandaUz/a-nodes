@@ -35,13 +35,14 @@ export class LNode_Page extends LNode_TextEdit {
 
   clearRenderedOutNodes() {
     for (const [, outNode] of this.renderedOutNodes) {
+      core.selectManager?.unselectNode(outNode);
+      this.list.children?.delete(outNode);
       outNode.list._parentNode = null;
       outNode.list.children?.clear();
       outNode.vNode?.remove();
       core.nodeManager?.unregisterVirtualNode(outNode);
     }
     this.renderedOutNodes.clear();
-    this.list.children?.clear();
   }
 
   override remove() {
@@ -64,7 +65,10 @@ export class LNode_Page extends LNode_TextEdit {
     if (!this.list.children) {
       this.list.children = new Set<LNode>();
     } else {
-      this.list.children.clear();
+      for (const [, outNode] of this.renderedOutNodes) {
+        this.list.children.delete(outNode);
+        core.selectManager?.unselectNode(outNode);
+      }
     }
 
     let rootIndex = 0;
@@ -188,7 +192,6 @@ export class LNode_Page extends LNode_TextEdit {
 
         childNode.vNode?.render();
         childNode.repeatMode.refreshIndicator();
-        core.nodeManager.spatialIndex.insert(childNode);
       }
     }
 

@@ -120,11 +120,12 @@ export function toggleHiddenOpen(view: VTextEdit): void {
   list.isHiddenOpen = !list.isHiddenOpen;
 
   if (list.isHiddenOpen) {
-    if (!list.isListOpen) {
+    const wasClosed = !list.isListOpen;
+    if (wasClosed) {
       list.isListOpen = true;
     }
     list.children?.forEach((child) => {
-      if (child.hiddenBD) {
+      if (child.hiddenBD || (wasClosed && !child.hiddenBD)) {
         child.hidden = false;
         if (!child.vNode && core.nodeRenderer) {
           core.nodeRenderer.createVNode(child);

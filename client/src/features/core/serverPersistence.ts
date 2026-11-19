@@ -116,7 +116,7 @@ export class ServerPersistence {
     }
 
     if (hasCache) {
-      this.load(cachedSnapshot).catch((err) => {
+      await this.load(cachedSnapshot).catch((err) => {
         console.warn("[ServerPersistence] Фоновая загрузка нод не удалась:", err);
       });
     } else {
@@ -127,7 +127,7 @@ export class ServerPersistence {
 
     if (this.isUnmounted || core.serverPersistence !== this) return;
 
-    this.initSSE();
+    void this.initSSE();
   }
 
   private hasQueuedMutations(): boolean {
@@ -283,6 +283,12 @@ export class ServerPersistence {
     if (node._id) {
       this.pendingDeleteIds.delete(node._id);
       this.restoredDirtyNodes.delete(node._id);
+      for (const [k, v] of this.restoredDirtyNodes) {
+        if (v._id === node._id) this.restoredDirtyNodes.delete(k);
+      }
+    }
+    if (node.lID) {
+      this.restoredDirtyNodes.delete(String(node.lID));
     }
     if (!this.dirtyNodes.has(node)) this.dirtyNodes.add(node);
     this.persistPendingMutations();
@@ -294,11 +300,17 @@ export class ServerPersistence {
     this.pendingCreateCallbacks.delete(node);
     if (node._id) {
       this.restoredDirtyNodes.delete(node._id);
+      for (const [k, v] of this.restoredDirtyNodes) {
+        if (v._id === node._id) this.restoredDirtyNodes.delete(k);
+      }
       this.pendingDeleteIds.add(node._id);
-      this.persistPendingMutations();
-      this.cacheCurrentNodes();
-      this.scheduleSave();
     }
+    if (node.lID) {
+      this.restoredDirtyNodes.delete(String(node.lID));
+    }
+    this.persistPendingMutations();
+    this.cacheCurrentNodes();
+    this.scheduleSave();
   }
   private async save(allowWhenUnmounted = false): Promise<void> {
     if (
@@ -324,7 +336,19 @@ export class ServerPersistence {
       node,
       db: toDB(node),
     }));
-    const snapshot = [...restoredList, ...dirtySnapshots.map((item) => item.db)];
+
+    const snapshotMap = new Map<string, INodeDB>();
+    for (const [, db] of restoredEntries) {
+      if (db._id && (this.pendingDeleteIds.has(db._id) || this.inFlightDeleteIds.has(db._id))) continue;
+      const key = db._id || String(db.s ?? "");
+      if (key && !snapshotMap.has(key)) snapshotMap.set(key, db);
+    }
+    for (const { node, db } of dirtySnapshots) {
+      if (node.inTrash || (db._id && (this.pendingDeleteIds.has(db._id) || this.inFlightDeleteIds.has(db._id)))) continue;
+      const key = db._id || String(node.lID || "") || String(db.s ?? "");
+      if (key) snapshotMap.set(key, db);
+    }
+    const snapshot = Array.from(snapshotMap.values());
     const deleteIds = Array.from(this.pendingDeleteIds);
 
     this.inFlightRestoredNodes.clear();
@@ -359,13 +383,13 @@ export class ServerPersistence {
             const offset = restoredList.length;
             dirtyList.forEach((node, index) => {
               const savedId = ids[offset + index];
+              const cb = this.pendingCreateCallbacks.get(node);
+              if (cb && savedId) {
+                this.pendingCreateCallbacks.delete(node);
+                cb(savedId);
+              }
               if (savedId) {
                 node._id = savedId;
-              }
-              const cb = this.pendingCreateCallbacks.get(node);
-              if (cb && node._id) {
-                this.pendingCreateCallbacks.delete(node);
-                cb(node._id);
               }
             });
           }
@@ -381,7 +405,7 @@ export class ServerPersistence {
           );
           dirtySnapshots.forEach(({ node, db }) => {
             const id = db._id || node._id;
-            if (id && this.isPendingOrInFlightDelete(id)) return;
+            if (node.inTrash || (id && this.isPendingOrInFlightDelete(id))) return;
             if (this.isUnmounted) {
               const key = id || String(db.s ?? "");
               if (key && !this.restoredDirtyNodes.has(key)) {
@@ -393,7 +417,7 @@ export class ServerPersistence {
             }
           });
           restoredList.forEach((n) => {
-            if (n._id && this.isPendingOrInFlightDelete(n._id)) return;
+            if (n.inTrash || (n._id && this.isPendingOrInFlightDelete(n._id))) return;
             if (n._id && currentLiveIds.has(n._id)) return;
             const key = n._id || String(n.s ?? "");
             if (key && !this.restoredDirtyNodes.has(key)) {
@@ -466,14 +490,17 @@ export class ServerPersistence {
     });
   }
 
-  /** Синхронный сброс грязных нод через keepalive/sendBeacon (при закрытии/перезагрузке вкладки) */
+  /** Синхронный сброс грязных нод через keepalive fetch (при закрытии/перезагрузке вкладки) */
   private flushSync(): void {
     const { nodes: snapshot, deleteIds } = this.collectAllPendingSnapshot();
     if (snapshot.length === 0 && deleteIds.length === 0) return;
 
     const token =
-      (document.cookie.match(/(?:^|;\s*)token=([^;]+)/) || [])[1] || getToken();
+      (document.cookie.match(/(?:^|;\s*)token=([^;]+)/) || [])[1] || getToken() || this.opts.token;
+    if (!token) return;
+
     const API_URL = import.meta.env.VITE_API_URL;
+    const MAX_KEEPALIVE_BYTES = 55 * 1024;
 
     if (snapshot.length > 0) {
       const prepared = snapshot.map((node) =>
@@ -482,12 +509,25 @@ export class ServerPersistence {
         ),
       );
 
-      const blob = new Blob([JSON.stringify({ nodes: prepared })], {
-        type: "application/json",
-      });
+      const chunks: Array<typeof prepared> = [];
+      let currentChunk: typeof prepared = [];
+      let currentBytes = 0;
 
-      if (token) {
-        // sendBeacon не поддерживает заголовки, используем keepalive fetch
+      for (const item of prepared) {
+        const itemBytes = new TextEncoder().encode(JSON.stringify(item)).length;
+        if (currentChunk.length > 0 && currentBytes + itemBytes > MAX_KEEPALIVE_BYTES) {
+          chunks.push(currentChunk);
+          currentChunk = [];
+          currentBytes = 0;
+        }
+        currentChunk.push(item);
+        currentBytes += itemBytes;
+      }
+      if (currentChunk.length > 0) {
+        chunks.push(currentChunk);
+      }
+
+      for (const chunk of chunks) {
         try {
           fetch(`${API_URL}/nodes/saveNodes`, {
             method: "PUT",
@@ -497,17 +537,13 @@ export class ServerPersistence {
               Authorization: `Bearer ${token}`,
               "X-Client-Id": api.clientId,
             },
-            body: JSON.stringify({ nodes: prepared }),
+            body: JSON.stringify({ nodes: chunk }),
           }).catch(() => {});
-        } catch {}
-      } else {
-        try {
-          navigator.sendBeacon(`${API_URL}/nodes/saveNodes`, blob);
         } catch {}
       }
     }
 
-    if (deleteIds.length > 0 && token) {
+    if (deleteIds.length > 0) {
       try {
         fetch(`${API_URL}/nodes`, {
           method: "DELETE",
@@ -517,7 +553,7 @@ export class ServerPersistence {
             Authorization: `Bearer ${token}`,
             "X-Client-Id": api.clientId,
           },
-          body: JSON.stringify({ ids: deleteIds }),
+          body: JSON.stringify({ ids: deleteIds.slice(0, 500) }),
         }).catch(() => {});
       } catch {}
     }
@@ -572,7 +608,7 @@ export class ServerPersistence {
       typeof EventSource !== "undefined" &&
       this.eventSource.readyState === EventSource.CLOSED
     ) {
-      this.initSSE();
+      void this.initSSE();
     }
 
     const now = Date.now();
@@ -635,14 +671,31 @@ export class ServerPersistence {
     }
   }
 
-  private initSSE(): void {
+  private lastSseToken: string | null = null;
+
+  private async initSSE(): Promise<void> {
     if (typeof window === "undefined" || typeof EventSource === "undefined") return;
     this.closeSSE();
 
-    const token = this.opts.token || getToken();
-    const tokenParam = token ? `&token=${encodeURIComponent(token)}` : "";
+    const token = getToken() || this.opts.token;
+    this.lastSseToken = token || null;
     const clientIdParam = `clientId=${encodeURIComponent(api.clientId)}`;
-    const sseUrl = `${import.meta.env.VITE_API_URL}/nodes/${this.opts.deskId}/events?${clientIdParam}${tokenParam}`;
+    let sseUrl = `${import.meta.env.VITE_API_URL}/nodes/${this.opts.deskId}/events?${clientIdParam}`;
+
+    try {
+      const ticketRes = await api.post<{ ticket: string }>("/nodes/sse-ticket");
+      if (ticketRes?.ticket) {
+        sseUrl += `&ticket=${encodeURIComponent(ticketRes.ticket)}`;
+      } else if (token) {
+        sseUrl += `&token=${encodeURIComponent(token)}`;
+      }
+    } catch {
+      if (token) {
+        sseUrl += `&token=${encodeURIComponent(token)}`;
+      }
+    }
+
+    if (this.isUnmounted || core.serverPersistence !== this) return;
 
     const es = new EventSource(sseUrl);
     this.eventSource = es;
@@ -659,6 +712,11 @@ export class ServerPersistence {
       }
     };
     es.onerror = () => {
+      const freshToken = getToken() || this.opts.token;
+      if (freshToken && freshToken !== this.lastSseToken) {
+        void this.initSSE();
+        return;
+      }
       if (typeof navigator !== "undefined" && !navigator.onLine && typeof window !== "undefined") {
         window.dispatchEvent(new CustomEvent("connection:offline"));
       }

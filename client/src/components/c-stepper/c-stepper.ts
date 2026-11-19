@@ -188,10 +188,10 @@ export class CStepper extends HTMLElement {
     this.inputEl.addEventListener("keydown", (e: KeyboardEvent) => {
       if (this._disabled) return;
 
-      if (e.key === "ArrowUp" || e.key === "ArrowRight") {
+      if (e.key === "ArrowUp") {
         e.preventDefault();
         this.stepUp();
-      } else if (e.key === "ArrowDown" || e.key === "ArrowLeft") {
+      } else if (e.key === "ArrowDown") {
         e.preventDefault();
         this.stepDown();
       } else if (e.key === "PageUp") {
@@ -227,22 +227,30 @@ export class CStepper extends HTMLElement {
   }
 
   private bindRepeat(btn: HTMLButtonElement, action: () => void): void {
+    const stop = (): void => {
+      this.stopRepeat();
+    };
+
     const start = (e: PointerEvent): void => {
-      if (this._disabled || e.button !== 0) return;
+      if (this._disabled || btn.disabled || e.button !== 0) return;
       action();
 
       this.stopRepeat();
       this.repeatTimeoutId = window.setTimeout(() => {
         this.repeatIntervalId = window.setInterval(() => {
+          if (this._disabled || btn.disabled) {
+            this.stopRepeat();
+            return;
+          }
           action();
         }, 60);
       }, 400);
+      window.addEventListener("pointerup", stop, { once: true });
     };
 
-    const stop = (): void => {
-      this.stopRepeat();
-    };
-
+    btn.addEventListener("click", () => {
+      if (!this._disabled && !btn.disabled) action();
+    });
     btn.addEventListener("pointerdown", start);
     btn.addEventListener("pointerup", stop);
     btn.addEventListener("pointercancel", stop);
@@ -319,18 +327,23 @@ export class CStepper extends HTMLElement {
     this.inputEl.setAttribute("aria-valuemax", Number.isFinite(this._max) ? String(this._max) : "");
 
     if (this.decrementBtn) {
-      this.decrementBtn.disabled = this._disabled || this._value <= this._min;
+      const isDis = this._disabled || this._value <= this._min;
+      this.decrementBtn.disabled = isDis;
+      if (isDis) this.stopRepeat();
     }
     if (this.incrementBtn) {
-      this.incrementBtn.disabled = this._disabled || this._value >= this._max;
+      const isDis = this._disabled || this._value >= this._max;
+      this.incrementBtn.disabled = isDis;
+      if (isDis) this.stopRepeat();
     }
   }
 
   private updateLabel(): void {
     if (!this.labelEl) return;
     const slot = this.labelEl.querySelector("slot");
-    if (slot && this._label) {
-      slot.textContent = this._label;
+    if (this._label) {
+      if (slot) slot.textContent = this._label;
+      else this.labelEl.textContent = this._label;
     }
   }
 }

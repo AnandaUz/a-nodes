@@ -47,6 +47,7 @@ function adoptChildren(node: LNode, isShift: boolean): void {
     node.list.invalidateRectCache();
     node.vNode?.refreshListBtns?.();
     adoptParent.vNode?.refreshListBtns?.();
+    adoptParent.save();
   }
 }
 
@@ -170,7 +171,19 @@ function attachNodesToCandidate(
   const refNode = regularNodes[0] || selectedParentsNodes[0];
   const candRoot = byNode.list.mainParent || byNode;
 
-  regularNodes.forEach((node) => {
+  const validRegularNodes = regularNodes.filter((node) => {
+    if (node.isLockedInOutFrame) {
+      const mainParent = node.list.mainParent || node.list.parentNode;
+      const byNodeRoot = byNode.list?.mainParent || byNode;
+      if (mainParent !== byNodeRoot) {
+        if (mainParent) willRefParent.push(mainParent);
+        return false;
+      }
+    }
+    return true;
+  });
+
+  validRegularNodes.forEach((node) => {
     adoptChildren(node, isShift);
     if (node.list.parentNode) {
       const oldParent = node.list.parentNode;
@@ -217,7 +230,19 @@ function attachNodesToCandidate(
     );
     targetParent = isSibling ? byNode.list.parentNode! : byNode;
     const baseIndex = byNode.list.index || 0;
-    insertIndex = overRect.y < byNode.y ? baseIndex : baseIndex + 1;
+    const isSameParentReorderDown =
+      byNode.list.parentNode === targetParent &&
+      validRegularNodes.some(
+        (n) =>
+          n.list.parentNode === targetParent &&
+          (n.list.index ?? 0) < baseIndex,
+      );
+    insertIndex =
+      overRect.y < byNode.y
+        ? baseIndex
+        : isSameParentReorderDown
+          ? baseIndex
+          : baseIndex + 1;
 
     if (refNode) {
       const rawTab = Math.round((refNode.x - targetParent.x) / GRID.x);
@@ -239,16 +264,7 @@ function attachNodesToCandidate(
     }
   }
 
-  regularNodes.forEach((node, i) => {
-    if (node.isLockedInOutFrame) {
-      const mainParent = node.list.mainParent || node.list.parentNode;
-      const byNodeRoot = byNode.list?.mainParent || byNode;
-      if (mainParent !== byNodeRoot) {
-        if (mainParent) willRefParent.push(mainParent);
-        return;
-      }
-    }
-
+  validRegularNodes.forEach((node, i) => {
     manager.ensureLID(targetParent);
     willRefParent.push(
       ...node.list.setParent(targetParent, insertIndex + i),

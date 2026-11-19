@@ -25,6 +25,7 @@ export function clearSelectedNodesRepeat() {
   const selectedList = [...core.selectManager.selectedNodes];
   selectedList.forEach((node) => {
     node.clones.doForAll((clone) => {
+      if (clone === node) return;
       clone.repeatMode.mode = 0;
       clone.repeatMode.date = null;
       clone.save();
@@ -53,22 +54,22 @@ export function setSelectedNodesRepeatDate(repeatDay: Date | null) {
 }
 
 export function toggleSelectedNodesRepeatDay(dayIndex: number): boolean {
-  let isToggledOn = true;
-  core.selectManager.selectedNodes.forEach((node) => {
-    let modeValue = 0;
-    if (node.repeatMode.mode === dayIndex) {
-      isToggledOn = false;
-    } else {
-      modeValue = dayIndex;
-    }
-    node.repeatMode.mode = modeValue;
+  const selectedList = [...core.selectManager.selectedNodes];
+  const allHaveDay =
+    selectedList.length > 0 &&
+    selectedList.every((node) => node.repeatMode.mode === dayIndex);
+  const targetMode = allHaveDay ? 0 : dayIndex;
+
+  selectedList.forEach((node) => {
     node.clones.doForAll((clone) => {
-      clone.repeatMode.mode = modeValue;
+      if (clone === node) return;
+      clone.repeatMode.mode = targetMode;
       clone.save();
     });
+    node.repeatMode.mode = targetMode;
     node.save();
   });
-  return isToggledOn;
+  return !allHaveDay;
 }
 
 export function setSelectedNodesRepeatDelay(delay: number) {

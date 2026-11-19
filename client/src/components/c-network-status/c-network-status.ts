@@ -24,6 +24,10 @@ export class CNetworkStatus extends HTMLElement {
   }
 
   disconnectedCallback() {
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
     window.removeEventListener("offline", this.handleOffline);
     window.removeEventListener("online", this.handleOnline);
     window.removeEventListener("connection:offline", this.handleOffline);

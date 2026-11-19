@@ -33,7 +33,7 @@ export class CPopupSort extends CPopup {
     this.func = func;
   }
   async start(ss: { value: string; index: number }[]) {
-    super.toggle();
+    super.open();
 
     let questionsAsked = 0;
     let cancelSort: ((err?: any) => void) | null = null;

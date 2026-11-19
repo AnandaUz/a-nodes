@@ -6,41 +6,29 @@ export default {
     e.stopPropagation();
   },
   getCursorIndex(container: HTMLElement, range: Range): number {
-    let index = 0;
-    if (range.startContainer.nodeType === Node.ELEMENT_NODE) {
-      const parent = range.startContainer as Element;
-      for (let i = 0; i < range.startOffset && i < parent.childNodes.length; i++) {
-        const child = parent.childNodes[i];
-        if (child) {
-          index += child.textContent?.length ?? 0;
-        }
-      }
-      return index;
-    }
-
-    const walk = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
-
-    let node = walk.nextNode();
-    while (node) {
-      if (node === range.startContainer) {
-        index += range.startOffset;
-        break;
-      }
-
-      index += node.textContent?.length ?? 0;
-
-      // считаем все <br> между этим узлом и следующим текстовым
-      let sibling = node.nextSibling;
-      while (sibling && sibling.nodeType !== Node.TEXT_NODE) {
-        if (sibling instanceof HTMLElement && sibling.tagName === "BR") {
+    try {
+      const preCaretRange = range.cloneRange();
+      preCaretRange.selectNodeContents(container);
+      preCaretRange.setEnd(range.startContainer, range.startOffset);
+      const fragment = preCaretRange.cloneContents();
+      let index = 0;
+      const walk = document.createTreeWalker(
+        fragment,
+        NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT,
+      );
+      let curr = walk.nextNode();
+      while (curr) {
+        if (curr.nodeType === Node.TEXT_NODE) {
+          index += curr.textContent?.length ?? 0;
+        } else if (curr instanceof HTMLElement && curr.tagName === "BR") {
           index += 1;
         }
-        sibling = sibling.nextSibling;
+        curr = walk.nextNode();
       }
-
-      node = walk.nextNode();
+      return index;
+    } catch {
+      return range.startOffset;
     }
-    return index;
   },
   getNextWeekday(dayOfWeek: number): Date {
     // 0 = пн, 1 = вт, 2 = ср, 3 = чт, 4 = пт, 5 = сб, 6 = вс

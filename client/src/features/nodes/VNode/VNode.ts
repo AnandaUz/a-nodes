@@ -27,6 +27,7 @@ export class VNode {
 
   readonly dndController: DndController;
   readonly resizeController: ResizeController;
+  private redrawPathsTimer: any = null;
 
   constructor(node: LNode, container: HTMLElement) {
     this.node = node;
@@ -206,6 +207,10 @@ export class VNode {
     this.applyPosition();
   }
   remove() {
+    if (this.redrawPathsTimer) {
+      clearTimeout(this.redrawPathsTimer);
+      this.redrawPathsTimer = null;
+    }
     layoutAnimator.cancel(this);
     this.body.remove();
     this.unsubscribers.forEach((unsub) => unsub());
@@ -256,6 +261,11 @@ export class VNode {
   toggleSelect() {
     this.node.isSelected = !this.node.isSelected;
     this.body.classList.toggle("is-selected", this.node.isSelected);
+    if (this.node.isSelected) {
+      core.store.emit(EVENTS.node.selected, this.node);
+    } else {
+      core.store.emit(EVENTS.node.unselected, this.node);
+    }
   }
 
   onPointerUp = (e: PointerEvent) => {
@@ -316,7 +326,7 @@ export class VNode {
     }
     this.body.classList.remove("h1", "h2", "h3", "h4");
     const h = this.node.exData?.h;
-    if (h) {
+    if (h && (h === "h1" || h === "h2" || h === "h3" || h === "h4")) {
       this.body.classList.add(h);
     }
     this.refreshIndicators();
@@ -369,7 +379,9 @@ export class VNode {
       this.node as unknown as { frame?: { redrawPaths(): void } }
     ).frame?.redrawPaths();
     if (animate) {
-      setTimeout(() => {
+      if (this.redrawPathsTimer) clearTimeout(this.redrawPathsTimer);
+      this.redrawPathsTimer = setTimeout(() => {
+        this.redrawPathsTimer = null;
         (
           this.node as unknown as { frame?: { redrawPaths(): void } }
         ).frame?.redrawPaths();

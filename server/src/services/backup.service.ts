@@ -46,6 +46,16 @@ export interface BackupOptions {
  * По умолчанию запускается 1 раз в день (если сегодня уже был — пропускается).
  */
 export async function runDailyBackup(options: BackupOptions = {}): Promise<boolean> {
+  if (process.env.K_SERVICE || process.env.DISABLE_LOCAL_BACKUP === "true") {
+    return false;
+  }
+
+  try {
+    execSync("git --version", { stdio: "ignore" });
+  } catch {
+    return false;
+  }
+
   const backupDir = getBackupDir();
   const markerFile = path.join(backupDir, '.last_backup');
   const todayStr = formatDate(new Date());
@@ -91,6 +101,16 @@ export async function runDailyBackup(options: BackupOptions = {}): Promise<boole
         .find({})
         .sort({ _id: 1 })
         .toArray();
+
+      if (col.name === 'users') {
+        docs.forEach((u: any) => {
+          delete u.token;
+          delete u.refreshToken;
+          delete u.refreshTokenHash;
+          delete u.tokenHash;
+          delete u.password;
+        });
+      }
 
       const outPath = path.join(backupDir, `${col.name}.json`);
       fs.writeFileSync(outPath, JSON.stringify(docs, null, 2), 'utf-8');

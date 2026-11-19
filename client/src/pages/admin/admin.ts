@@ -143,7 +143,7 @@ export function adminPage() {
             renderTable(
               allUsers.filter(
                 (u) =>
-                  u.name.toLowerCase().includes(query) ||
+                  (u.name || "").toLowerCase().includes(query) ||
                   (u.email && u.email.toLowerCase().includes(query))
               )
             );
@@ -165,7 +165,7 @@ export function adminPage() {
         }
         const filtered = allUsers.filter(
           (u) =>
-            u.name.toLowerCase().includes(query) ||
+            (u.name || "").toLowerCase().includes(query) ||
             (u.email && u.email.toLowerCase().includes(query))
         );
         renderTable(filtered);

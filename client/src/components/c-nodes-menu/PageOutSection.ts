@@ -8,6 +8,7 @@ export class PageOutSection {
   block: OptionsBlock;
   private framesListEl: HTMLElement | null;
   private stepper: CStepper | null;
+  private activePageNode: LNode_Page | null = null;
 
   constructor(container: HTMLElement) {
     const el = container.querySelector(".page-out-block") as HTMLElement;
@@ -18,16 +19,18 @@ export class PageOutSection {
 
     this.stepper?.addEventListener("focusin", () => {
       core.mode.textEditing = true;
+      this.activePageNode = this.getSelectedPageNode();
     });
     this.stepper?.addEventListener("focusout", () => {
       core.mode.textEditing = false;
+      this.activePageNode = null;
     });
     this.stepper?.addEventListener("keydown", (e) => {
       e.stopPropagation();
     });
 
     this.stepper?.addEventListener("change", (e: Event) => {
-      const pageNode = this.getSelectedPageNode();
+      const pageNode = this.activePageNode || this.getSelectedPageNode();
       if (!pageNode) return;
       const customEv = e as CustomEvent<{ value: number }>;
       const val = customEv.detail?.value ?? this.stepper?.value ?? 10;

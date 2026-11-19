@@ -30,6 +30,7 @@ export class Core {
   popupSort: CPopupSort = new CPopupSort();
   private unsubscribers: (() => void)[] = [];
   private abortController = new AbortController();
+  private initGeneration = 0;
 
   mode: ReactiveModeStore;
 
@@ -68,11 +69,25 @@ export class Core {
       },
     );
 
+    this.bindModifierListeners();
+  }
+
+  private bindModifierListeners() {
+    this.abortController.abort();
+    this.abortController = new AbortController();
+
     const updateModifiers = (e: MouseEvent | KeyboardEvent) => {
       this.mode.mouseStatus.shift = e.shiftKey;
       this.mode.mouseStatus.ctrl = e.ctrlKey;
       this.mode.mouseStatus.alt = e.altKey;
     };
+    const resetModifiers = () => {
+      this.mode.mouseStatus.shift = false;
+      this.mode.mouseStatus.ctrl = false;
+      this.mode.mouseStatus.alt = false;
+      this.mode.isPinching = false;
+    };
+
     window.addEventListener(
       "pointerdown",
       updateModifiers,
@@ -98,12 +113,43 @@ export class Core {
       updateModifiers,
       { capture: true, signal: this.abortController.signal },
     );
+    window.addEventListener(
+      "blur",
+      resetModifiers,
+      { signal: this.abortController.signal },
+    );
+  }
+
+  private resetMode(deskId: string) {
+    this.mode.textEditing = false;
+    this.mode.selectMoving = false;
+    this.mode.textNode = false;
+    this.mode.threads = false;
+    this.mode.threads_selected = false;
+    this.mode.selectedVNodeCount = 0;
+    this.mode.deskId = deskId;
+    this.mode.wasMoving = false;
+    this.mode.isPinching = false;
+    this.mode.isShiftDrag = false;
+    this.mode.mobile_mode = {
+      navigation: false,
+      adding: false,
+      select: false,
+    };
+    this.mode.mouseStatus = {
+      shift: false,
+      ctrl: false,
+      alt: false,
+    };
   }
 
   async init(_params: Record<string, string>) {
+    const generation = ++this.initGeneration;
+    this.bindModifierListeners();
+
     const currentPath = window.location.pathname.replace(/\/+$/, "");
     const deskId = _params.id || currentPath.split("/").pop() || "root";
-    this.mode.deskId = deskId;
+    this.resetMode(deskId);
 
     this.store = new Store();
 
@@ -131,39 +177,44 @@ export class Core {
     this.nodeRenderer = new NodeRenderer();
     this.viewportCuller = new ViewportCuller();
     this.unsubscribers.push(() => this.viewportCuller.destroy());
- 
 
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("loader:show"));
     }
 
-    const container = document.getElementById("main")!;
+    try {
+      const container = document.getElementById("main")!;
 
-    const token = getToken() ?? undefined;
+      const token = getToken() ?? undefined;
 
-    this.desk.mount(container);
-    this.nodeManager.init();
-    this.nodeRenderer.init();
+      this.desk.mount(container);
+      this.nodeManager.init();
+      this.nodeRenderer.init();
 
+      this.selectManager = new SelectManager();
 
-    this.selectManager = new SelectManager();
+      this.serverPersistence = new ServerPersistence({
+        apiUrl: "/api/nodes",
+        deskId: deskId,
+        token: token,
+      });
+      if (typeof document !== "undefined" && "fonts" in document) {
+        await document.fonts.ready;
+      }
+      if (this.initGeneration !== generation) return;
 
-    this.serverPersistence = new ServerPersistence({
-      apiUrl: "/api/nodes",
-      deskId: deskId,
-      token: token,
-    });
-    if (typeof document !== "undefined" && "fonts" in document) {
-      await document.fonts.ready;
-    }
-    await this.serverPersistence.init();
-    initCommands();
+      await this.serverPersistence.init();
+      if (this.initGeneration !== generation) return;
 
-    if (typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent("loader:hide"));
+      initCommands();
+    } finally {
+      if (this.initGeneration === generation && typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("loader:hide"));
+      }
     }
   }
   unmount() {
+    this.initGeneration++;
     this.abortController.abort();
     resetCommands();
     this.history.clear();

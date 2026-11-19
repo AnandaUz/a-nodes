@@ -18,6 +18,7 @@ export class FrameLinkDrag {
     this.path.element.setAttribute("stroke-dasharray", "6 4");
     window.addEventListener("pointermove", this.onMove);
     window.addEventListener("pointerup", this.onUp);
+    window.addEventListener("pointercancel", this.onCancel);
     window.addEventListener("keydown", this.onKey, true);
     this.pendingPointer = { clientX: e.clientX, clientY: e.clientY };
     this.renderDrag();
@@ -92,6 +93,19 @@ export class FrameLinkDrag {
     this.finish();
   };
 
+  private onCancel = () => {
+    this.cancel();
+  };
+
+  cancel() {
+    this.target = null;
+    this.finish();
+  }
+
+  destroy() {
+    this.cancel();
+  }
+
   private finish() {
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
@@ -100,6 +114,7 @@ export class FrameLinkDrag {
     this.pendingPointer = null;
     window.removeEventListener("pointermove", this.onMove);
     window.removeEventListener("pointerup", this.onUp);
+    window.removeEventListener("pointercancel", this.onCancel);
     window.removeEventListener("keydown", this.onKey, true);
     this.path?.remove();
     this.path = null;

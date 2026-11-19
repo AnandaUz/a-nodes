@@ -1,6 +1,5 @@
 import { core } from "@features/core/core";
 import type { LNode } from "@features/nodes/LNode/LNode";
-import { GRID } from "../CONST";
 import { BatchCommand } from "../history";
 import type { Command as IHistoryCommand } from "../interfaces";
 import type { UICommand } from "./types";
@@ -16,80 +15,6 @@ export const transformCommands: UICommand[] = [
   {
     label: "Трансформации",
     children: [
-      {
-        label: "Сдвиг по Tab",
-        description: "Сдвигает выделенную ноду вправо по сетке",
-        shortcuts: ["tab"],
-        when: "canvas",
-        execute: (e: KeyboardEvent) => {
-          if (core.mode.textEditing || core.mode.selectedVNodeCount !== 1) return;
-          e.preventDefault();
-          const node = core.selectManager.selectedNodes.values().next().value;
-          if (!node) return;
-          const fromX = node.x;
-          node.moveTo({ x: node.x + GRID.x, y: node.y });
-          const mainList = node.list.mainParent?.list;
-          if (mainList) {
-            mainList.checkTree();
-            mainList.setPositionForChildren();
-          }
-          core.history.push({
-            execute: () => {
-              node.moveTo({ x: fromX + GRID.x, y: node.y });
-              const ml = node.list.mainParent?.list;
-              if (ml) {
-                ml.checkTree();
-                ml.setPositionForChildren();
-              }
-            },
-            undo: () => {
-              node.moveTo({ x: fromX, y: node.y });
-              const ml = node.list.mainParent?.list;
-              if (ml) {
-                ml.checkTree();
-                ml.setPositionForChildren();
-              }
-            },
-          });
-        },
-      },
-      {
-        label: "Обратный сдвиг по Tab",
-        description: "Сдвигает выделенную ноду влево по сетке",
-        shortcuts: ["shift+tab"],
-        when: "canvas",
-        execute: (e: KeyboardEvent) => {
-          if (core.mode.textEditing || core.mode.selectedVNodeCount !== 1) return;
-          e.preventDefault();
-          const node = core.selectManager.selectedNodes.values().next().value;
-          if (!node) return;
-          const fromX = node.x;
-          node.moveTo({ x: node.x - GRID.x, y: node.y });
-          const mainList = node.list.mainParent?.list;
-          if (mainList) {
-            mainList.checkTree();
-            mainList.setPositionForChildren();
-          }
-          core.history.push({
-            execute: () => {
-              node.moveTo({ x: fromX - GRID.x, y: node.y });
-              const ml = node.list.mainParent?.list;
-              if (ml) {
-                ml.checkTree();
-                ml.setPositionForChildren();
-              }
-            },
-            undo: () => {
-              node.moveTo({ x: fromX, y: node.y });
-              const ml = node.list.mainParent?.list;
-              if (ml) {
-                ml.checkTree();
-                ml.setPositionForChildren();
-              }
-            },
-          });
-        },
-      },
       {
         label: "Включить выключить режим фрейма",
         description: "Переключить отображение фрейма для ноды",
@@ -148,6 +73,16 @@ export const transformCommands: UICommand[] = [
             toHide.forEach((node) => {
               node.hide(true, true);
             });
+            if (core.history) {
+              core.history.push({
+                execute: () => {
+                  toHide.forEach((node) => node.hide(true, true));
+                },
+                undo: () => {
+                  toHide.forEach((node) => node.show(true, true));
+                },
+              });
+            }
           }
         },
       },
@@ -204,12 +139,32 @@ export const transformCommands: UICommand[] = [
             });
           }
 
+          const openedParents = new Set<LNode>();
           toShow.forEach((node) => {
             if (node.list.parentNode && !node.list.parentNode.list.isListOpen) {
               node.list.parentNode.list.isListOpen = true;
+              node.list.parentNode.save();
+              openedParents.add(node.list.parentNode);
             }
             node.show(true, true);
           });
+
+          if (core.history && toShow.size > 0) {
+            const nodesArr = Array.from(toShow);
+            const parentsArr = Array.from(openedParents);
+            core.history.push({
+              execute: () => {
+                parentsArr.forEach((p) => {
+                  p.list.isListOpen = true;
+                  p.save();
+                });
+                nodesArr.forEach((node) => node.show(true, true));
+              },
+              undo: () => {
+                nodesArr.forEach((node) => node.hide(true, true));
+              },
+            });
+          }
         },
       },
       {
@@ -230,7 +185,12 @@ export const transformCommands: UICommand[] = [
       {
         label: "Отсортировать",
         shortcuts: ["ctrl+1"],
-        execute: async () => {},
+        execute: async () => {
+          const popup = document.querySelector("c-popup-sort") as any;
+          if (popup) {
+            popup.open?.();
+          }
+        },
       },
     ],
   },
@@ -239,7 +199,24 @@ export const transformCommands: UICommand[] = [
     children: [
       {
         label: "Масштаб",
-        children: [],
+        children: [
+          {
+            label: "50%",
+            execute: () => (core.desk?.viewport as any)?.setScale?.(0.5),
+          },
+          {
+            label: "100%",
+            execute: () => (core.desk?.viewport as any)?.setScale?.(1),
+          },
+          {
+            label: "150%",
+            execute: () => (core.desk?.viewport as any)?.setScale?.(1.5),
+          },
+          {
+            label: "200%",
+            execute: () => (core.desk?.viewport as any)?.setScale?.(2),
+          },
+        ],
       },
     ],
   },

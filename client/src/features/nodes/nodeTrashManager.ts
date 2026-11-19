@@ -19,7 +19,16 @@ export function putNodeInTrash(
   node: LNode,
   withClones: boolean = false,
 ): void {
-  if (node.repeatMode.mode > 0 || node.repeatMode.date) {
+  const isOneTimeExpired =
+    !node.repeatMode.mode &&
+    node.repeatMode.date &&
+    node.repeatMode.date <= new Date();
+
+  if (isOneTimeExpired) {
+    node.repeatMode.date = null;
+  }
+
+  if (node.repeatMode.mode > 0 || (node.repeatMode.date && !isOneTimeExpired)) {
     if (node.repeatMode.mode > 0) {
       const nextDate = Tools.getNextWeekday(node.repeatMode.mode);
       nextDate.setHours(0, 0, 0, 0);
@@ -28,6 +37,7 @@ export function putNodeInTrash(
     node.hide();
     node.save();
     node.vNode?.remove();
+    node.vNode = undefined;
   } else {
     node.inTrash = true;
     node.save();
@@ -35,17 +45,27 @@ export function putNodeInTrash(
     manager.unregisterNode(node);
     manager.spatialIndex.remove(node);
     node.remove();
+    node.vNode = undefined;
+  }
+
+  if (node.clones?.mainNode) {
+    node.clones.mainNode.clones.nodes.delete(node);
+  }
+  if (node.clones?.sourceNode && node.clones.sourceNode !== node.clones?.mainNode) {
+    node.clones.sourceNode.clones.nodes.delete(node);
   }
 
   if (withClones) {
-    (node as LNode_TextEdit).clones.doForAll((cloneNode) => {
-      putNodeInTrash(manager, cloneNode, false);
+    (node as LNode_TextEdit).clones?.doForAll((cloneNode) => {
+      if (cloneNode !== node) {
+        putNodeInTrash(manager, cloneNode, false);
+      }
     });
     return;
   }
 
   // отключаем паур кнопку
-  if (node.type === NODE_TYPES.TEXT_EDIT.id && node.clones?.mainNode) {
+  if (node.type === NODE_TYPES.TEXT_EDIT_CLONE.id && node.clones?.mainNode) {
     const main = node.clones.mainNode;
     if (
       main.type === NODE_TYPES.TEXT_EDIT.id &&
@@ -92,6 +112,17 @@ export function restoreNodeFromTrash(
     }
   }
 
+  if (node.lID) {
+    manager.nodes.forEach((other) => {
+      if (other.list?.parentLID === node.lID && !other.inTrash) {
+        if (!node.list.children) node.list.children = new Set();
+        node.list.children.add(other);
+        other.list.parentNode = node;
+      }
+    });
+    node.vNode?.refreshListBtns?.();
+  }
+
   const mainParent =
     node.list?.mainParent ||
     (node.list?.parentNode ? node.list.parentNode.list?.mainParent : null);
@@ -106,14 +137,23 @@ export function restoreNodeFromTrash(
   node.save();
   core.store.emit(EVENTS.node.created, node);
 
+  if (node.clones?.mainNode) {
+    node.clones.mainNode.clones.nodes.add(node);
+  }
+  if (node.clones?.sourceNode) {
+    node.clones.sourceNode.clones.nodes.add(node);
+  }
+
   if (withClones) {
     (node as LNode_TextEdit).clones?.doForAll((cloneNode) => {
-      restoreNodeFromTrash(manager, cloneNode, false);
+      if (cloneNode !== node) {
+        restoreNodeFromTrash(manager, cloneNode, false);
+      }
     });
     return;
   }
 
-  if (node.type === NODE_TYPES.TEXT_EDIT.id && node.clones?.mainNode) {
+  if (node.type === NODE_TYPES.TEXT_EDIT_CLONE.id && node.clones?.mainNode) {
     const main = node.clones.mainNode;
     if (main.type === NODE_TYPES.TEXT_EDIT.id) {
       main.frame?.setBtnsState();
@@ -134,9 +174,20 @@ export function createDeleteCommand(
   const parentLID = node.list?.parentLID;
   const index = node.list?.index ?? 0;
   const tab = node.list?.tab ?? 0;
-  const children = node.list?.children ? Array.from(node.list.children) : [];
+  const childrenData = node.list?.children
+    ? Array.from(node.list.children)
+        .sort((a, b) => (a.list.index ?? 0) - (b.list.index ?? 0))
+        .map((child) => ({
+          child,
+          index: child.list.index ?? 0,
+          tab: child.list.tab ?? 0,
+        }))
+    : [];
   const posX = node.x;
   const posY = node.y;
+  const savedRepeatMode = node.repeatMode.mode;
+  const savedRepeatDate = node.repeatMode.date ? new Date(node.repeatMode.date) : null;
+  const savedFrameLID = (node as any).frame?.frameLID;
 
   return {
     execute: () => {
@@ -146,6 +197,11 @@ export function createDeleteCommand(
       restoreNodeFromTrash(manager, node, withClones);
       node.x = posX;
       node.y = posY;
+      node.repeatMode.mode = savedRepeatMode;
+      node.repeatMode.date = savedRepeatDate;
+      if (savedFrameLID !== undefined && (node as any).frame) {
+        (node as any).frame.frameLID = savedFrameLID;
+      }
       if (parentNode && !parentNode.inTrash) {
         node.list.setParent(parentNode, index);
         node.list.tab = tab;
@@ -156,9 +212,10 @@ export function createDeleteCommand(
           node.list.tab = tab;
         }
       }
-      children.forEach((child) => {
+      childrenData.forEach(({ child, index: chIndex, tab: chTab }) => {
         if (!child.inTrash) {
-          child.list.setParent(node, child.list.index ?? 0);
+          child.list.setParent(node, chIndex);
+          child.list.tab = chTab;
         }
       });
       const root = node.list?.mainParent || node;
@@ -183,6 +240,13 @@ export function hardDeleteNode(manager: NodeManager, node: LNode): void {
   const parent = node.list?.parentNode;
   const mainParent = node.list?.mainParent;
 
+  if (node.clones?.mainNode) {
+    node.clones.mainNode.clones.nodes.delete(node);
+  }
+  if (node.clones?.sourceNode && node.clones.sourceNode !== node.clones?.mainNode) {
+    node.clones.sourceNode.clones.nodes.delete(node);
+  }
+
   if (node.list) {
     node.list.clearParent();
   }
@@ -192,11 +256,14 @@ export function hardDeleteNode(manager: NodeManager, node: LNode): void {
   manager.unregisterNode(node);
   manager.spatialIndex.remove(node);
   node.remove();
+  node.vNode = undefined;
 
   if (mainParent) {
     mainParent.list?.setPositionForChildren();
+    mainParent.vNode?.renderSVG();
   } else if (parent) {
     parent.list?.setPositionForChildren();
+    parent.vNode?.renderSVG();
   }
 }
 

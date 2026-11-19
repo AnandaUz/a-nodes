@@ -7,7 +7,10 @@ import type TList from "./TList";
 export function getNodeGlobalTab(node: LNode, root: LNode): number {
   let total = 0;
   let curr: LNode | null | undefined = node;
+  const visited = new Set<LNode>();
   while (curr && curr !== root) {
+    if (visited.has(curr)) break;
+    visited.add(curr);
     total += curr.list.tab ?? 0;
     curr = curr.list.parentNode;
   }
@@ -25,7 +28,10 @@ export function getNodeGlobalTab(node: LNode, root: LNode): number {
 export function checkTree(owner: LNode): void {
   if (owner.type === 4) return;
   const descendants: LNode[] = [];
+  const visitedGather = new Set<LNode>();
   const gather = (node: LNode) => {
+    if (visitedGather.has(node)) return;
+    visitedGather.add(node);
     if (node.list.children) {
       for (const child of node.list.children) {
         if (!child.hidden) {

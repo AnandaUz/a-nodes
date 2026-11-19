@@ -1,4 +1,4 @@
-import { STORAGE_KEYS, LEGACY_STORAGE_KEYS } from "./storageKeys";
+import { STORAGE_KEYS, LEGACY_STORAGE_KEYS, getScopedDeskId } from "./storageKeys";
 
 export interface ViewportStateRecord {
   x: number;
@@ -38,9 +38,16 @@ class ViewportStore {
   }
 
   getViewport(deskId: string): ViewportCoords | null {
+    const key = getScopedDeskId(deskId);
     const registry = this.readRegistry();
-    const entry = registry[deskId];
-    if (entry && typeof entry.x === "number" && typeof entry.y === "number" && typeof entry.scale === "number") {
+    const entry = registry[key] ?? (key !== deskId ? registry[deskId] : undefined);
+    if (
+      entry &&
+      Number.isFinite(entry.x) &&
+      Number.isFinite(entry.y) &&
+      Number.isFinite(entry.scale) &&
+      entry.scale > 0
+    ) {
       return { x: entry.x, y: entry.y, scale: entry.scale };
     }
 
@@ -51,7 +58,13 @@ class ViewportStore {
         const raw = localStorage.getItem(legacyKey);
         if (raw) {
           const parsed = JSON.parse(raw) as ViewportCoords;
-          if (parsed && typeof parsed.x === "number") {
+          if (
+            parsed &&
+            Number.isFinite(parsed.x) &&
+            Number.isFinite(parsed.y) &&
+            Number.isFinite(parsed.scale) &&
+            parsed.scale > 0
+          ) {
             this.saveViewport(deskId, parsed);
             localStorage.removeItem(legacyKey);
             return parsed;
@@ -64,8 +77,17 @@ class ViewportStore {
   }
 
   saveViewport(deskId: string, coords: ViewportCoords): void {
+    if (
+      !Number.isFinite(coords.x) ||
+      !Number.isFinite(coords.y) ||
+      !Number.isFinite(coords.scale) ||
+      coords.scale <= 0
+    ) {
+      return;
+    }
+    const key = getScopedDeskId(deskId);
     const registry = this.readRegistry();
-    registry[deskId] = {
+    registry[key] = {
       x: coords.x,
       y: coords.y,
       scale: coords.scale,

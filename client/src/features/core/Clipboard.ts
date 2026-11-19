@@ -1,6 +1,7 @@
 import type { LNode } from "../nodes/LNode/LNode";
 import { toDB, type INodeDB } from "@shared/types/INodeDB";
 import { cloneExDataForCopy } from "@shared/types/IExData";
+import { core } from "./core";
 
 export class Clipboard {
   nodesToPlainText(nodes: LNode[]): string {
@@ -50,6 +51,9 @@ export class Clipboard {
     }
 
     const selectedNodes = Array.from(subgraphNodes);
+    selectedNodes.forEach((n) => {
+      core.nodeManager?.ensureLID(n);
+    });
     const selectedLIDs = new Set<number>();
     selectedNodes.forEach((n) => {
       if (n.lID !== undefined) selectedLIDs.add(n.lID);
@@ -103,6 +107,8 @@ export class Clipboard {
   private escapeHtml(str: string): string {
     return str
       .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
       .replace(/'/g, "&#39;")
       .replace(/"/g, "&quot;");
   }
@@ -117,11 +123,12 @@ export class Clipboard {
             const blob = await item.getType("text/html");
             const html = await blob.text();
 
-            const match = html.match(/data-a-nodes="([^"]+)"/);
-            if (match) {
+            const match = html.match(/data-a-nodes=(?:"([^"]+)"|'([^']+)')/);
+            const rawVal = match ? (match[1] || match[2]) : null;
+            if (rawVal) {
               try {
-                const data = JSON.parse(this.unescapeHtml(match[1] || ""));
-                if (data.type === "a-nodes") {
+                const data = JSON.parse(this.unescapeHtml(rawVal));
+                if (data.type === "a-nodes" && Array.isArray(data.nodes)) {
                   return { nodes: data.nodes };
                 }
               } catch {}
@@ -144,6 +151,8 @@ export class Clipboard {
     return str
       .replace(/&quot;/g, '"')
       .replace(/&#39;/g, "'")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
       .replace(/&amp;/g, "&");
   }
 }

@@ -62,6 +62,16 @@ export function calculatePinchZoom(
   minScale: number,
   maxScale: number,
 ): ViewportState {
+  if (
+    !pinchStartDist ||
+    pinchStartDist <= 0 ||
+    !Number.isFinite(pinchStartDist) ||
+    !dist ||
+    dist <= 0 ||
+    !Number.isFinite(dist)
+  ) {
+    return state;
+  }
   const newScale = Math.min(
     maxScale,
     Math.max(
@@ -69,6 +79,9 @@ export function calculatePinchZoom(
       pinchStartScale * (dist / pinchStartDist),
     ),
   );
+  if (!Number.isFinite(newScale) || newScale <= 0 || !Number.isFinite(state.scale) || state.scale <= 0) {
+    return state;
+  }
   const ox = center.x - sceneRect.left;
   const oy = center.y - sceneRect.top;
 

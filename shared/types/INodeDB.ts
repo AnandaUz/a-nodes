@@ -18,7 +18,8 @@ export function extractLIDFromS(s: number | null | undefined): number {
 
 export function patchLIDInS(s: number | null | undefined, lid: number): number {
   const current = (s ?? 0) >>> 0;
-  const cleanLID = (lid >>> 0) & S_BITMASKS.LID_MASK;
+  const clampedLID = Math.max(0, Math.min(S_BITMASKS.LID_MASK, lid >>> 0));
+  const cleanLID = clampedLID & S_BITMASKS.LID_MASK;
   return ((current & ~S_BITMASKS.LID_MASK) | cleanLID) >>> 0;
 }
 
@@ -78,12 +79,13 @@ export function packL(
   parentLID: number | undefined,
 ): number | undefined {
   if (parentLID === undefined) return undefined;
-  const t = (Math.max(0, tab) & L_BITMASKS.TAB_MASK) >>> 0;
-  const idx =
-    ((index !== undefined && index >= 0 ? index + 1 : 0) &
-      L_BITMASKS.INDEX_MASK) >>>
-    0;
-  const p = (parentLID & L_BITMASKS.PARENT_LID_MASK) >>> 0;
+  const clampedTab = Math.max(0, Math.min(L_BITMASKS.TAB_MASK, tab));
+  const t = (clampedTab & L_BITMASKS.TAB_MASK) >>> 0;
+  const rawIdx = index !== undefined && index >= 0 ? index + 1 : 0;
+  const clampedIdx = Math.max(0, Math.min(L_BITMASKS.INDEX_MASK, rawIdx));
+  const idx = (clampedIdx & L_BITMASKS.INDEX_MASK) >>> 0;
+  const clampedParent = Math.max(0, Math.min(L_BITMASKS.PARENT_LID_MASK, parentLID));
+  const p = (clampedParent & L_BITMASKS.PARENT_LID_MASK) >>> 0;
   return (t | (idx << 3) | (p << 15)) >>> 0;
 }
 
@@ -191,7 +193,12 @@ class TPackedData<T> {
       const mask = ((1 << f.bits) - 1) >>> 0;
       const rawVal = f.get(obj);
       if (rawVal !== undefined && rawVal !== null) {
-        const val = (Number(rawVal) & mask) >>> 0;
+        const num = Number(rawVal);
+        const clamped = Math.max(
+          0,
+          Math.min(mask, Number.isFinite(num) ? Math.floor(num) : 0),
+        );
+        const val = (clamped & mask) >>> 0;
         if (val > 0) {
           result = (result | (val << offset)) >>> 0;
           ff = true;
@@ -259,10 +266,11 @@ const blockP = new TPackedData<ILNode>()
   )
   .add<number>(
     {
-      get: (node) =>
-        node.outLimit !== undefined && node.outLimit !== 10
-          ? node.outLimit + 1
-          : 0,
+      get: (node) => {
+        if (node.outLimit === undefined || node.outLimit === 10) return 0;
+        const clampedLimit = Math.max(0, Math.min(254, node.outLimit));
+        return clampedLimit + 1;
+      },
       set: (node, v) => {
         if (v > 0) node.outLimit = v - 1;
       },
@@ -434,6 +442,7 @@ export function fromDB(db: INodeDB, node: ILNode) {
   node.x = db.x ?? 0;
   node.y = db.y ?? 0;
   node.title = db.t ?? (db as any).title;
+  node.lID = 0;
 
   // сброс полей перед распаковкой
   if (node.repeatMode) {
@@ -455,6 +464,8 @@ export function fromDB(db: INodeDB, node: ILNode) {
     node.list.parentLID = undefined;
     node.list.index = undefined;
     node.list.tab = 0;
+    node.list.isListOpen = true;
+    node.list.isHiddenOpen = false;
   }
   if (db.L !== undefined && db.L !== null) {
     blockL.unpack(node, db.L);
@@ -492,9 +503,7 @@ export function fromDB(db: INodeDB, node: ILNode) {
   if (db.P !== undefined && db.P !== null) {
     blockP.unpack(node, db.P);
   }
-  if (db.out !== undefined) {
-    node.out = db.out ?? [];
-  }
+  node.out = db.out ? [...db.out] : [];
 
   // распаковываем repeatMode и разные дат
   if (db.D !== undefined && db.D !== null) {

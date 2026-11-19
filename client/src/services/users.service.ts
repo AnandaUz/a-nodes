@@ -2,6 +2,11 @@ import type { IUser } from "@shared/types";
 import api from "@/features/core/api";
 
 let cache: IUser[] | null = null;
+
+export function clearUsersCache(): void {
+  cache = null;
+}
+
 export async function getUsers(): Promise<IUser[]> {
   if (cache) return cache;
 

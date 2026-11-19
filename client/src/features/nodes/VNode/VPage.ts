@@ -32,16 +32,18 @@ export class VPage extends VTextEdit {
               const parsed = new URL(essUrl);
               if (parsed.protocol === "http:" || parsed.protocol === "https:") {
                 url = parsed.href;
-              } else {
+              } else if (_id) {
                 url = "/desk/" + _id;
               }
             } catch {
-              url = "/desk/" + _id;
+              if (_id) url = "/desk/" + _id;
             }
           }
-        } else {
+        } else if (_id) {
           url = "/desk/" + _id;
         }
+
+        if (!url) return;
 
         const isInternal = url.startsWith("/") && !url.startsWith("//");
 
@@ -58,19 +60,6 @@ export class VPage extends VTextEdit {
         }
       };
 
-      btnEl.addEventListener("pointerup", (e) => {
-        if (e.button !== 0) return;
-        Tools.stopEvent(e);
-        if (
-          core.mode.isPinching ||
-          Date.now() - core.mode.lastPinchEndTime < 300
-        ) {
-          return;
-        }
-
-        navigateToPage(false);
-      });
-
       btnEl.addEventListener("click", (e) => {
         Tools.stopEvent(e);
         if (
@@ -82,35 +71,14 @@ export class VPage extends VTextEdit {
         navigateToPage(false);
       });
     }
-
-    const btnPutInto = this.body.querySelector(".btn-put-into") as HTMLElement;
-    if (btnPutInto) {
-      btnPutInto.addEventListener("pointerdown", (e) => {
-        if (e.button !== 0) return;
-        Tools.stopEvent(e);
-      });
-      btnPutInto.addEventListener("touchstart", (e) => {
-        e.stopPropagation();
-      });
-    }
   }
   onSelectedDrop() {
-    // for (const sNode of __selection.selectedNodes) {
-    //   console.log(sNode.title);
-    //   sNode.moving.stepBack();
-    //   const sItem = sNode.cItem.originalItem;
-    //   sItem.ess.pageId = this.cItem.originalItem.ess._id;
-    //   sItem.save(false);
-    //   sNode.removeFromPage();
-    // }
-    // __selection.selectedNodes = [];
   }
   bodyInit() {
     super.bodyInit();
     this.body.classList.add("v-n-page");
     this.body.innerHTML += `
       <div class="page-btns">
-        <div class="btn-put-into btn" title="Перенести во входящие"></div>
         <div class="btn-page-in btn btn-el" title="Войти в страницу"></div>
       </div>
     `;

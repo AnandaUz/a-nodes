@@ -47,6 +47,7 @@ export default class SelectionRect {
 
     window.addEventListener("pointermove", this.onPointerMove);
     window.addEventListener("pointerup", this.onPointerUp);
+    window.addEventListener("pointercancel", this.onPointerCancel);
   };
 
   private onPointerMove = (e: PointerEvent) => {
@@ -54,9 +55,17 @@ export default class SelectionRect {
       this.el.style.display = "none";
       window.removeEventListener("pointermove", this.onPointerMove);
       window.removeEventListener("pointerup", this.onPointerUp);
+      window.removeEventListener("pointercancel", this.onPointerCancel);
       return;
     }
     this.update(e.clientX, e.clientY);
+  };
+
+  private onPointerCancel = () => {
+    this.el.style.display = "none";
+    window.removeEventListener("pointermove", this.onPointerMove);
+    window.removeEventListener("pointerup", this.onPointerUp);
+    window.removeEventListener("pointercancel", this.onPointerCancel);
   };
 
   private onPointerUp = (e: PointerEvent) => {
@@ -64,6 +73,7 @@ export default class SelectionRect {
 
     window.removeEventListener("pointermove", this.onPointerMove);
     window.removeEventListener("pointerup", this.onPointerUp);
+    window.removeEventListener("pointercancel", this.onPointerCancel);
 
     if (
       core.mode.isPinching ||
@@ -99,5 +109,6 @@ export default class SelectionRect {
     this.container.removeEventListener("pointerdown", this.onPointerDown);
     window.removeEventListener("pointermove", this.onPointerMove);
     window.removeEventListener("pointerup", this.onPointerUp);
+    window.removeEventListener("pointercancel", this.onPointerCancel);
   }
 }

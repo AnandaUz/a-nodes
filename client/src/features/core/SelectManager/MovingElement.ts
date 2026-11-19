@@ -82,4 +82,8 @@ export default class MovingGlobal {
 
     this.onStop(this.x, this.y);
   }
+  destroy() {
+    this.isOn = false;
+    document.removeEventListener("pointermove", this.onPointerMove);
+  }
 }

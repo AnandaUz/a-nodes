@@ -69,7 +69,7 @@ footer {
 
   display: flex;
   align-items: center;
-  justify-content: l;
+  justify-content: flex-start;
 }
 
 .static-page {
@@ -198,7 +198,7 @@ header {
   top: 0;
   left: 0;
   right: 0;
-  z-index: 100000000;
+  z-index: 10000;
   pointer-events: none;
 
   nav {

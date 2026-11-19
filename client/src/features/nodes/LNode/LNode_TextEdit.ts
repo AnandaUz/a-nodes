@@ -47,7 +47,7 @@ export class LNode_TextEdit extends LNode {
       childNode.refresh();
     });
   }
-  protected startTitle: string | undefined;
+  startTitle: string | undefined;
 
   turnOn_EditTitleMode() {
     if (core.mode.selectedVNodeCount > 1) {
@@ -132,19 +132,20 @@ export class LNode_TextEdit extends LNode {
     initFromClone: any = null,
   ) {
     const vNode = this.vNode;
-    if (!vNode) return;
-    if (putInInnerHTML) vNode.titleEl.innerText = v || "";
+    if (vNode) {
+      if (putInInnerHTML) vNode.titleEl.innerText = v || "";
 
-    const startH = vNode.height;
-    const startW = vNode.width;
-    vNode.refreshBodyRect();
-    const endH = vNode.height;
+      const startH = vNode.height;
+      const startW = vNode.width;
+      vNode.refreshBodyRect();
+      const endH = vNode.height;
 
-    if (startH !== endH || startW !== vNode.width) {
-      const main = this.list.mainParent;
-      if (main && (this.list.parentNode || this.list.children?.size)) {
-        if (startH !== endH) main.list.setPositionForChildren();
-        main.vNode?.renderSVG();
+      if (startH !== endH || startW !== vNode.width) {
+        const main = this.list.mainParent;
+        if (main && (this.list.parentNode || this.list.children?.size)) {
+          if (startH !== endH) main.list.setPositionForChildren();
+          main.vNode?.renderSVG();
+        }
       }
     }
 

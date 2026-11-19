@@ -63,9 +63,9 @@ const nodeSchema = new mongoose.Schema<INodeDocument>({
   pI: {
     type: mongoose.Schema.Types.ObjectId,
   },
-  x: { type: mongoose.Schema.Types.Int32 },
-  y: { type: mongoose.Schema.Types.Int32 },
-  T: { type: mongoose.Schema.Types.Int32 },
+  x: { type: Number },
+  y: { type: Number },
+  T: { type: Number },
   inTrash: { type: Boolean },
   lU: { type: Date },
   t: { type: String },
@@ -90,8 +90,10 @@ nodeSchema.index({ pI: 1, inTrash: 1 });
 nodeSchema.index({ pI: 1, lU: 1 });
 nodeSchema.index({ pI: 1, i: 1 });
 nodeSchema.index({ pI: 1, o: 1 });
+nodeSchema.index({ T: 1, pI: 1 });
+nodeSchema.index({ "exData.url": 1 }, { sparse: true });
 nodeSchema.index({ UI: 1 }, { sparse: true });
-nodeSchema.index({ c: 1 });
+nodeSchema.index({ c: 1 }, { sparse: true });
 
 export const Node: Model<INodeDocument> =
   mongoose.models["Nodes"] ||

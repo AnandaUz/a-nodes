@@ -47,9 +47,11 @@ export class DndController {
     this.movingElement.addEventListener("pointermove", this.onPointerMove);
     this.movingElement.addEventListener("pointerup", this.onPointerUp);
     this.movingElement.addEventListener("pointercancel", this.onPointerCancel);
+    this.movingElement.addEventListener("touchstart", this.onTouchStart);
   }
 
   unbind() {
+    this.cancelDrag();
     if (this.dragRafId !== null) {
       cancelAnimationFrame(this.dragRafId);
       this.dragRafId = null;
@@ -60,8 +62,13 @@ export class DndController {
       this.movingElement.removeEventListener("pointermove", this.onPointerMove);
       this.movingElement.removeEventListener("pointerup", this.onPointerUp);
       this.movingElement.removeEventListener("pointercancel", this.onPointerCancel);
+      this.movingElement.removeEventListener("touchstart", this.onTouchStart);
     }
   }
+
+  private onTouchStart = (e: TouchEvent) => {
+    e.stopPropagation();
+  };
 
   private onPointerCancel = (_e: PointerEvent) => {
     this.cancelDrag();
@@ -132,8 +139,9 @@ export class DndController {
     );
 
     if (timeDiff < DBL_CLICK_DELAY && distance < DBL_CLICK_DISTANCE) {
-      this.vNode.onDoubleClick(e); // Вызываем наш кастомный метод двойного клика
-      return; // Прерываем выполнение, чтобы не начинать тащить ноду при двойном клике
+      this.lastClickTime = 0;
+      this.vNode.onDoubleClick(e);
+      return;
     }
 
     // Сохраняем текущее время и координаты для следующей проверки

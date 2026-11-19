@@ -3,6 +3,7 @@ import { LNode_TextEdit } from "./LNode_TextEdit";
 import VTextEditClone from "../VNode/VTextEditClone";
 import { core } from "@/features/core/core";
 import { escapeHtml } from "@/features/core/escapeHtml";
+import { createTitleHistoryCommand } from "@/features/core/commands/historyCommands";
 import type VTextEdit from "../VNode/VTextEdit";
 
 export class LNode_TEClone extends LNode_TextEdit {
@@ -127,28 +128,43 @@ export class LNode_TEClone extends LNode_TextEdit {
   }
   turnOff_EditTitleMode() {
     if (!this.isEditMode) return;
+    this.isEditMode = false;
     core.mode.textEditing = false;
     core.mode.textNode = false;
-    this.isEditMode = false;
     document.removeEventListener("keydown", this.turnOf_edit_byEsc);
 
     const vNode = this.vNode;
     if (vNode) {
       vNode.body.classList.remove("is-editing");
       vNode.titleEl.contentEditable = "false";
+      vNode.render(false);
+      vNode.refreshBodyRect();
     }
 
     if (this.isLockedInOutFrame || !this.clones.sourceNode) {
+      this.startTitle = undefined;
       return;
     }
+
     const sourceNode = this.clones.sourceNode as LNode_TextEdit;
     const text = (sourceNode.title || "").trim();
     if (!text) {
       core.nodeManager.hardDeleteNode(this);
-      sourceNode.turnOff_EditTitleMode();
+      core.nodeManager.hardDeleteNode(sourceNode);
+      this.startTitle = undefined;
       return;
     }
-    sourceNode.turnOff_EditTitleMode();
+
+    sourceNode.save();
+    const oldTitle = sourceNode.startTitle ?? this.startTitle;
+    const newTitle = sourceNode.title;
+    if (oldTitle !== undefined && oldTitle !== newTitle && core.history) {
+      core.history.push(
+        createTitleHistoryCommand(sourceNode, oldTitle, newTitle ?? ""),
+      );
+    }
+    sourceNode.startTitle = undefined;
+    this.startTitle = undefined;
   }
   protected _cachedTitle: string | undefined;
 

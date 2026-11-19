@@ -6,9 +6,10 @@ export function testPage() {
   return {
     html,
     async init() {
+      const container = document.getElementById("test-page") || document.body;
       let btn = document.createElement("button");
       btn.innerText = "Нажми";
-      document.body.appendChild(btn);
+      container.appendChild(btn);
 
       btn.addEventListener("click", () => {});
 
@@ -22,7 +23,7 @@ export function testPage() {
 
       btn = document.createElement("button");
       btn.innerText = "Нажми";
-      document.body.appendChild(btn);
+      container.appendChild(btn);
 
       console.log(result);
     },

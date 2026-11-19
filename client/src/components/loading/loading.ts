@@ -117,6 +117,9 @@ export class CLoading extends HTMLElement {
   connectedCallback() {
     this.init();
   }
+  disconnectedCallback() {
+    this.stop();
+  }
 }
 
 customElements.define("c-loading", CLoading);

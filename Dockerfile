@@ -23,12 +23,9 @@ RUN npm install
 COPY server ./server
 COPY shared ./shared
 
-
-RUN npm install
-
 # build
 RUN npm run build:server
-
+RUN npm prune --omit=dev
 
 # ---------- runtime ----------
 FROM node:20-slim
@@ -39,5 +36,7 @@ COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/_base ./_base
 COPY --from=builder /app/server/dist ./server/dist
 COPY --from=builder /app/package*.json ./
+
+USER node
 
 CMD ["node", "server/dist/server/src/index.js"]

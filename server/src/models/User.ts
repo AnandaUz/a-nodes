@@ -1,7 +1,9 @@
 import { Schema, model, Document } from "mongoose";
 import { IUser } from "../../../shared/types/IUser";
 
-export interface IUserDocument extends IUser, Document {}
+export interface IUserDocument extends IUser, Document {
+  refreshTokenHashes?: string[];
+}
 
 const userSchema = new Schema<IUserDocument>({
   googleId: {
@@ -27,6 +29,11 @@ const userSchema = new Schema<IUserDocument>({
   refreshTokenHash: {
     type: String,
     select: false,
+  },
+  refreshTokenHashes: {
+    type: [String],
+    select: false,
+    default: [],
   },
   createdAt: {
     type: Date,

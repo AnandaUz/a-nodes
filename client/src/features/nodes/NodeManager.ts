@@ -28,6 +28,7 @@ import {
 } from "./nodeTrashManager";
 import { syncCurrentPageOutData } from "./nodeOutSync";
 import { calculateMaxLID, reassignNodeLID } from "./nodeLIDManager";
+import { DropSlotService } from "./DropSlotService";
 
 export class NodeManager {
   nodes = new Set<LNode>();
@@ -115,8 +116,11 @@ export class NodeManager {
     this.maxLID = 1;
     this.pendingUpdatedNodes.clear();
     this.spatialIndex.clear();
+    core.mode.textEditing = false;
+    core.mode.textNode = false;
+    DropSlotService.getInstance().clear();
     if (this.pageNode) {
-      this.pageNode.vNode?.remove();
+      this.pageNode.remove();
       this.pageNode = undefined;
     }
   }
@@ -177,7 +181,14 @@ export class NodeManager {
 
   onSelectedNodesMoved() {
     handleSelectedNodesMoved(this);
+    const nodesToUpdate = new Set<LNode>();
     core.selectManager?.selectedNodes.forEach((node) => {
+      nodesToUpdate.add(node);
+      const root = node.list.mainParent || node;
+      nodesToUpdate.add(root);
+      root.list.forEachChildren((ch) => nodesToUpdate.add(ch));
+    });
+    nodesToUpdate.forEach((node) => {
       this.spatialIndex.update(node);
     });
     this.syncCurrentPageOutData();
@@ -259,21 +270,21 @@ export class NodeManager {
       newNode.exData = cloneExDataForCopy(node.exData);
     }
 
-    if (node.type === NODE_TYPES.TEXT_EDIT_CLONE.id) {
+    if (newNode.type === NODE_TYPES.TEXT_EDIT_CLONE.id) {
       const cloneNode = newNode as LNode_TEClone;
       const originalClone = node as LNode_TEClone;
-      const main = originalClone.clones.mainNode;
+      const main = originalClone.clones?.mainNode;
       if (main) {
         cloneNode.clones.mainNode = main;
         main.clones.nodes.add(cloneNode);
-        cloneNode.clones.sourceNode = originalClone.clones.sourceNode || main;
+        cloneNode.clones.sourceNode = originalClone.clones?.sourceNode || main;
       }
     }
 
     for (const [key, value] of Object.entries(options || {})) {
       (newNode as any)[key] = value;
     }
-    core.store.emit(EVENTS.node.created, newNode);
+    core.store?.emit(EVENTS.node.created, newNode);
 
     return newNode;
   }
@@ -327,15 +338,16 @@ export class NodeManager {
     this.spatialIndex.insert(node);
 
     if (core.serverPersistence) {
-      core.serverPersistence.createNode(node, (id: string) => {
-        if (id && id !== node._id) {
-          this.unregisterNode(node);
-          node._id = id;
-          this.registerNode(node);
+      core.serverPersistence.createNode(node, (newId: string) => {
+        const oldId = node._id;
+        if (newId && newId !== oldId) {
+          if (oldId) this.nodesById.delete(oldId);
+          node._id = newId;
+          this.nodesById.set(newId, node);
         }
       });
     }
-    core.store.emit(EVENTS.node.created, node);
+    core.store?.emit(EVENTS.node.created, node);
     return node;
   }
   getAllNodes(): LNode[] {
@@ -392,6 +404,7 @@ export class NodeManager {
         mainNode as LNode_TEClone
       ).clones.sourceNode;
     } else {
+      mainNode.clones.sourceNode = mainNode;
       cloneNode.clones.sourceNode = mainNode;
     }
     const resolvedSource = cloneNode.clones.sourceNode || mainNode;
@@ -412,6 +425,10 @@ export class NodeManager {
 
   generateLID(): number {
     this.getMaxLID();
+    if (this.maxLID >= 131071) {
+      console.warn("Max LID reached (131071)");
+      return 131071;
+    }
     return ++this.maxLID;
   }
 

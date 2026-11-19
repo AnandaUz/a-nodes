@@ -87,6 +87,7 @@ export default class TFrame {
               (cl) => cl.list.mainParent === chFrame,
             );
             if (cloneToDelete) {
+              this.owner.clones.nodes.delete(cloneToDelete);
               core.nodeManager.hardDeleteNode(cloneToDelete);
             }
             vNode.setRating(-1, chFrame.lID || 0);
@@ -313,6 +314,8 @@ export default class TFrame {
   }
   destroyConnections() {
     this.clearParentConnections();
+    this.parentsLID = [];
+    this.owner.save();
 
     this.children.forEach((ch) => {
       if (ch.frame) {
@@ -322,9 +325,14 @@ export default class TFrame {
             ch.frame.parents.delete(p);
           }
         }
+        ch.frame.parentsLID = ch.frame.pack();
+        ch.save();
+        ch.frame.initBtns();
+        ch.frame.setBtnsState();
       }
     });
     this.children.clear();
+    core.nodeManager?.syncCurrentPageOutData();
   }
 
   turnOff_frameMode() {
@@ -334,7 +342,11 @@ export default class TFrame {
     this._isFrameOut = false;
     this.updateIoClasses();
     this.owner.vNode?.turnOff_frameMode();
-    // this.deinitBtns();
+    this.owner.list.forEachChildren((child) => {
+      (child.vNode as any)?.removeFramePowerBtn?.();
+    });
+    this.owner.save();
+    core.nodeManager?.syncCurrentPageOutData();
   }
   get isFrameIn(): boolean {
     return this._isFrameIn;
@@ -447,6 +459,9 @@ export default class TFrame {
         frameBg.style.zIndex = String(z);
       }
     } else {
+      if (TFrame.nextZIndex > 9000) {
+        TFrame.nextZIndex = 200;
+      }
       z = TFrame.nextZIndex;
       TFrame.nextZIndex += 2;
 

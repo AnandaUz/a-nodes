@@ -73,19 +73,11 @@ export const clipboardCommands: UICommand[] = [
                 core.selectManager.selectNode(node, { ctrlKey: true });
               }
             });
-            core.history.push({
-              execute: () => {
-                importedNodes.forEach((node) =>
-                  core.nodeManager.restoreNodeFromTrash(node),
-                );
-              },
-              undo: () => {
-                importedNodes.forEach((node) =>
-                  core.nodeManager.putNodeInTrash(node),
-                );
-              },
-            });
-            core.selectManager.transformMove.start();
+            core.selectManager.transformMove.start(
+              undefined,
+              undefined,
+              importedNodes,
+            );
           }
         }
         return;
@@ -128,20 +120,11 @@ export const clipboardCommands: UICommand[] = [
       });
 
       if (createdNodes.length > 0) {
-        core.history.push({
-          execute: () => {
-            createdNodes.forEach((node) =>
-              core.nodeManager.restoreNodeFromTrash(node),
-            );
-          },
-          undo: () => {
-            createdNodes.forEach((node) =>
-              core.nodeManager.putNodeInTrash(node),
-            );
-          },
-        });
-
-        core.selectManager.transformMove.start();
+        core.selectManager.transformMove.start(
+          undefined,
+          undefined,
+          createdNodes,
+        );
       }
     },
   },
@@ -201,18 +184,11 @@ export const clipboardCommands: UICommand[] = [
         }
       });
 
-      core.history.push({
-        execute: () => {
-          newNodes.forEach((node) =>
-            core.nodeManager.restoreNodeFromTrash(node),
-          );
-        },
-        undo: () => {
-          newNodes.forEach((node) => core.nodeManager.putNodeInTrash(node));
-        },
-      });
-
-      core.selectManager.transformMove.start();
+      core.selectManager.transformMove.start(
+        undefined,
+        undefined,
+        newNodes,
+      );
     },
   },
   {
@@ -238,25 +214,19 @@ export const clipboardCommands: UICommand[] = [
         }
       });
 
+      if (newNodes.length === 0) return;
+
       core.selectManager.clearSelection();
       newNodes.forEach((newNode) => {
         core.selectManager.selectNode(newNode, {
           ctrlKey: true,
         });
       });
-      if (newNodes.length > 0) {
-        core.history.push({
-          execute: () => {
-            newNodes.forEach((node) =>
-              core.nodeManager.restoreNodeFromTrash(node),
-            );
-          },
-          undo: () => {
-            newNodes.forEach((node) => core.nodeManager.putNodeInTrash(node));
-          },
-        });
-      }
-      core.selectManager.transformMove.start();
+      core.selectManager.transformMove.start(
+        undefined,
+        undefined,
+        newNodes,
+      );
     },
   },
 ];

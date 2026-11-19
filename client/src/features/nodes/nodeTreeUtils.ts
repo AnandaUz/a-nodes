@@ -6,6 +6,7 @@ export function getRectForNodes(nodes: Iterable<LNode>): DOMRect {
     y0 = Infinity,
     x1 = -Infinity,
     y1 = -Infinity;
+  let count = 0;
 
   for (const node of nodes) {
     const vNode = node.vNode;
@@ -15,8 +16,12 @@ export function getRectForNodes(nodes: Iterable<LNode>): DOMRect {
     y0 = Math.min(y0, r.y);
     x1 = Math.max(x1, r.x + r.width);
     y1 = Math.max(y1, r.y + r.height);
+    count++;
   }
-  return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 } as DOMRect;
+  if (count === 0) {
+    return new DOMRect(0, 0, 0, 0);
+  }
+  return new DOMRect(x0, y0, Math.max(0, x1 - x0), Math.max(0, y1 - y0));
 }
 
 export function gatherSubtree(
@@ -49,6 +54,15 @@ export function applyTreeVisibility(parent: LNode): void {
         child.hidden = true;
       } else {
         child.hidden = false;
+      }
+    }
+    if (child.hidden) {
+      child.vNode?.hide();
+    } else {
+      if (!child.vNode && core.nodeRenderer) {
+        core.nodeRenderer.createVNode(child);
+      } else {
+        child.vNode?.show();
       }
     }
     applyTreeVisibility(child);

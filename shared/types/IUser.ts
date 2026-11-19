@@ -4,6 +4,7 @@ export interface IUser {
   isRegistered?: boolean;
   token?: string;
   refreshTokenHash?: string;
+  refreshTokenHashes?: string[];
   createdAt: Date;
   email?: string;
   picture?: string;

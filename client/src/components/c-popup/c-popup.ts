@@ -62,6 +62,9 @@ export class CPopup extends HTMLElement {
   connectedCallback() {
     this.classList.add("c-popup");
   }
+  disconnectedCallback() {
+    this.close();
+  }
 }
 
 customElements.define("c-popup", CPopup);

@@ -471,8 +471,9 @@ export function createTitleHistoryCommand(
   newTitle: string,
 ): Command {
   const key = getNodeKey(node);
+  const savedId = node._id;
   const applyTitle = (title: string) => {
-    const live = resolveLiveNode(key, { _id: node._id }) as
+    const live = resolveLiveNode(key, { _id: savedId }) as
       | LNode_TextEdit
       | undefined;
     if (!live) return;

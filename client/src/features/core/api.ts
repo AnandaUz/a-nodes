@@ -2,6 +2,7 @@ import {
   getToken,
   refreshAccessToken,
 } from "@services/auth.service";
+import { router } from "@/router";
 import type { INodeDB } from "@shared/types/INodeDB";
 
 class API {
@@ -37,7 +38,7 @@ class API {
         const newToken = await refreshAccessToken();
         if (!newToken) {
           if (!getToken()) {
-            history.pushState({}, "", "/welcome");
+            router.navigate("/welcome");
           }
           throw new Error("Сессия истекла");
         }
@@ -56,12 +57,27 @@ class API {
         window.dispatchEvent(new CustomEvent("connection:online"));
       }
       return response;
-    } catch (err) {
-      if (typeof window !== "undefined") {
+    } catch (err: any) {
+      if (
+        typeof window !== "undefined" &&
+        err?.message !== "Сессия истекла"
+      ) {
         window.dispatchEvent(new CustomEvent("connection:offline"));
       }
       throw err;
     }
+  }
+
+  async post<T = any>(path: string, body?: any): Promise<T> {
+    const opts: RequestInit = { method: "POST" };
+    if (body !== undefined) {
+      opts.body = JSON.stringify(body);
+    }
+    const res = await this.fetchWithAuth(path, opts);
+    if (!res.ok) {
+      throw new Error(`POST ${path} failed with HTTP ${res.status}`);
+    }
+    return (await res.json()) as T;
   }
 
   async loadNodes(parentId?: string, since?: string | Date) {

@@ -22,26 +22,33 @@ export function initCloneLinks(
 
   for (const node of clones as LNode_TEClone[]) {
     let mainNode: LNode_TextEdit | undefined;
-    if (node.clones.sourceNodeId) {
+    if (node.clones.mainNodeLID) {
+      mainNode = getNodeByLID(node.clones.mainNodeLID) as LNode_TextEdit | undefined;
+    }
+    if (!mainNode && node.clones.sourceNodeId) {
       mainNode = (
         getNodeById
           ? getNodeById(node.clones.sourceNodeId)
           : allNodes.find((n) => n._id === node.clones.sourceNodeId)
       ) as LNode_TextEdit | undefined;
     }
-    if (!mainNode) {
-      mainNode = getNodeByLID(
-        node.clones.mainNodeLID || 0,
-      ) as LNode_TextEdit;
-    }
     if (!mainNode) continue;
     node.clones.mainNode = mainNode;
-    if (mainNode._id) {
-      node.clones.sourceNodeId = mainNode._id;
-    }
     mainNode.clones.nodes.add(node);
-    if (mainNode.type === NODE_TYPES.TEXT_EDIT.id) {
-      sourceNodes.add(mainNode);
+
+    let srcNode: LNode_TextEdit | undefined;
+    if (node.clones.sourceNodeId) {
+      srcNode = (
+        getNodeById
+          ? getNodeById(node.clones.sourceNodeId)
+          : allNodes.find((n) => n._id === node.clones.sourceNodeId)
+      ) as LNode_TextEdit | undefined;
+    }
+    if (!srcNode && mainNode.type === NODE_TYPES.TEXT_EDIT.id) {
+      srcNode = mainNode;
+    }
+    if (srcNode && srcNode.type === NODE_TYPES.TEXT_EDIT.id) {
+      sourceNodes.add(srcNode);
     }
   }
 

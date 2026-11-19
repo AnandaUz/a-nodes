@@ -5,7 +5,7 @@ import { initGoogleAuth } from "@services/auth.service";
 export function welcomePage() {
   return {
     html,
-    title: "Добро пожаловать — Liner",
+    title: "Добро пожаловать — A-Nodes",
     async init() {
       const container = document.querySelector(".for-google-btn");
       if (container) {

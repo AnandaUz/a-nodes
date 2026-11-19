@@ -15,3 +15,19 @@ export const LEGACY_STORAGE_KEYS = {
   CACHE_PREFIX: "anodes_desk_cache_",
 } as const;
 
+export function getScopedDeskId(deskId: string): string {
+  if (deskId !== "root") return deskId;
+  if (typeof localStorage === "undefined") return "root";
+  try {
+    const raw =
+      localStorage.getItem(STORAGE_KEYS.AUTH_USER) ??
+      localStorage.getItem(LEGACY_STORAGE_KEYS.AUTH_USER);
+    if (raw) {
+      const u = JSON.parse(raw);
+      const id = u?.id || u?._id;
+      if (id) return `root:${id}`;
+    }
+  } catch {}
+  return "root";
+}
+

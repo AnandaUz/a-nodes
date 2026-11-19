@@ -16,8 +16,7 @@ export function reInitAllNodes(manager: NodeManager): void {
       checkLID.add(node.lID);
     } else {
       console.log("дубль LID", node.title);
-      node.lID = manager.generateLID();
-      manager.registerNode(node);
+      manager.reassignNodeLID(node, manager.generateLID());
       node.save();
     }
   });

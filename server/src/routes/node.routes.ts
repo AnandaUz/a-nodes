@@ -4,20 +4,24 @@ import {
   deskEventsController,
   getNodesByParentNodeId,
   getQuickTargetsController,
+  getSSETicketController,
   quickAddNodeController,
   saveNodesController,
 } from "../controllers/node.controller";
 import { authenticate } from "../middleware/auth.middleware";
+import { quickApiLimiter, apiLimiter } from "../middleware/rateLimiters";
 
 const router = Router();
 
 // Быстрое добавление и получение целевых нод (авторизация по API-ключу в заголовке x-api-key или Bearer)
-router.get("/quick-targets", getQuickTargetsController);
-router.post("/quick-add", quickAddNodeController);
+router.get("/quick-targets", quickApiLimiter, getQuickTargetsController);
+router.post("/quick-add", quickApiLimiter, quickAddNodeController);
 
-// Все остальные роуты требуют авторизации
+// Все остальные роуты требуют общего лимитера и авторизации
+router.use(apiLimiter);
 router.use(authenticate);
 
+router.post("/sse-ticket", getSSETicketController); // Одноразовый короткоживущий билет для безопасного SSE
 router.get("/:nodeId/events", deskEventsController); // SSE поток событий деска
 router.get("/:nodeId", getNodesByParentNodeId); // вложенный desk
 router.put("/saveNodes", saveNodesController); // сохранить

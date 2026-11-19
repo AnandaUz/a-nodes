@@ -184,7 +184,11 @@ export class CMainMenu extends HTMLElement {
         itemEl.addEventListener("click", (e) => {
           e.stopPropagation();
           this.closeAll();
-          item.execute?.(e);
+          try {
+            item.execute?.(e);
+          } catch (err) {
+            console.warn("[MainMenu] Ошибка исполнения команды:", err);
+          }
         });
       }
 

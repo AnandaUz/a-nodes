@@ -1,6 +1,6 @@
 import type { INodeDB } from "@shared/types/INodeDB";
 import type { DeskSnapshot } from "../../features/core/interfaces";
-import { LEGACY_STORAGE_KEYS } from "./storageKeys";
+import { LEGACY_STORAGE_KEYS, getScopedDeskId } from "./storageKeys";
 
 export interface PendingMutations {
   nodes: INodeDB[];
@@ -25,11 +25,20 @@ const DB_VERSION = 2;
 const STORE_NAME = "desk_snapshots";
 const MUTATIONS_STORE_NAME = "pending_mutations";
 const MAX_SNAPSHOTS = 50;
+const MAX_MEMORY_FALLBACK = 20;
 
 class DeskSnapshotStore {
   private dbPromise: Promise<IDBDatabase | null> | null = null;
   private memoryFallback = new Map<string, DeskSnapshot>();
   private mutationsFallback = new Map<string, PendingMutations>();
+
+  private setMemoryFallback(key: string, snapshot: DeskSnapshot): void {
+    if (this.memoryFallback.size >= MAX_MEMORY_FALLBACK) {
+      const oldestKey = this.memoryFallback.keys().next().value;
+      if (oldestKey) this.memoryFallback.delete(oldestKey);
+    }
+    this.memoryFallback.set(key, snapshot);
+  }
 
   private getDB(): Promise<IDBDatabase | null> {
     if (typeof window === "undefined" || typeof indexedDB === "undefined") {
@@ -52,6 +61,7 @@ class DeskSnapshotStore {
         };
         req.onblocked = () => {
           console.warn("[DeskSnapshotStore] Открытие IndexedDB заблокировано");
+          this.dbPromise = null;
           resolve(null);
         };
         req.onsuccess = () => {
@@ -64,10 +74,12 @@ class DeskSnapshotStore {
         };
         req.onerror = () => {
           console.warn("[DeskSnapshotStore] Ошибка открытия IndexedDB, используется fallback:", req.error);
+          this.dbPromise = null;
           resolve(null);
         };
       } catch (err) {
         console.warn("[DeskSnapshotStore] IndexedDB недоступен:", err);
+        this.dbPromise = null;
         resolve(null);
       }
     });
@@ -76,9 +88,13 @@ class DeskSnapshotStore {
   }
 
   async getSnapshot(deskId: string): Promise<DeskSnapshot | null> {
+    const key = getScopedDeskId(deskId);
     const db = await this.getDB();
     if (!db) {
-      if (this.memoryFallback.has(deskId)) {
+      if (this.memoryFallback.has(key)) {
+        return this.memoryFallback.get(key) ?? null;
+      }
+      if (key !== deskId && this.memoryFallback.has(deskId)) {
         return this.memoryFallback.get(deskId) ?? null;
       }
       return this.readAndMigrateLegacy(deskId);
@@ -88,18 +104,32 @@ class DeskSnapshotStore {
       try {
         const tx = db.transaction(STORE_NAME, "readonly");
         const store = tx.objectStore(STORE_NAME);
-        const req = store.get(deskId);
+        const req = store.get(key);
 
         req.onsuccess = () => {
           const record = req.result as StoredSnapshotRecord | undefined;
           if (record && record.snapshot) {
             resolve(record.snapshot);
+          } else if (key !== deskId) {
+            const legacyReq = store.get(deskId);
+            legacyReq.onsuccess = () => {
+              const legRecord = legacyReq.result as StoredSnapshotRecord | undefined;
+              if (legRecord && legRecord.snapshot) {
+                resolve(legRecord.snapshot);
+              } else {
+                resolve(this.readAndMigrateLegacy(deskId));
+              }
+            };
+            legacyReq.onerror = () => resolve(this.readAndMigrateLegacy(deskId));
           } else {
             resolve(this.readAndMigrateLegacy(deskId));
           }
         };
 
         req.onerror = () => {
+          resolve(this.readAndMigrateLegacy(deskId));
+        };
+        tx.onabort = () => {
           resolve(this.readAndMigrateLegacy(deskId));
         };
       } catch {
@@ -109,35 +139,50 @@ class DeskSnapshotStore {
   }
 
   async setSnapshot(deskId: string, snapshot: DeskSnapshot): Promise<void> {
-    this.memoryFallback.set(deskId, snapshot);
+    const key = getScopedDeskId(deskId);
     this.removeLegacyKey(deskId);
 
     const db = await this.getDB();
-    if (!db) return;
+    if (!db) {
+      this.setMemoryFallback(key, snapshot);
+      return;
+    }
 
     return new Promise((resolve) => {
       try {
         const tx = db.transaction(STORE_NAME, "readwrite");
         const store = tx.objectStore(STORE_NAME);
         const record: StoredSnapshotRecord = {
-          deskId,
+          deskId: key,
           snapshot,
           updatedAt: Date.now(),
         };
         store.put(record);
 
         tx.oncomplete = () => {
+          this.memoryFallback.delete(key);
           this.pruneOldSnapshots(db);
           resolve();
         };
-        tx.onerror = () => resolve();
+        const handleFailure = (err?: any) => {
+          if (err?.name === "QuotaExceededError") {
+            this.pruneOldSnapshots(db, true);
+          }
+          this.setMemoryFallback(key, snapshot);
+          resolve();
+        };
+        tx.onerror = (e) => handleFailure(tx.error || (e.target as any)?.error);
+        tx.onabort = () => handleFailure(tx.error);
       } catch {
+        this.setMemoryFallback(key, snapshot);
         resolve();
       }
     });
   }
 
   async deleteSnapshot(deskId: string): Promise<void> {
+    const key = getScopedDeskId(deskId);
+    this.memoryFallback.delete(key);
     this.memoryFallback.delete(deskId);
     this.removeLegacyKey(deskId);
 
@@ -148,9 +193,11 @@ class DeskSnapshotStore {
       try {
         const tx = db.transaction(STORE_NAME, "readwrite");
         const store = tx.objectStore(STORE_NAME);
-        store.delete(deskId);
+        store.delete(key);
+        if (key !== deskId) store.delete(deskId);
         tx.oncomplete = () => resolve();
         tx.onerror = () => resolve();
+        tx.onabort = () => resolve();
       } catch {
         resolve();
       }
@@ -175,6 +222,7 @@ class DeskSnapshotStore {
         }
         tx.oncomplete = () => resolve();
         tx.onerror = () => resolve();
+        tx.onabort = () => resolve();
       } catch {
         resolve();
       }
@@ -186,11 +234,13 @@ class DeskSnapshotStore {
     nodes: INodeDB[],
     deletedIds: string[],
   ): Promise<void> {
+    const key = getScopedDeskId(deskId);
     const isEmpty = nodes.length === 0 && deletedIds.length === 0;
     if (isEmpty) {
-      this.mutationsFallback.delete(deskId);
+      this.mutationsFallback.delete(key);
+      if (key !== deskId) this.mutationsFallback.delete(deskId);
     } else {
-      this.mutationsFallback.set(deskId, { nodes, deletedIds });
+      this.mutationsFallback.set(key, { nodes, deletedIds });
     }
 
     const db = await this.getDB();
@@ -201,10 +251,11 @@ class DeskSnapshotStore {
         const tx = db.transaction(MUTATIONS_STORE_NAME, "readwrite");
         const store = tx.objectStore(MUTATIONS_STORE_NAME);
         if (isEmpty) {
-          store.delete(deskId);
+          store.delete(key);
+          if (key !== deskId) store.delete(deskId);
         } else {
           const record: StoredMutationsRecord = {
-            deskId,
+            deskId: key,
             nodes,
             deletedIds,
             updatedAt: Date.now(),
@@ -213,6 +264,7 @@ class DeskSnapshotStore {
         }
         tx.oncomplete = () => resolve();
         tx.onerror = () => resolve();
+        tx.onabort = () => resolve();
       } catch {
         resolve();
       }
@@ -220,16 +272,17 @@ class DeskSnapshotStore {
   }
 
   async getPendingMutations(deskId: string): Promise<PendingMutations | null> {
+    const key = getScopedDeskId(deskId);
     const db = await this.getDB();
     if (!db || !db.objectStoreNames.contains(MUTATIONS_STORE_NAME)) {
-      return this.mutationsFallback.get(deskId) ?? null;
+      return this.mutationsFallback.get(key) ?? (key !== deskId ? this.mutationsFallback.get(deskId) ?? null : null);
     }
 
     return new Promise((resolve) => {
       try {
         const tx = db.transaction(MUTATIONS_STORE_NAME, "readonly");
         const store = tx.objectStore(MUTATIONS_STORE_NAME);
-        const req = store.get(deskId);
+        const req = store.get(key);
 
         req.onsuccess = () => {
           const record = req.result as StoredMutationsRecord | undefined;
@@ -242,16 +295,37 @@ class DeskSnapshotStore {
               nodes: record.nodes ?? [],
               deletedIds: record.deletedIds ?? [],
             });
+          } else if (key !== deskId) {
+            const legReq = store.get(deskId);
+            legReq.onsuccess = () => {
+              const legRecord = legReq.result as StoredMutationsRecord | undefined;
+              if (
+                legRecord &&
+                ((Array.isArray(legRecord.nodes) && legRecord.nodes.length > 0) ||
+                  (Array.isArray(legRecord.deletedIds) && legRecord.deletedIds.length > 0))
+              ) {
+                resolve({
+                  nodes: legRecord.nodes ?? [],
+                  deletedIds: legRecord.deletedIds ?? [],
+                });
+              } else {
+                resolve(this.mutationsFallback.get(key) ?? this.mutationsFallback.get(deskId) ?? null);
+              }
+            };
+            legReq.onerror = () => resolve(this.mutationsFallback.get(key) ?? null);
           } else {
-            resolve(this.mutationsFallback.get(deskId) ?? null);
+            resolve(this.mutationsFallback.get(key) ?? null);
           }
         };
 
         req.onerror = () => {
-          resolve(this.mutationsFallback.get(deskId) ?? null);
+          resolve(this.mutationsFallback.get(key) ?? null);
+        };
+        tx.onabort = () => {
+          resolve(this.mutationsFallback.get(key) ?? null);
         };
       } catch {
-        resolve(this.mutationsFallback.get(deskId) ?? null);
+        resolve(this.mutationsFallback.get(key) ?? null);
       }
     });
   }
@@ -279,7 +353,7 @@ class DeskSnapshotStore {
     } catch {}
   }
 
-  private pruneOldSnapshots(db: IDBDatabase): void {
+  private pruneOldSnapshots(db: IDBDatabase, aggressive = false): void {
     try {
       const tx = db.transaction(STORE_NAME, "readwrite");
       const store = tx.objectStore(STORE_NAME);
@@ -287,9 +361,10 @@ class DeskSnapshotStore {
 
       countReq.onsuccess = () => {
         const count = countReq.result;
-        if (count <= MAX_SNAPSHOTS) return;
+        const targetLimit = aggressive ? Math.max(10, Math.floor(MAX_SNAPSHOTS / 2)) : MAX_SNAPSHOTS;
+        if (count <= targetLimit) return;
 
-        const toDeleteCount = count - MAX_SNAPSHOTS;
+        const toDeleteCount = count - targetLimit;
         const index = store.index("updatedAt");
         const cursorReq = index.openCursor();
         let deleted = 0;

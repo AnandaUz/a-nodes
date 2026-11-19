@@ -4,6 +4,7 @@ import Tools from "../Tools";
 import {
   beginMoveHistoryTransaction,
   commitMoveHistoryTransaction,
+  cancelMoveHistoryTransaction,
 } from "../commands/historyCommands";
 import type { LNode } from "@/features/nodes/LNode/LNode";
 import { DropSlotService } from "@/features/nodes/DropSlotService";
@@ -15,14 +16,17 @@ export class TransformMove {
   private lastPointerEvent: PointerEvent | null = null;
   private startWorld = { x: 0, y: 0 };
   private startPositions = new Map<LNode, { x: number; y: number }>();
+  private createdNodesForTransaction: LNode[] | null = null;
 
   constructor(selectManager: SelectManager) {
     this.selectManager = selectManager;
   }
 
-  start(e?: PointerEvent, initialWorld?: { x: number; y: number }) {
+  start(e?: PointerEvent, initialWorld?: { x: number; y: number }, createdNodes?: LNode[]) {
+    if (this.active) return;
     if (this.selectManager.selectedNodes.size === 0) return;
     this.active = true;
+    this.createdNodesForTransaction = createdNodes ?? null;
     this.startPositions.clear();
 
     const clientX = e?.clientX ?? core.desk.pointer.x;
@@ -155,7 +159,29 @@ export class TransformMove {
     if (movedList.length > 0) {
       core.store.emit(EVENTS.node.selectedMoved, movedList);
     }
-    commitMoveHistoryTransaction(movedList);
+    const moveCmd = commitMoveHistoryTransaction(movedList);
+
+    const createdNodes = this.createdNodesForTransaction;
+    this.createdNodesForTransaction = null;
+    if (createdNodes && createdNodes.length > 0) {
+      if (moveCmd) {
+        (core.history as any).past?.pop?.();
+      }
+      core.history.push({
+        execute: () => {
+          createdNodes.forEach((node) =>
+            core.nodeManager.restoreNodeFromTrash(node),
+          );
+          moveCmd?.execute();
+        },
+        undo: () => {
+          moveCmd?.undo();
+          createdNodes.forEach((node) =>
+            core.nodeManager.putNodeInTrash(node),
+          );
+        },
+      });
+    }
   };
 
   cancel() {
@@ -166,14 +192,30 @@ export class TransformMove {
     }
     this.lastPointerEvent = null;
     DropSlotService.getInstance().hideIndicator();
+    const affectedParents = new Set<LNode>();
     this.startPositions.forEach((startPos, node) => {
       node.vNode?.body.classList.remove("is-dragging");
       node.x = startPos.x;
       node.y = startPos.y;
       node.vNode?.applyPosition(false);
       node.vNode?.onStop();
+      const parent = node.list.mainParent || node.list.parentNode;
+      if (parent) affectedParents.add(parent);
+    });
+    affectedParents.forEach((p) => {
+      p.list.setPositionForChildren();
+      p.vNode?.renderSVG();
     });
     this.startPositions.clear();
+    cancelMoveHistoryTransaction();
+
+    if (this.createdNodesForTransaction) {
+      this.createdNodesForTransaction.forEach((node) =>
+        core.nodeManager.putNodeInTrash(node),
+      );
+      this.createdNodesForTransaction = null;
+    }
+
     this.active = false;
     core.mode.selectMoving = false;
     core.mode.wasMoving = false;

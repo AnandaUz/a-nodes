@@ -129,19 +129,28 @@ export class LNode implements ILNode {
       if (!this.list.isListOpen) {
         this.list.isListOpen = true;
         this.list.children.forEach((c) => {
-          if (!c.hiddenBD) c.hidden = false;
+          if (!c.hiddenBD) {
+            c.hidden = false;
+            if (!c.vNode && core.nodeRenderer) {
+              core.nodeRenderer.createVNode(c);
+            } else {
+              c.vNode?.show();
+            }
+          }
         });
         this.list.setPositionForChildren();
       }
       children.forEach((child) => {
-        child.list.clearParent();
-        child.vNode?.applyPosition();
-        child.vNode?.renderSVG();
+        if (!child.inTrash) {
+          child.list.clearParent();
+          child.vNode?.applyPosition();
+          child.vNode?.renderSVG();
+        }
       });
     }
 
     (this as any).frame?.destroyConnections?.();
-    this.vNode?.remove();
+    this.vNode?.remove?.();
     if (this.list.parentNode) {
       const parentNode = this.list.parentNode;
       parentNode.list.children?.delete(this);
@@ -193,7 +202,7 @@ export class LNode implements ILNode {
       this.vNode?.show();
     }
 
-    if (withChildren && this.list.children?.size) {
+    if (withChildren && this.list.children?.size && this.list.isListOpen) {
       this.list.children.forEach((child) => {
         if (!child.hiddenBD) {
           child.show(true, false);
@@ -228,7 +237,7 @@ export class LNode implements ILNode {
       x1 = this.x + (this.vNode?.width ?? 0),
       y1 = this.y + (this.vNode?.height ?? 0);
 
-    if (withChildren && this.list.children?.size) {
+    if (withChildren && this.list.children?.size && this.list.isListOpen) {
       for (const child of this.list.children) {
         if (child.hidden) continue;
         const childRect = child.getNodeRect(true);

@@ -18,7 +18,7 @@ export default class TClones {
     this.nodes.clear();
   }
   get sourceNode(): LNode | undefined {
-    return this._sourceNode;
+    return this._sourceNode || (this.nodes.size > 0 ? this.owner : undefined);
   }
   set sourceNode(node: LNode | undefined) {
     this._sourceNode = node;
@@ -27,12 +27,14 @@ export default class TClones {
     }
   }
   doForAll(fn: (node: LNode) => void) {
-    if (!this.sourceNode) return;
-    if (this.sourceNode.clones.nodes.size == 0) return;
+    const src = this.sourceNode;
+    if (!src) return;
+    if (src.clones.nodes.size === 0) return;
 
     const allNodes = new Set<LNode>();
 
     const refFunc = (cl: LNode) => {
+      if (allNodes.has(cl)) return;
       allNodes.add(cl);
 
       cl.clones.nodes.forEach((node: LNode) => {
@@ -40,7 +42,7 @@ export default class TClones {
       });
     };
 
-    refFunc(this.sourceNode);
+    refFunc(src);
 
     allNodes.forEach((node) => {
       fn(node);

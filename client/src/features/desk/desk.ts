@@ -127,7 +127,7 @@ export class Desk {
 
   mount(container: HTMLElement) {
     container.innerHTML = html;
-    this.h1El = document.querySelector("h1")!;
+    this.h1El = container.querySelector("h1")!;
 
     const viewportEl = container.querySelector<HTMLElement>(".desk-viewport")!;
     // const svgLayerEl = container.querySelector<HTMLElement>('.desk-svg-layer')!;
@@ -208,6 +208,7 @@ export class Desk {
 
   unmount() {
     this.abortController.abort();
+    this.linkDrag?.destroy();
     this.svgLayer.destroy();
     this.viewport?.destroy();
   }

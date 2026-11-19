@@ -9,6 +9,7 @@ class CUserMenu extends HTMLElement {
   disconnectedCallback() {
     this.abortController?.abort();
     this.abortController = null;
+    this.isInitialized = false;
   }
 
   connectedCallback() {
@@ -50,12 +51,19 @@ class CUserMenu extends HTMLElement {
         wrap.classList.toggle("open");
       });
 
-      // клик по пунктам меню закрывает его, не ломая навигацию
       dropdown?.addEventListener("click", function (e) {
         const target = e.target as HTMLElement;
         if (target.closest("a")) {
           wrap.classList.remove("open");
         }
+      });
+
+      const logoutBtn = this.querySelector("#logout-btn");
+      logoutBtn?.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        wrap.classList.remove("open");
+        import("@/services/auth.service").then(({ logout }) => logout());
       });
 
       // клик в любом другом месте — закрывает меню

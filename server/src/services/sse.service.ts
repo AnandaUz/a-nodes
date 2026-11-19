@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import type { Response } from "express";
 
 export interface SSEClient {
@@ -7,8 +8,34 @@ export interface SSEClient {
   res: Response;
 }
 
+interface SSETicket {
+  userId: string;
+  expiresAt: number;
+}
+
 export class SSEService {
   private rooms = new Map<string, Set<SSEClient>>();
+  private tickets = new Map<string, SSETicket>();
+
+  /**
+   * Создать одноразовый билет для подключения к SSE (срок жизни 60 сек)
+   */
+  createTicket(userId: string): string {
+    const ticket = crypto.randomBytes(24).toString("hex");
+    this.tickets.set(ticket, { userId, expiresAt: Date.now() + 60_000 });
+    return ticket;
+  }
+
+  /**
+   * Использовать одноразовый билет
+   */
+  consumeTicket(ticket: string): string | null {
+    const entry = this.tickets.get(ticket);
+    if (!entry) return null;
+    this.tickets.delete(ticket);
+    if (entry.expiresAt < Date.now()) return null;
+    return entry.userId;
+  }
 
   /**
    * Подключение клиента к SSE-комнате деска
@@ -53,6 +80,10 @@ export class SSEService {
         continue;
       }
       try {
+        if (client.res.writableEnded || (client.res as any).destroyed) {
+          room.delete(client);
+          continue;
+        }
         client.res.write(payload);
       } catch (err) {
         console.warn(`[SSEService] Ошибка отправки клиенту ${client.id}:`, err);
@@ -69,6 +100,24 @@ export class SSEService {
    */
   getClientCount(deskId: string): number {
     return this.rooms.get(deskId || "root")?.size ?? 0;
+  }
+
+  /**
+   * Закрыть все SSE-соединения при shutdown
+   */
+  closeAll(): void {
+    for (const [, room] of this.rooms.entries()) {
+      for (const client of room) {
+        try {
+          if (!client.res.writableEnded) {
+            client.res.end();
+          }
+        } catch {}
+      }
+      room.clear();
+    }
+    this.rooms.clear();
+    this.tickets.clear();
   }
 }
 
