@@ -271,6 +271,23 @@ describe("ServerPersistence", () => {
       expect(mocks.api.deleteNodesBatch).not.toHaveBeenCalled();
       expect(mocks.api.saveNodes).toHaveBeenCalledTimes(1);
     });
+
+    it("событие EVENTS.node.inTrash отправляет ноду в пакетное удаление", async () => {
+      const nodeD = makeNode("d");
+      core.store.emit(EVENTS.node.inTrash, nodeD);
+
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(mocks.api.deleteNodesBatch).toHaveBeenCalledWith(["d"]);
+    });
+
+    it("updateNode для ноды с флагом inTrash делегирует в deleteNode", async () => {
+      const nodeD = makeNode("d");
+      nodeD.inTrash = true;
+      void sp.updateNode(nodeD);
+
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(mocks.api.deleteNodesBatch).toHaveBeenCalledWith(["d"]);
+    });
   });
 
   describe("unmount", () => {

@@ -1,5 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { Viewport } from "../desk.viewport";
+import {
+  applyViewportTransform,
+  calculateHeadingScale,
+  HEADING_ZOOM_THRESHOLD,
+  LOD_COMPACT_THRESHOLD,
+} from "../viewportTransform";
 
 describe("Viewport - панорамирование и зумирование", () => {
   let el: HTMLElement;
@@ -186,5 +192,53 @@ describe("Viewport - панорамирование и зумирование", 
 
     // Должно быть -50 + 10 = -40, а не 0 + 10 = 10
     expect(viewport.getState().x).toBe(-40);
+  });
+
+  it("должен рассчитывать масштаб заголовков и выставлять CSS-переменную --h-scale при зуме ниже порога", () => {
+    // Выше порога масштаб компенсации равен 1
+    expect(calculateHeadingScale(1)).toBe(1);
+    expect(calculateHeadingScale(HEADING_ZOOM_THRESHOLD)).toBe(1);
+
+    // Ниже порога визуальный размер сжимается медленнее
+    const scale = 0.28;
+    const expectedHeadingScale = calculateHeadingScale(scale);
+    expect(expectedHeadingScale).toBeGreaterThan(1);
+
+    // Установка состояния зума вьюпорта и проверка CSS-переменной
+    applyViewportTransform(el, scene, { x: 0, y: 0, scale: 0.28 }, 24);
+    expect(el.style.getPropertyValue("--h-scale")).toBe(
+      expectedHeadingScale.toFixed(4),
+    );
+
+    // При возврате к обычному зуму переменная удаляется
+    applyViewportTransform(el, scene, { x: 0, y: 0, scale: 1 }, 24);
+    expect(el.style.getPropertyValue("--h-scale")).toBe("");
+  });
+
+  it("должен переключать класс lod-compact при зуме ниже LOD_COMPACT_THRESHOLD", () => {
+    // Выше порога класс отсутствует
+    applyViewportTransform(el, scene, { x: 0, y: 0, scale: 1 }, 24);
+    expect(el.classList.contains("lod-compact")).toBe(false);
+
+    applyViewportTransform(
+      el,
+      scene,
+      { x: 0, y: 0, scale: LOD_COMPACT_THRESHOLD },
+      24,
+    );
+    expect(el.classList.contains("lod-compact")).toBe(false);
+
+    // Ниже порога класс добавляется
+    applyViewportTransform(
+      el,
+      scene,
+      { x: 0, y: 0, scale: LOD_COMPACT_THRESHOLD - 0.05 },
+      24,
+    );
+    expect(el.classList.contains("lod-compact")).toBe(true);
+
+    // При увеличении масштаба класс убирается
+    applyViewportTransform(el, scene, { x: 0, y: 0, scale: 0.5 }, 24);
+    expect(el.classList.contains("lod-compact")).toBe(false);
   });
 });

@@ -41,7 +41,7 @@ export function putNodeInTrash(
     node.vNode = undefined;
   } else {
     node.inTrash = true;
-    node.save();
+    core.serverPersistence?.deleteNode(node);
     core.store.emit(EVENTS.node.inTrash, node);
     manager.unregisterNode(node);
     manager.spatialIndex.remove(node);
@@ -52,7 +52,10 @@ export function putNodeInTrash(
   if (node.clones?.mainNode) {
     node.clones.mainNode.clones.nodes.delete(node);
   }
-  if (node.clones?.sourceNode && node.clones.sourceNode !== node.clones?.mainNode) {
+  if (
+    node.clones?.sourceNode &&
+    node.clones.sourceNode !== node.clones?.mainNode
+  ) {
     node.clones.sourceNode.clones.nodes.delete(node);
   }
 
@@ -182,7 +185,9 @@ export function createDeleteCommand(
   const posX = node.x;
   const posY = node.y;
   const savedRepeatMode = node.repeatMode.mode;
-  const savedRepeatDate = node.repeatMode.date ? new Date(node.repeatMode.date) : null;
+  const savedRepeatDate = node.repeatMode.date
+    ? new Date(node.repeatMode.date)
+    : null;
   const savedFrameLID = (node as any).frame?.frameLID;
 
   return {
@@ -239,7 +244,10 @@ export function hardDeleteNode(manager: NodeManager, node: LNode): void {
   if (node.clones?.mainNode) {
     node.clones.mainNode.clones.nodes.delete(node);
   }
-  if (node.clones?.sourceNode && node.clones.sourceNode !== node.clones?.mainNode) {
+  if (
+    node.clones?.sourceNode &&
+    node.clones.sourceNode !== node.clones?.mainNode
+  ) {
     node.clones.sourceNode.clones.nodes.delete(node);
   }
 
@@ -262,4 +270,3 @@ export function hardDeleteNode(manager: NodeManager, node: LNode): void {
     parent.vNode?.renderSVG();
   }
 }
-

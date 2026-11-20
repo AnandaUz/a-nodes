@@ -53,6 +53,9 @@ export class ServerPersistence {
       core.store.on(EVENTS.node.updated, (node) => {
         this.updateNode(node);
       }),
+      core.store.on(EVENTS.node.inTrash, (node) => {
+        this.deleteNode(node);
+      }),
     ];
 
     if (typeof window !== "undefined") {
@@ -281,6 +284,10 @@ export class ServerPersistence {
     core.nodeManager?.syncCurrentPageOutData();
   }
   async updateNode(node: LNode): Promise<void> {
+    if (node.inTrash) {
+      this.deleteNode(node);
+      return;
+    }
     node.lastUpdate = new Date();
     if (node._id) {
       this.pendingDeleteIds.delete(node._id);
