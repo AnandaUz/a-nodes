@@ -441,10 +441,19 @@ export async function getNodesAndPageByNodeId(
           const parentNode = ancestorsMap.get(parentIdStr);
           if (!parentNode) break;
 
-          breadcrumbs.unshift({
-            id: parentNode._id.toString(),
-            title: parentNode.t || parentNode.title || "",
-          });
+          const rawTitle = parentNode.t || parentNode.title || "";
+          const cleanTitle = rawTitle.replace(/^[^\p{L}\p{N}]+/u, "").trim().toLowerCase();
+          const isHomeDesk =
+            cleanTitle === "главная" ||
+            cleanTitle === "главная страница" ||
+            cleanTitle === "home";
+
+          if (!isHomeDesk) {
+            breadcrumbs.unshift({
+              id: parentNode._id.toString(),
+              title: rawTitle,
+            });
+          }
 
           currentParentId = parentNode.pI;
         }

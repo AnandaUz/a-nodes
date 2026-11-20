@@ -9,7 +9,7 @@ export type { UICommand };
 
 export const commands: UICommand[] = [
   {
-    label: "создание",
+    label: "создать",
     children: [
       ...nodeCreationCommands,
       // Включаем команду Enter как просил пользователь ("чтобы я помнил")
@@ -30,6 +30,32 @@ export const commands: UICommand[] = [
       ...(clipboardCommands[2] ? [clipboardCommands[2]] : []), // Вставить
       { label: "", divider: true },
       ...transformCommands,
+    ],
+  },
+  {
+    label: "навигация",
+    children: [
+      {
+        label: "Масштаб",
+        children: [
+          {
+            label: "50%",
+            execute: () => (core.desk?.viewport as any)?.setScale?.(0.5),
+          },
+          {
+            label: "100%",
+            execute: () => (core.desk?.viewport as any)?.setScale?.(1),
+          },
+          {
+            label: "150%",
+            execute: () => (core.desk?.viewport as any)?.setScale?.(1.5),
+          },
+          {
+            label: "200%",
+            execute: () => (core.desk?.viewport as any)?.setScale?.(2),
+          },
+        ],
+      },
     ],
   },
 ];

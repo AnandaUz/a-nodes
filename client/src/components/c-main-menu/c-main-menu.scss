@@ -5,22 +5,21 @@
   user-select: none;
   pointer-events: auto;
 
-  /* --- Design Tokens (Figma node 3103:1422) --- */
+  /* --- Design Tokens (Penpot board: главное меню daa7e38b-c64f-805d-8008-f85fbd8d61c8) --- */
   --main-menu-font-family: 'Montserrat', system-ui, -apple-system, sans-serif;
-  --main-menu-tabs-gap: 10px;
+  --main-menu-height: 34px;
+  --main-menu-padding: 6px 25px;
+  --main-menu-tabs-gap: 20px;
+  --main-menu-bg: rgba(255, 255, 255, 0.1);
+  --main-menu-border: 1px solid rgba(0, 0, 0, 0.1);
+  --main-menu-radius: 0 0 20px 20px;
 
-  /* Tab inactive (Frame: создание) */
-  --main-menu-tab-padding: 0 5px;
-  --main-menu-tab-radius: 6px;
-  --main-menu-tab-bg: linear-gradient(180deg, #ffead5 3.85%, #fff3e8 100%);
-  --main-menu-tab-color: rgba(199, 67, 11, 0.46);
+  /* Tab item */
+  --main-menu-tab-color: rgba(0, 0, 0, 0.61);
+  --main-menu-tab-color-hover: #000000;
   --main-menu-tab-font-size: 18px;
   --main-menu-tab-font-weight: 400;
-
-  /* Tab active (Frame: редактирование) */
-  --main-menu-tab-active-padding: 0 4px;
-  --main-menu-tab-active-bg: linear-gradient(180deg, #ff7f00 3.85%, #c56200 100%);
-  --main-menu-tab-active-color: #ffddce;
+  --main-menu-tab-line-height: 1;
 
   /* Dropdown popup (Frame: всплывающее меню) */
   --main-menu-dropdown-bg: linear-gradient(180deg, rgba(246, 245, 243, 0.98) 0%, rgba(235, 232, 229, 0.98) 100%);
@@ -62,45 +61,53 @@
   display: flex;
   align-items: center;
   gap: var(--main-menu-tabs-gap);
+  height: var(--main-menu-height);
+  padding: var(--main-menu-padding);
+  background: var(--main-menu-bg);
+  border: var(--main-menu-border);
+  border-top: none;
+  border-radius: var(--main-menu-radius);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-sizing: border-box;
   position: relative;
 }
 
 .menu-tab-wrapper {
   position: relative;
+  display: flex;
+  align-items: center;
+  height: 100%;
 }
 
 .menu-tab-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: var(--main-menu-tab-padding);
-  border-radius: var(--main-menu-tab-radius);
+  padding: 0;
+  margin: 0;
   border: none;
-  background: var(--main-menu-tab-bg);
+  background: transparent;
   color: var(--main-menu-tab-color);
   font-family: var(--main-menu-font-family);
   font-size: var(--main-menu-tab-font-size);
   font-weight: var(--main-menu-tab-font-weight);
-  line-height: normal;
+  line-height: var(--main-menu-tab-line-height);
   cursor: pointer;
   outline: none;
   white-space: nowrap;
-  transition: opacity 0.15s ease, background 0.15s ease;
+  transition: color 0.15s ease;
 
-  &:hover {
-    opacity: 0.9;
-  }
-
+  &:hover,
   &.active {
-    padding: var(--main-menu-tab-active-padding);
-    background: var(--main-menu-tab-active-bg);
-    color: var(--main-menu-tab-active-color);
+    color: var(--main-menu-tab-color-hover);
+    background: transparent;
   }
 }
 
 .menu-dropdown {
   position: absolute;
-  top: calc(100% + 4px);
+  top: calc(100% + 6px);
   left: 0;
   width: var(--main-menu-dropdown-width);
   min-width: var(--main-menu-dropdown-width);

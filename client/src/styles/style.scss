@@ -219,12 +219,13 @@ header {
 }
 
 .main-menu-bl {
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
+  position: fixed;
+  top: 0;
+  left: 450px;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   pointer-events: auto;
+  z-index: var(--z-popup, 10000);
 }
 
 .logo-bl {

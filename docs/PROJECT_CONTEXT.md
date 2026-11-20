@@ -3,6 +3,7 @@
 Этот документ предназначен для быстрого ввода AI-ассистента в контекст проекта `a-nodes` в будущих запросах.
 
 Связанная документация:
+
 - [ARCHITECTURE.md](file:///a:/a-node_2.0/ARCHITECTURE.md) — детальная архитектура системы и потоки данных.
 - [.agents/glossary/index.md](file:///a:/a-node_2.0/.agents/glossary/index.md) — глоссарий терминов (!фрейм, !группа, !подфрейм, !клон).
 - [docs/ANALYSIS_REPORT.md](file:///a:/a-node_2.0/docs/ANALYSIS_REPORT.md) — технический аудит, рекомендации и roadmap.
@@ -10,6 +11,7 @@
 ---
 
 ## 1. Концепция и назначение проекта
+
 **a-nodes** — это бесконечный пространственный аутлайнер (Spatial Outliner & Visual Knowledge Graph), сочетающий древовидную структуру списков (WorkFlowy / Dynalist) с пространственной организацией на 2D-холсте (Miro / Heptabase) и концепцией синхронизированных клонов (Frame / Subframe / Clone system).
 
 - **Клиент**: Vanilla TypeScript, Vite, SCSS, SVG Canvas (`DeskSVG`), встроенный SPA роутер (`client/src/lib/router`).
@@ -20,24 +22,25 @@
 
 ## 2. Глоссарий и ключевые сущности
 
-| Термин | Код / Класс | Описание |
-| :--- | :--- | :--- |
-| **LNode** | `client/src/features/nodes/LNode/LNode.ts` | Базовая логическая модель узла (координаты, lID, дерево, клоны, повторы). |
-| **VNode** | `client/src/features/nodes/VNode/VNode.ts` | Базовое визуальное представление ноды в DOM и SVG-слое. |
-| **LNode_TextEdit** | `.../LNode/LNode_TextEdit.ts` | Текстовый узел с поддержкой contenteditable, сплита по Enter, фрейм-мода. |
-| **VTextEdit** | `.../VNode/VTextEdit.ts` | DOM-представление текстового узла с кнопками питания клонов и рейтингом. |
-| **Фрейм (Frame)** | `TFrame.ts`, `node.frame.isFrame === true` | Узел-контейнер/источник связей. Соединяется с подфреймами через `Ge_Path`. |
-| **Подфрейм (Subframe)** | `frame.children` / `frame.parents` | Дочерний фрейм, соединенный кубической кривой Безье с родительским фреймом. |
-| **Клон (Clone)** | `LNode_TEClone.ts`, `VTextEditClone.ts` | Синхронизированная копия узла внутри другого фрейма. Ссылается на `mainNode`. |
-| **Группа / Дерево** | `TList.ts` (`node.list`) | Иерархия родитель-дети с отступами `tab` (шаг `GRID.x = 50px`) и порядком `index`. |
-| **Страница (Desk)** | `LNode_Page.ts`, `VPage.ts` | Портал перехода на вложенную доску (`/desk/:id`). |
-| **NodeManager** | `NodeManager.ts` | Синглтон реестра нод, пересчета родительских связей, перетаскивания и сплита. |
-| **SelectManager** | `SelectManager.ts` | Выделение узлов рамкой (`SelectionRect`), мультиселект, групповой drag. |
-| **ServerPersistence** | `serverPersistence.ts` | Дебаунс-синхронизация с сервером (1000мс), сохранение через `PUT /nodes/saveNodes` и `keepalive fetch` / `sendBeacon` при выгрузке. |
+| Термин                  | Код / Класс                                | Описание                                                                                                                            |
+| :---------------------- | :----------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------- |
+| **LNode**               | `client/src/features/nodes/LNode/LNode.ts` | Базовая логическая модель узла (координаты, lID, дерево, клоны, повторы).                                                           |
+| **VNode**               | `client/src/features/nodes/VNode/VNode.ts` | Базовое визуальное представление ноды в DOM и SVG-слое.                                                                             |
+| **LNode_TextEdit**      | `.../LNode/LNode_TextEdit.ts`              | Текстовый узел с поддержкой contenteditable, сплита по Enter, фрейм-мода.                                                           |
+| **VTextEdit**           | `.../VNode/VTextEdit.ts`                   | DOM-представление текстового узла с кнопками питания клонов и рейтингом.                                                            |
+| **Фрейм (Frame)**       | `TFrame.ts`, `node.frame.isFrame === true` | Узел-контейнер/источник связей. Соединяется с подфреймами через `Ge_Path`.                                                          |
+| **Подфрейм (Subframe)** | `frame.children` / `frame.parents`         | Дочерний фрейм, соединенный кубической кривой Безье с родительским фреймом.                                                         |
+| **Клон (Clone)**        | `LNode_TEClone.ts`, `VTextEditClone.ts`    | Синхронизированная копия узла внутри другого фрейма. Ссылается на `mainNode`.                                                       |
+| **Группа / Дерево**     | `TList.ts` (`node.list`)                   | Иерархия родитель-дети с отступами `tab` (шаг `GRID.x = 50px`) и порядком `index`.                                                  |
+| **Страница (Desk)**     | `LNode_Page.ts`, `VPage.ts`                | Портал перехода на вложенную доску (`/desk/:id`).                                                                                   |
+| **NodeManager**         | `NodeManager.ts`                           | Синглтон реестра нод, пересчета родительских связей, перетаскивания и сплита.                                                       |
+| **SelectManager**       | `SelectManager.ts`                         | Выделение узлов рамкой (`SelectionRect`), мультиселект, групповой drag.                                                             |
+| **ServerPersistence**   | `serverPersistence.ts`                     | Дебаунс-синхронизация с сервером (1000мс), сохранение через `PUT /nodes/saveNodes` и `keepalive fetch` / `sendBeacon` при выгрузке. |
 
 ---
 
 ## 3. Математика координат и иерархии (`GRID`, `TList`)
+
 - `GRID.x = 50` px (шаг отступа таба).
 - `Tools.getDiskPosition(x)` — выравнивание по сетке диска: `Math.round(x / GRID.x) * GRID.x`.
 - Дерево рассчитывается сверху вниз (`TList.setPositionForChildren`):
@@ -49,7 +52,9 @@
 ---
 
 ## 4. Битовая упаковка данных в БД (`TPackedData`, `INodeDB.ts`)
+
 Для минимизации размера в MongoDB числа и флаги пакуются побитово:
+
 - `s` (universal): `lID` (17 бит, 0..131071), `isFrame` (1 бит), `hiddenBD` (1 бит).
 - `L` (list): `tab` (3 бита, 0..7), `index` (12 бит, 0..4095), `parentLID` (17 бит, 0..131071).
 - `A` (clones): `mainNodeLID` (17 бит).
@@ -61,6 +66,7 @@
 ---
 
 ## 5. Потоки данных (Data Flow)
+
 1. **User Input / Drag**: `VNode` ловит события `pointerdown/move/up` -> обновляет координаты `LNode`.
 2. **Tree Recalculation**: `NodeManager.onSelectedNodesMoved()` определяет кандидата в родители через `getNodeOverRect()`, вызывает `setParent()` и `setPositionForChildren()`.
 3. **Event Bus**: `core.store.emit(EVENTS.node.updated, node)` -> ловит `ServerPersistence`.
@@ -70,6 +76,7 @@
 ---
 
 ## 6. Карта ключевых файлов проекта
+
 - `client/src/features/core/core.ts` — центральный фасад приложения (`core`), режим работы `core.mode`.
 - `client/src/features/nodes/NodeManager.ts` — создание, удаление, связывание нод.
 - `client/src/features/nodes/LNode/` — логические классы (`LNode`, `LNode_TextEdit`, `LNode_TEClone`, `TList`, `TFrame`, `TClones`).
@@ -83,6 +90,7 @@
 ---
 
 ## 7. Cloud Run & Деплой (GCP)
+
 - **Проект GCP:** `liner-486905`
 - **Сервис Cloud Run:** `a-nodes`
 - **Регион:** `europe-west1`

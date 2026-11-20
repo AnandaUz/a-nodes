@@ -3,6 +3,7 @@
 Системная архитектура пространственного аутлайнера **a-nodes** — бесконечной визуальной доски со структурированными иерархическими списками, синхронизированными клонами и фреймами.
 
 Связанные документы:
+
 - [.agents/glossary/index.md](file:///a:/a-node_2.0/.agents/glossary/index.md) — терминология доменной модели (!фрейм, !группа, !подфрейм, !клон).
 - [docs/PROJECT_CONTEXT.md](file:///a:/a-node_2.0/docs/PROJECT_CONTEXT.md) — компактная выжимка для AI-ассистента.
 - [docs/ANALYSIS_REPORT.md](file:///a:/a-node_2.0/docs/ANALYSIS_REPORT.md) — аудит, рекомендации улучшений и roadmap.
@@ -33,12 +34,12 @@ graph TD
     Store[core.store: Event Bus] --> NodeManager[NodeManager: Lifecycle & Parenting]
     Store --> SelectManager[SelectManager: Selection & Drag]
     Store --> ServerPersistence[ServerPersistence: Debounced Sync]
-    
+
     NodeManager --> LNode[LNode: Logical Model]
     LNode --> TList[TList: Hierarchy & Tabs]
     LNode --> TFrame[TFrame: Frames & Paths]
     LNode --> TClones[TClones: Clone Registry]
-    
+
     LNode -.renders.-> VNode[VNode: DOM Element]
     VNode --> DeskSVG[DeskSVG: SVG Connector Layer]
     Desk[Desk / Viewport] --> DeskSVG
@@ -46,6 +47,7 @@ graph TD
 ```
 
 ### 2.1. Разделение модели и представления (Model-View)
+
 - **`LNode`** (`features/nodes/LNode/`):
   - Чистая логическая модель узла: координаты `x, y`, уникальный `lID`, заголовок, состояние скрытости (`hidden`, `hiddenBD`).
   - Композиция компонентов:
@@ -60,6 +62,7 @@ graph TD
   - Специализации: `VTextEdit` (contenteditable инпут, кнопки питания клонов), `VTextEditClone` (отображение пути родителей), `VPage` (ссылка на поддоску).
 
 ### 2.2. Пространственная математика и сетка (`Desk & Viewport`)
+
 - Холст поддерживает бесконечное панорамирование и зум через CSS Transform (`translate(x, y) scale(s)`).
 - `GRID.x = 50px`: горизонтальный шаг отступа уровней дерева.
 - `TList.setPositionForChildren()`:
@@ -72,18 +75,19 @@ graph TD
 ## 3. Слой хранения и битовая сериализация (`shared & DB`)
 
 ### 3.1. Принципы хранения данных
+
 - **Максимальная ёмкость**: запрещено раздувать схему ноды новыми полями первого уровня. Все малые переменные (булевы флаги, перечисления, статусы, небольшие числа) обязательно упаковываются в битовые маски через класс `TPackedData<T>` в уже существующие агрегирующие поля (`s`, `L`, `A`, `D`).
 - **Обязательное согласование**: перед добавлением любого нового свойства или статуса в модель узла строго обязательно уточнять у пользователя/архитектора, в какое именно упакованное поле и в каком битовом формате сохранять новое свойство.
 
 ### 3.2. Битовые маски `TPackedData<T>`
 
-| Поле в `INodeDB` | Назначение | Упакованные параметры |
-| :--- | :--- | :--- |
+| Поле в `INodeDB` | Назначение                      | Упакованные параметры                                                                                                                                                                             |
+| :--------------- | :------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **`s`** (Status) | Идентификация и статусы списков | `lID` (17 бит), `isFrame` (1 бит), `hiddenBD` (1 бит), `isListClosed` (1 бит, инвертирован: 0 = открыт по умолчанию), `isRepeatsOpen` (1 бит), `isHiddenOpen` (1 бит) — суммарно 22 бита из 31/32 |
-| **`L`** (List) | Дерево и позиция | `tab` (3 бита), `index` (12 бит), `parentLID` (17 бит) |
-| **`A`** (Clones) | Связи клонов | `mainNodeLID` (17 бит) |
-| **`D`** (Dates) | Повторы и даты | `repeatMode` (3 бита), `daysFromStartDay` (13 бит от `2026-10-13`) |
-| **`f`** | Массив родителей | `number[]` (`parentsLID` для фреймов) |
+| **`L`** (List)   | Дерево и позиция                | `tab` (3 бита), `index` (12 бит), `parentLID` (17 бит)                                                                                                                                            |
+| **`A`** (Clones) | Связи клонов                    | `mainNodeLID` (17 бит)                                                                                                                                                                            |
+| **`D`** (Dates)  | Повторы и даты                  | `repeatMode` (3 бита), `daysFromStartDay` (13 бит от `2026-10-13`)                                                                                                                                |
+| **`f`**          | Массив родителей                | `number[]` (`parentsLID` для фреймов)                                                                                                                                                             |
 
 ---
 
@@ -105,6 +109,7 @@ graph TD
 ## 5. Потоки данных (Data Flows)
 
 ### 5.1. Жизненный цикл редактирования и синхронизации
+
 ```
 [User Drag / Edit]
        │
@@ -128,6 +133,7 @@ graph TD
 ```
 
 ### 5.2. Гарантия сохранения при закрытии вкладки
+
 При событии `window.beforeunload` метод `ServerPersistence.flushSync()` синхронно сбрасывает все `dirtyNodes` через `fetch(..., { keepalive: true })` с Bearer-токеном (или `navigator.sendBeacon` как fallback).
 
 ---

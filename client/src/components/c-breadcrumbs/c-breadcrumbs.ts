@@ -3,6 +3,7 @@ import styleContent from "./c-breadcrumbs.scss?inline";
 import { breadcrumbsService } from "@/features/breadcrumbs/breadcrumbsService";
 import type { BreadcrumbItem } from "@/features/core/interfaces";
 import { router } from "@/router";
+import { getUser } from "@/services/auth.service";
 import { escapeHtml } from "@/features/core/escapeHtml";
 import { DisposableComponent } from "@/components/base/DisposableComponent";
 
@@ -11,8 +12,8 @@ template.innerHTML = `<style>${styleContent}</style>${htmlContent}`;
 
 const SEPARATOR_SVG = `
   <span class="crumb-separator" aria-hidden="true">
-    <svg width="5" height="8" viewBox="0 0 5 8" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <path d="M0.75 6.75L3.75 3.75L0.75 0.75" stroke="#FF7700" stroke-width="1.5" stroke-linecap="round"/>
+    <svg width="5" height="9" viewBox="0 0 5 9" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <path d="M1 8L4 4.5L1 1" stroke="#ff8f20" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
     </svg>
   </span>
 `;
@@ -76,15 +77,46 @@ export class CBreadcrumbs extends DisposableComponent {
     return `/desk/${item.id}`;
   }
 
+  private isHomeItem(item: BreadcrumbItem): boolean {
+    if (!item) return false;
+    if (item.id === "root" || item.id === "/") return true;
+    const user = getUser();
+    if (user?.settings?.homeId && item.id === user.settings.homeId) return true;
+    const cleanTitle = (item.title || "")
+      .replace(/^[^\p{L}\p{N}]+/u, "")
+      .trim()
+      .toLowerCase();
+    return (
+      cleanTitle === "главная" ||
+      cleanTitle === "главная страница" ||
+      cleanTitle === "home"
+    );
+  }
+
   private renderItems(items: BreadcrumbItem[]): void {
     if (!this.listEl) return;
 
     if (!items || items.length <= 1) {
       this.listEl.innerHTML = "";
+      this.toggleAttribute("hidden", true);
+      this.style.display = "none";
       return;
     }
 
-    const parentItems = items.slice(0, -1);
+    const parentItems = items
+      .slice(0, -1)
+      .filter((item) => !this.isHomeItem(item));
+
+    if (parentItems.length === 0) {
+      this.listEl.innerHTML = "";
+      this.toggleAttribute("hidden", true);
+      this.style.display = "none";
+      return;
+    }
+
+    this.toggleAttribute("hidden", false);
+    this.style.display = "";
+
     const htmlParts: string[] = [];
 
     parentItems.forEach((item, index) => {
@@ -98,8 +130,6 @@ export class CBreadcrumbs extends DisposableComponent {
         </span>
       `);
     });
-
-    htmlParts.push(SEPARATOR_SVG);
 
     this.listEl.innerHTML = htmlParts.join("");
   }
