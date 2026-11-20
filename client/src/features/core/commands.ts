@@ -85,8 +85,11 @@ function getShortcutMap(): Map<string, UICommand> {
       if (!cmd.shortcuts) continue;
       for (const sc of cmd.shortcuts) {
         const normalized = sc.toLowerCase().replace(/\b(cmd|meta)\+/g, "ctrl+");
-        if (shortcutMap.has(normalized)) {
-          console.warn(`[Commands] Дубликат хоткея: ${normalized} для "${cmd.label}". Повторная регистрация пропущена.`);
+        const existing = shortcutMap.get(normalized);
+        if (existing) {
+          if (existing !== cmd) {
+            console.warn(`[Commands] Дубликат хоткея: ${normalized} для "${cmd.label}" (конфликт с "${existing.label}"). Повторная регистрация пропущена.`);
+          }
           continue;
         }
         shortcutMap.set(normalized, cmd);

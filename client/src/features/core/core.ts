@@ -232,6 +232,9 @@ export class Core {
 }
 
 export const core = new Core();
+if (typeof globalThis !== "undefined") {
+  (globalThis as any).core = core;
+}
 if (typeof window !== "undefined") {
   (window as any).core = core;
 }

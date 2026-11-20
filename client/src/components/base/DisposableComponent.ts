@@ -1,4 +1,3 @@
-import { core } from "@features/core/core";
 import { store as fallbackStore, type DeskEvents } from "@features/core/store";
 
 export abstract class DisposableComponent extends HTMLElement {
@@ -9,7 +8,9 @@ export abstract class DisposableComponent extends HTMLElement {
     event: K,
     handler: (payload: DeskEvents[K]) => void,
   ): () => void {
-    const activeStore = core?.store ?? fallbackStore;
+    const activeStore =
+      (typeof globalThis !== "undefined" && (globalThis as any).core?.store) ??
+      fallbackStore;
     const unsubscribe = activeStore.on(event, handler);
     this.disposables.push(unsubscribe);
     return unsubscribe;

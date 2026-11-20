@@ -18,7 +18,7 @@ export default class VTextEditClone extends VTextEdit {
     this.node.setLineOfParentsTitle();
 
     const title =
-      this.node.clones.sourceNode?.title ?? this.node.title ?? "";
+      this.node.clones.sourceNode?.title || this.node.title || "$$$$$$";
     if (title !== undefined && title !== null) {
       const str = escapeHtml(title).replace(/\n/g, "<br>");
       if (this.titleEl.innerHTML.replace(/<br\s*\/?>/gi, "<br>") !== str) {
