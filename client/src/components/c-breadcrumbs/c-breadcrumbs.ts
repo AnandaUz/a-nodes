@@ -3,6 +3,8 @@ import styleContent from "./c-breadcrumbs.scss?inline";
 import { breadcrumbsService } from "@/features/breadcrumbs/breadcrumbsService";
 import type { BreadcrumbItem } from "@/features/core/interfaces";
 import { router } from "@/router";
+import { escapeHtml } from "@/features/core/escapeHtml";
+import { DisposableComponent } from "@/components/base/DisposableComponent";
 
 const template = document.createElement("template");
 template.innerHTML = `<style>${styleContent}</style>${htmlContent}`;
@@ -15,9 +17,8 @@ const SEPARATOR_SVG = `
   </span>
 `;
 
-export class CBreadcrumbs extends HTMLElement {
+export class CBreadcrumbs extends DisposableComponent {
   private isInitialized = false;
-  private unsubscribe?: (() => void) | undefined;
   private listEl: HTMLElement | null = null;
 
   constructor() {
@@ -35,19 +36,18 @@ export class CBreadcrumbs extends HTMLElement {
       this.isInitialized = true;
     }
 
-    this.unsubscribe = breadcrumbsService.subscribe((items) => {
+    const unsub = breadcrumbsService.subscribe((items) => {
       this.renderItems(items);
     });
+    this.addDisposable(unsub);
 
-    this.shadowRoot?.addEventListener("click", this.onRootClick);
+    if (this.shadowRoot) {
+      this.listen(this.shadowRoot as unknown as EventTarget, "click", this.onRootClick);
+    }
   }
 
   disconnectedCallback(): void {
-    if (this.unsubscribe) {
-      this.unsubscribe();
-      this.unsubscribe = undefined;
-    }
-    this.shadowRoot?.removeEventListener("click", this.onRootClick);
+    super.disconnectedCallback();
   }
 
   private render(): void {
@@ -88,9 +88,9 @@ export class CBreadcrumbs extends HTMLElement {
     const htmlParts: string[] = [];
 
     parentItems.forEach((item, index) => {
-      const safeTitle = this.escapeHtml(item.title || "Без названия");
+      const safeTitle = escapeHtml(item.title || "Без названия");
       const href = this.resolveHref(item);
-      const safeHref = this.escapeHtml(href);
+      const safeHref = escapeHtml(href);
       htmlParts.push(`
         <span class="crumb-item">
           ${index > 0 ? SEPARATOR_SVG : ""}
@@ -102,14 +102,5 @@ export class CBreadcrumbs extends HTMLElement {
     htmlParts.push(SEPARATOR_SVG);
 
     this.listEl.innerHTML = htmlParts.join("");
-  }
-
-  private escapeHtml(str: string): string {
-    return str
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;")
-      .replace(/'/g, "&#039;");
   }
 }

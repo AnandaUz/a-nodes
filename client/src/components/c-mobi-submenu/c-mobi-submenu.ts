@@ -3,6 +3,7 @@ import html from "./c-mobi-submenu.html?raw";
 import Tools from "@/features/core/Tools";
 import { core } from "@/features/core/core";
 import { nodeCreationCommands } from "@/features/core/commands/nodeCommands";
+import { DisposableComponent } from "@/components/base/DisposableComponent";
 
 class Btn {
   private el: HTMLElement;
@@ -54,7 +55,7 @@ class Btn {
   }
 }
 
-export class CMobiSubmenu extends HTMLElement {
+export class CMobiSubmenu extends DisposableComponent {
   connectedCallback() {
     this.innerHTML = html;
     this.classList.add("c-mobi-submenu");
@@ -65,20 +66,24 @@ export class CMobiSubmenu extends HTMLElement {
       ".navigation-mode",
     ) as HTMLElement;
 
-    new Btn(
+    const b1 = new Btn(
       btnAddNode,
       () => {
         nodeCreationCommands[0]?.execute?.(new MouseEvent("click"));
       },
       () => {},
     );
-    new Btn(
+    this.addDisposable(() => b1.unmount());
+
+    const b2 = new Btn(
       btnSelectMode,
       () => {
         core.mode.selectMoving = !core.mode.selectMoving;
       },
       () => {},
     );
+    this.addDisposable(() => b2.unmount());
+
     const btn_navigation = new Btn(
       btnNavigationMode,
       () => {
@@ -88,7 +93,12 @@ export class CMobiSubmenu extends HTMLElement {
         core.mode.mobile_mode.navigation = false;
       },
     );
+    this.addDisposable(() => btn_navigation.unmount());
     btn_navigation.setActive();
+  }
+
+  disconnectedCallback() {
+    super.disconnectedCallback();
   }
 }
 

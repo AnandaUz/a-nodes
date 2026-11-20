@@ -157,6 +157,26 @@ export class Viewport {
     return screenToWorld(this.state, screenX, screenY);
   }
 
+  screenToWorldRect(rect: { x: number; y: number; width: number; height: number }): DOMRect {
+    const min = this.screenToWorld(rect.x, rect.y);
+    const max = this.screenToWorld(rect.x + rect.width, rect.y + rect.height);
+    const minX = Math.min(min.x, max.x);
+    const maxX = Math.max(min.x, max.x);
+    const minY = Math.min(min.y, max.y);
+    const maxY = Math.max(min.y, max.y);
+    return {
+      x: minX,
+      y: minY,
+      width: maxX - minX,
+      height: maxY - minY,
+      top: minY,
+      bottom: maxY,
+      left: minX,
+      right: maxX,
+      toJSON: () => {},
+    } as DOMRect;
+  }
+
   // ─── Pan helpers ──────────────────────────────────────────────
 
   private rafPanId: number | null = null;

@@ -30,6 +30,59 @@ export function calculateMaxLID(nodes: Iterable<LNode>, currentMax: number): num
 }
 
 /**
+ * Выделяет свободный lID в диапазоне 1..131071 с переиспользованием освобожденных ID.
+ */
+export function allocateFreeLID(nodes: Iterable<LNode>, currentMax: number): number {
+  if (currentMax < 131071) {
+    return currentMax + 1;
+  }
+  const used = new Set<number>();
+  for (const node of nodes) {
+    if (node.isLockedInOutFrame) continue;
+    if (node.lID) used.add(node.lID);
+    if (node.list?.parentLID) used.add(node.list.parentLID);
+    const frame = node.frame;
+    if (frame && Array.isArray(frame.parentsLID)) {
+      for (const pid of frame.parentsLID) {
+        if (typeof pid === "number") used.add(pid);
+      }
+    }
+    if (node.clones?.mainNodeLID) used.add(node.clones.mainNodeLID);
+  }
+
+  for (let id = 1; id <= 131071; id++) {
+    if (!used.has(id)) {
+      return id;
+    }
+  }
+  console.warn("Все 131071 LID исчерпаны!");
+  return 131071;
+}
+
+/**
+ * Единая процедура дедупликации lID с каскадным переназначением.
+ */
+export function deduplicateLIDs(
+  nodes: Iterable<LNode>,
+  nodesByLID: Map<number, LNode>,
+  reassignFn: (node: LNode, newLID: number) => void,
+  generateLIDFn: () => number,
+): void {
+  const seenLIDs = new Set<number>();
+  for (const node of nodes) {
+    if (node.isLockedInOutFrame || !node.lID) continue;
+    if (seenLIDs.has(node.lID)) {
+      const newLID = generateLIDFn();
+      reassignFn(node, newLID);
+      seenLIDs.add(newLID);
+    } else {
+      seenLIDs.add(node.lID);
+      nodesByLID.set(node.lID, node);
+    }
+  }
+}
+
+/**
  * @contract
  *   Предусловия: node существует в графе.
  *   Постусловия: каскадно переназначает lID узла, обновляет ссылки в дочерних узлах, связанных фреймах и клонах.

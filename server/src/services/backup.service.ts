@@ -42,7 +42,7 @@ export interface BackupOptions {
 }
 
 /**
- * Выполняет экспорт коллекций MongoDB в JSON и коммит в изолированный git-репозиторий внутри db_backups.
+ * Выполняет экспорт коллекций MongoDB в Extended JSON (EJSON, без потери ObjectId/Date) и коммит в изолированный git-репозиторий внутри db_backups.
  * По умолчанию запускается 1 раз в день (если сегодня уже был — пропускается).
  */
 export async function runDailyBackup(options: BackupOptions = {}): Promise<boolean> {
@@ -113,7 +113,7 @@ export async function runDailyBackup(options: BackupOptions = {}): Promise<boole
       }
 
       const outPath = path.join(backupDir, `${col.name}.json`);
-      fs.writeFileSync(outPath, JSON.stringify(docs, null, 2), 'utf-8');
+      fs.writeFileSync(outPath, mongoose.mongo.BSON.EJSON.stringify(docs, undefined, 2, { relaxed: false }), 'utf-8');
     }
 
     fs.writeFileSync(markerFile, todayStr, 'utf-8');

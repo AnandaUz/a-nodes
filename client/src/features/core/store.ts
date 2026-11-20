@@ -1,4 +1,4 @@
-import { EventEmitter } from "@base/client/features/event-emitter";
+import { EventEmitter } from "@/lib/event-emitter";
 import type { DeskSnapshot } from "./interfaces";
 import type { VNode } from "@features/nodes/VNode/VNode";
 import type { LNode } from "@/features/nodes/LNode/LNode";

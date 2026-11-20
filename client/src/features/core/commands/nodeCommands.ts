@@ -1,4 +1,5 @@
 import { core } from "@features/core/core";
+import { GRID } from "../CONST";
 import { NODE_TYPES } from "../../nodes/node-registry";
 import Tools from "../Tools";
 import type { LNode_TextEdit } from "../../nodes/LNode/LNode_TextEdit";
@@ -148,24 +149,75 @@ export const nodeActionCommands: UICommand[] = [
     label: "увеличить отступ в списке",
     description: "Сдвинуть ноду вправо в дереве списка",
     shortcuts: ["tab"],
-    when: "canvas",
+    when: "always",
     execute: (e?: any) => {
-      e?.preventDefault?.();
-      const selected = Array.from(core.selectManager.selectedNodes.values());
+      let selected = Array.from(core.selectManager.selectedNodes.values());
+      if (selected.length === 0 && core.mode.textEditing) {
+        const activeEl = document.activeElement as HTMLElement | null;
+        const nodeEl = activeEl?.closest(".el-node, .vNode") as HTMLElement | null;
+        const id = nodeEl?.dataset?.id;
+        const lid = nodeEl?.dataset?.lid ? Number(nodeEl.dataset.lid) : undefined;
+        if (id) {
+          const node = core.nodeManager?.getNodeById(id);
+          if (node) selected = [node];
+        } else if (lid !== undefined) {
+          const node = core.nodeManager?.getNodeByLID(lid);
+          if (node) selected = [node];
+        }
+      }
       if (selected.length === 0) return;
+      e?.preventDefault?.();
       beginMoveHistoryTransaction(selected);
       selected.forEach((node) => {
-        if (!node.list.parentNode) return;
-        const siblings = node.list.parentNode.list.getSortedChildren();
-        const myIdx = siblings.indexOf(node);
-        if (myIdx > 0) {
-          const prevSibling = siblings[myIdx - 1];
-          if (prevSibling) {
+        if (node.list.parentNode) {
+          const siblings = node.list.parentNode.list.getSortedChildren();
+          const myIdx = siblings.indexOf(node);
+          if (myIdx > 0) {
+            const prevSibling = siblings[myIdx - 1];
+            if (prevSibling) {
+              node.x = prevSibling.x + GRID.x;
+              node.list.setParent(
+                prevSibling,
+                prevSibling.list.children?.size ?? 0,
+              );
+              const root = node.list.mainParent || prevSibling;
+              if (root) {
+                root.list.setPositionForChildren();
+                root.vNode?.renderSVG();
+              }
+              node.save();
+            }
+          }
+        } else {
+          const nodeFrame = (node as unknown as { frame?: { isInFrame: boolean; frameNode?: unknown } }).frame?.isInFrame
+            ? (node as unknown as { frame?: { frameNode?: unknown } }).frame?.frameNode
+            : null;
+          const candidates = Array.from(core.nodeManager?.nodes || [])
+            .filter((n) => {
+              if (
+                n === node ||
+                n.list.parentNode ||
+                n.inTrash ||
+                n.hiddenBD ||
+                n.y >= node.y ||
+                Math.abs(n.x - node.x) >= GRID.x * 2
+              ) {
+                return false;
+              }
+              const nFrame = (n as unknown as { frame?: { isInFrame: boolean; frameNode?: unknown } }).frame?.isInFrame
+                ? (n as unknown as { frame?: { frameNode?: unknown } }).frame?.frameNode
+                : null;
+              return nFrame === nodeFrame;
+            })
+            .sort((a, b) => b.y - a.y);
+          const prevRoot = candidates[0];
+          if (prevRoot) {
+            node.x = prevRoot.x + GRID.x;
             node.list.setParent(
-              prevSibling,
-              prevSibling.list.children?.size ?? 0,
+              prevRoot,
+              prevRoot.list.children?.size ?? 0,
             );
-            const root = node.list.mainParent || prevSibling;
+            const root = prevRoot.list.mainParent || prevRoot;
             if (root) {
               root.list.setPositionForChildren();
               root.vNode?.renderSVG();
@@ -181,24 +233,54 @@ export const nodeActionCommands: UICommand[] = [
     label: "уменьшить отступ в списке",
     description: "Сдвинуть ноду влево в дереве списка",
     shortcuts: ["shift+tab"],
-    when: "canvas",
+    when: "always",
     execute: (e?: any) => {
-      e?.preventDefault?.();
-      const selected = Array.from(core.selectManager.selectedNodes.values());
+      let selected = Array.from(core.selectManager.selectedNodes.values());
+      if (selected.length === 0 && core.mode.textEditing) {
+        const activeEl = document.activeElement as HTMLElement | null;
+        const nodeEl = activeEl?.closest(".el-node, .vNode") as HTMLElement | null;
+        const id = nodeEl?.dataset?.id;
+        const lid = nodeEl?.dataset?.lid ? Number(nodeEl.dataset.lid) : undefined;
+        if (id) {
+          const node = core.nodeManager?.getNodeById(id);
+          if (node) selected = [node];
+        } else if (lid !== undefined) {
+          const node = core.nodeManager?.getNodeByLID(lid);
+          if (node) selected = [node];
+        }
+      }
       if (selected.length === 0) return;
+      e?.preventDefault?.();
       beginMoveHistoryTransaction(selected);
       selected.forEach((node) => {
         const parent = node.list.parentNode;
-        if (!parent || !parent.list.parentNode) return;
-        const grandParent = parent.list.parentNode;
-        const parentIdx = grandParent.list.getSortedChildren().indexOf(parent);
-        node.list.setParent(grandParent, parentIdx + 1);
-        const root = node.list.mainParent || grandParent;
-        if (root) {
-          root.list.setPositionForChildren();
-          root.vNode?.renderSVG();
+        if (!parent) return;
+        if (parent.list.parentNode) {
+          const grandParent = parent.list.parentNode;
+          const parentIdx = grandParent.list.getSortedChildren().indexOf(parent);
+          node.x = parent.x;
+          node.list.setParent(grandParent, parentIdx + 1);
+          const root = node.list.mainParent || grandParent;
+          if (root) {
+            root.list.setPositionForChildren();
+            root.vNode?.renderSVG();
+          }
+          node.save();
+        } else {
+          const oldRoot = node.list.mainParent || parent;
+          node.list.clearParent();
+          const targetY = (parent.y ?? 0) + (parent.vNode?.height || 25);
+          node.moveTo({ x: parent.x, y: Math.max(node.y ?? 0, targetY) });
+          if (oldRoot) {
+            oldRoot.list.setPositionForChildren();
+            oldRoot.vNode?.renderSVG();
+          }
+          if (node.list.children?.size) {
+            node.list.setPositionForChildren();
+            node.vNode?.renderSVG();
+          }
+          node.save();
         }
-        node.save();
       });
       commitMoveHistoryTransaction(selected);
     },

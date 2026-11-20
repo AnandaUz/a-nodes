@@ -28,7 +28,6 @@
       "@assets/*": ["./src/assets/*"],
       "@styles/*": ["./src/styles/*"],
       "@shared/*": ["../shared/*"],
-      "@base/*": ["../_base/*"],
       "@features/*": ["./src/features/*"],
       "@services/*": ["./src/services/*"]
     }

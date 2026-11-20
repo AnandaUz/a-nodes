@@ -8,18 +8,7 @@ export function reInitAllNodes(manager: NodeManager): void {
   core.nodeRenderer.renderAll();
   core.desk.connectNodesEl();
 
-  const checkLID = new Set<number>();
-  manager.nodes.forEach((node) => {
-    if (node.isLockedInOutFrame) return;
-    if (!node.lID) return;
-    if (!checkLID.has(node.lID)) {
-      checkLID.add(node.lID);
-    } else {
-      console.log("дубль LID", node.title);
-      manager.reassignNodeLID(node, manager.generateLID());
-      node.save();
-    }
-  });
+  manager.deduplicateLIDs();
 
   manager.nodes.forEach((node) => {
     node.repeatMode.refreshIndicator();

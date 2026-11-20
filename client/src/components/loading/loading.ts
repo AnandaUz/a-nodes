@@ -1,7 +1,9 @@
 import html from "./loading.html?raw";
 import "./loading.scss";
 
-export class CLoading extends HTMLElement {
+import { DisposableComponent } from "@/components/base/DisposableComponent";
+
+export class CLoading extends DisposableComponent {
   private canvas!: HTMLCanvasElement;
   private ctx!: CanvasRenderingContext2D;
   private animId: number | null = null;
@@ -119,6 +121,7 @@ export class CLoading extends HTMLElement {
   }
   disconnectedCallback() {
     this.stop();
+    super.disconnectedCallback();
   }
 }
 

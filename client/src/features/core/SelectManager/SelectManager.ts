@@ -107,12 +107,7 @@ export class SelectManager {
         core.mode.wasMoving = false;
         return;
       }
-      const realRect = {
-        x: (rect.x - core.desk.viewport.state.x) / core.mode.scale,
-        y: (rect.y - core.desk.viewport.state.y) / core.mode.scale,
-        width: rect.width / core.mode.scale,
-        height: rect.height / core.mode.scale,
-      } as DOMRect;
+      const realRect = core.desk.viewport.screenToWorldRect(rect);
 
       if (!core.mode.selectMoving && !pointerEvent.ctrlKey && !pointerEvent.metaKey) {
         this.clearSelection();

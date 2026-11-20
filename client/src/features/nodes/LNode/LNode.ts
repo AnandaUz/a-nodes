@@ -60,6 +60,17 @@ export class LNode implements ILNode {
     this.list?.invalidateRectCache();
   }
 
+  setRawX(v: number): void {
+    this._x = v;
+  }
+  setRawY(v: number): void {
+    this._y = v;
+  }
+  setRawCoord(x: number, y: number): void {
+    this._x = x;
+    this._y = y;
+  }
+
   exData?: IExData | undefined;
 
   private _lID?: number | undefined;

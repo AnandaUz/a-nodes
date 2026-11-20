@@ -1,0 +1,89 @@
+import { z } from "zod";
+
+export const objectIdSchema = z
+  .string()
+  .regex(/^[0-9a-fA-F]{24}$/, "Некорректный ObjectId");
+
+export const finiteNumberSchema = z
+  .number()
+  .refine(Number.isFinite, "Число должно быть конечным");
+
+export const coordinateSchema = z
+  .union([
+    z.null(),
+    z.number().refine(Number.isFinite, "Координата должна быть конечным числом").transform((val) => Math.round(val)),
+  ]);
+
+export const saveNodeItemSchema = z.object({
+  _id: z.string().refine((val) => /^[0-9a-fA-F]{24}$/.test(val), "Некорректный _id").optional(),
+  pI: z.union([objectIdSchema, z.literal("root"), z.null()]).optional(),
+  pageId: z.union([objectIdSchema, z.literal("root"), z.null()]).optional(),
+  inTrash: z.boolean().nullable().optional(),
+  lU: z.union([z.string(), z.date(), z.null()]).optional(),
+  T: z.number().int().min(0).max(20).nullable().optional(),
+  type: z.number().int().min(0).max(20).nullable().optional(),
+  x: coordinateSchema.optional(),
+  y: coordinateSchema.optional(),
+  t: z.string().max(200000).nullable().optional(),
+  title: z.string().max(200000).nullable().optional(),
+  ok: z.boolean().nullable().optional(),
+  L: z.number().int().refine(Number.isFinite).nullable().optional(),
+  s: z.number().int().refine(Number.isFinite).nullable().optional(),
+  A: z.number().int().refine(Number.isFinite).nullable().optional(),
+  P: z.number().int().refine(Number.isFinite).nullable().optional(),
+  D: z.number().int().refine(Number.isFinite).nullable().optional(),
+  out: z.array(z.any()).nullable().optional(),
+  c: z.union([objectIdSchema, z.null()]).optional(),
+  exData: z.record(z.string(), z.any()).nullable().optional(),
+  f: finiteNumberSchema.nullable().optional(),
+  i: finiteNumberSchema.nullable().optional(),
+  o: z.boolean().nullable().optional(),
+  w: finiteNumberSchema.nullable().optional(),
+  h: finiteNumberSchema.nullable().optional(),
+}).passthrough();
+
+export const saveNodesDtoSchema = z.object({
+  nodes: z
+    .array(saveNodeItemSchema)
+    .min(1, "Массив нод не может быть пустым")
+    .max(2000, "Превышен максимальный лимит батча нод (2000)"),
+});
+
+export const updateSettingsDtoSchema = z.object({
+  settings: z.object({
+    homeId: objectIdSchema.optional(),
+    theme: z.string().max(50).optional(),
+  }).passthrough(),
+});
+
+export const registerUserDtoSchema = z.object({
+  name: z.string().trim().min(2, "Имя должно содержать минимум 2 символа").max(100, "Имя слишком длинное"),
+});
+
+export const quickAddNodeDtoSchema = z.union([
+  z.string().trim().min(1, "Текст ноды не может быть пустым"),
+  z.object({
+    text: z.string().optional(),
+    t: z.string().optional(),
+    title: z.string().optional(),
+    parentTitle: z.string().trim().optional(),
+    pI: z.union([objectIdSchema, z.literal("root")]).optional(),
+    pageId: z.union([objectIdSchema, z.literal("root")]).optional(),
+    parentLID: z.number().int().refine(Number.isFinite).optional(),
+    tab: z.number().int().min(0).max(7).optional(),
+    index: z.number().int().min(0).optional(),
+    s: z.number().int().refine(Number.isFinite).optional(),
+    UI: objectIdSchema.optional(),
+    userId: objectIdSchema.optional(),
+  }).refine((data) => {
+    const raw = (data.text || data.t || data.title || "").trim();
+    return raw.length > 0;
+  }, "Текст ноды не может быть пустым"),
+]);
+
+export const deleteNodesDtoSchema = z.object({
+  ids: z
+    .array(objectIdSchema)
+    .min(1, "Список id не может быть пустым")
+    .max(1000, "Превышен лимит на удаление нод"),
+});

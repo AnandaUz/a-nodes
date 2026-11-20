@@ -2,21 +2,19 @@ import { getUser } from "@/services/auth.service";
 import "./c-user-menu.scss";
 import Tools from "@/features/core/Tools";
 import { escapeHtml } from "@/features/core/escapeHtml";
-class CUserMenu extends HTMLElement {
+import { DisposableComponent } from "@/components/base/DisposableComponent";
+
+class CUserMenu extends DisposableComponent {
   private isInitialized = false;
-  private abortController: AbortController | null = null;
 
   disconnectedCallback() {
-    this.abortController?.abort();
-    this.abortController = null;
+    super.disconnectedCallback();
     this.isInitialized = false;
   }
 
   connectedCallback() {
     if (this.isInitialized) return;
     this.isInitialized = true;
-    this.abortController = new AbortController();
-    const signal = this.abortController.signal;
 
     const user = getUser();
     const content = this.innerHTML;
@@ -46,45 +44,41 @@ class CUserMenu extends HTMLElement {
 
     if (wrap && avatar) {
       // клик строго на аватарке — переключает меню
-      avatar.addEventListener("click", function (e) {
+      this.listen(avatar, "click", (e) => {
         Tools.stopEvent(e);
         wrap.classList.toggle("open");
       });
 
-      dropdown?.addEventListener("click", function (e) {
-        const target = e.target as HTMLElement;
-        if (target.closest("a")) {
+      if (dropdown) {
+        this.listen(dropdown, "click", (e) => {
+          const target = e.target as HTMLElement;
+          if (target.closest("a")) {
+            wrap.classList.remove("open");
+          }
+        });
+      }
+
+      const logoutBtn = this.querySelector("#logout-btn");
+      if (logoutBtn) {
+        this.listen(logoutBtn, "click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          wrap.classList.remove("open");
+          import("@/services/auth.service").then(({ logout }) => logout());
+        });
+      }
+
+      // клик в любом другом месте — закрывает меню
+      this.listen(document, "click", (e) => {
+        if (!wrap.contains(e.target as Node)) {
           wrap.classList.remove("open");
         }
       });
 
-      const logoutBtn = this.querySelector("#logout-btn");
-      logoutBtn?.addEventListener("click", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        wrap.classList.remove("open");
-        import("@/services/auth.service").then(({ logout }) => logout());
-      });
-
-      // клик в любом другом месте — закрывает меню
-      document.addEventListener(
-        "click",
-        function (e) {
-          if (!wrap.contains(e.target as Node)) {
-            wrap.classList.remove("open");
-          }
-        },
-        { signal },
-      );
-
       // ESC тоже закрывает
-      document.addEventListener(
-        "keydown",
-        function (e) {
-          if (e.key === "Escape") wrap.classList.remove("open");
-        },
-        { signal },
-      );
+      this.listen(document, "keydown", (e) => {
+        if (e.key === "Escape") wrap.classList.remove("open");
+      });
     }
   }
 }

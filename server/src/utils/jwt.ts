@@ -17,10 +17,12 @@ export interface TokenPayload {
   email?: string | undefined;
   name?: string | undefined;
   picture?: string | undefined;
+  iat?: number;
+  exp?: number;
 }
 
 export const generateToken = (payload: TokenPayload): string => {
-  return jwt.sign(payload, JWT_SECRET, { expiresIn: '14d' });
+  return jwt.sign(payload, JWT_SECRET, { expiresIn: '1h' });
 };
 
 export const generateRefreshToken = (payload: TokenPayload): string => {

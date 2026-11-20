@@ -47,6 +47,7 @@ export class TransformMove {
     window.addEventListener("pointermove", this.onPointerMove);
     window.addEventListener("pointerup", this.onPointerUp);
     window.addEventListener("pointercancel", this.onPointerUp);
+    window.addEventListener("keydown", this.onKeyDown, true);
     core.mode.selectMoving = true;
 
     if (e) {
@@ -54,6 +55,13 @@ export class TransformMove {
       this.applyMove(e);
     }
   }
+
+  private onKeyDown = (e: KeyboardEvent) => {
+    if (!this.active || e.key !== "Escape") return;
+    e.preventDefault();
+    e.stopPropagation();
+    this.cancel();
+  };
 
   private onPointerMove = (e: PointerEvent) => {
     if (!this.active) return;
@@ -155,6 +163,7 @@ export class TransformMove {
     window.removeEventListener("pointermove", this.onPointerMove);
     window.removeEventListener("pointerup", this.onPointerUp);
     window.removeEventListener("pointercancel", this.onPointerUp);
+    window.removeEventListener("keydown", this.onKeyDown, true);
 
     if (movedList.length > 0) {
       core.store.emit(EVENTS.node.selectedMoved, movedList);
@@ -223,5 +232,6 @@ export class TransformMove {
     window.removeEventListener("pointermove", this.onPointerMove);
     window.removeEventListener("pointerup", this.onPointerUp);
     window.removeEventListener("pointercancel", this.onPointerUp);
+    window.removeEventListener("keydown", this.onKeyDown, true);
   }
 }

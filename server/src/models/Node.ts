@@ -93,6 +93,8 @@ nodeSchema.index({ pI: 1, o: 1 });
 nodeSchema.index({ T: 1, pI: 1 });
 nodeSchema.index({ "exData.url": 1 }, { sparse: true });
 nodeSchema.index({ UI: 1 }, { sparse: true });
+nodeSchema.index({ T: 1, UI: 1 });
+nodeSchema.index({ _id: 1, T: 1, UI: 1 });
 nodeSchema.index({ c: 1 }, { sparse: true });
 
 export const Node: Model<INodeDocument> =

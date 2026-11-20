@@ -45,13 +45,13 @@ export function getRefreshToken(): string | null {
   );
 }
 
-export function removeTokens(): void {
+export async function removeTokens(): Promise<void> {
   localStorage.removeItem(STORAGE_KEYS.AUTH_TOKEN);
   localStorage.removeItem(STORAGE_KEYS.AUTH_REFRESH_TOKEN);
   localStorage.removeItem(LEGACY_STORAGE_KEYS.AUTH_TOKEN);
   localStorage.removeItem(LEGACY_STORAGE_KEYS.AUTH_REFRESH_TOKEN);
   clearUsersCache();
-  void clearAllAppData();
+  await clearAllAppData();
 }
 
 // --- авторизация ---
@@ -107,7 +107,7 @@ export async function refreshAccessToken(): Promise<string | null> {
 
       if (!response.ok) {
         if (response.status === 401 || response.status === 403) {
-          removeTokens();
+          await removeTokens();
           if (typeof window !== "undefined") {
             window.dispatchEvent(new CustomEvent("auth:logout"));
           }

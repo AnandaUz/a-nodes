@@ -3,9 +3,10 @@ import { core } from "@/features/core/core";
 export default class GElement {
   element: SVGElement;
 
-  constructor() {
+  constructor(targetLayer?: SVGElement) {
     this.element = this.createElement();
-    core.desk.svgLayer.svg.appendChild(this.element);
+    const parent = targetLayer ?? core.desk?.svgLayer?.svg;
+    parent?.appendChild(this.element);
   }
   createElement(): SVGElement {
     return document.createElementNS(

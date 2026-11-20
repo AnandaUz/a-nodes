@@ -48,6 +48,11 @@ export default class SelectionRect {
     window.addEventListener("pointermove", this.onPointerMove);
     window.addEventListener("pointerup", this.onPointerUp);
     window.addEventListener("pointercancel", this.onPointerCancel);
+    window.addEventListener("keydown", this.onKeyDown, true);
+  };
+
+  private onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === "Escape") this.onPointerCancel();
   };
 
   private onPointerMove = (e: PointerEvent) => {
@@ -56,6 +61,7 @@ export default class SelectionRect {
       window.removeEventListener("pointermove", this.onPointerMove);
       window.removeEventListener("pointerup", this.onPointerUp);
       window.removeEventListener("pointercancel", this.onPointerCancel);
+    window.removeEventListener("keydown", this.onKeyDown, true);
       return;
     }
     this.update(e.clientX, e.clientY);
@@ -66,6 +72,7 @@ export default class SelectionRect {
     window.removeEventListener("pointermove", this.onPointerMove);
     window.removeEventListener("pointerup", this.onPointerUp);
     window.removeEventListener("pointercancel", this.onPointerCancel);
+    window.removeEventListener("keydown", this.onKeyDown, true);
   };
 
   private onPointerUp = (e: PointerEvent) => {
@@ -74,6 +81,7 @@ export default class SelectionRect {
     window.removeEventListener("pointermove", this.onPointerMove);
     window.removeEventListener("pointerup", this.onPointerUp);
     window.removeEventListener("pointercancel", this.onPointerCancel);
+    window.removeEventListener("keydown", this.onKeyDown, true);
 
     if (
       core.mode.isPinching ||
@@ -110,5 +118,6 @@ export default class SelectionRect {
     window.removeEventListener("pointermove", this.onPointerMove);
     window.removeEventListener("pointerup", this.onPointerUp);
     window.removeEventListener("pointercancel", this.onPointerCancel);
+    window.removeEventListener("keydown", this.onKeyDown, true);
   }
 }

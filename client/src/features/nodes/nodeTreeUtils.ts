@@ -41,6 +41,18 @@ export function gatherSubtree(
   return result;
 }
 
+export function syncNodeDOMVisibility(node: LNode): void {
+  if (node.hidden || node.inTrash) {
+    node.vNode?.hide();
+  } else {
+    if (!node.vNode && core.nodeRenderer) {
+      core.nodeRenderer.createVNode(node);
+    } else {
+      node.vNode?.show();
+    }
+  }
+}
+
 export function applyTreeVisibility(parent: LNode): void {
   if (!parent.list.children?.size) return;
   const list = parent.list;
@@ -56,15 +68,7 @@ export function applyTreeVisibility(parent: LNode): void {
         child.hidden = false;
       }
     }
-    if (child.hidden) {
-      child.vNode?.hide();
-    } else {
-      if (!child.vNode && core.nodeRenderer) {
-        core.nodeRenderer.createVNode(child);
-      } else {
-        child.vNode?.show();
-      }
-    }
+    syncNodeDOMVisibility(child);
     applyTreeVisibility(child);
   });
 }

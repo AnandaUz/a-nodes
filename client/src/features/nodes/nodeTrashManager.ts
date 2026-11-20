@@ -5,6 +5,7 @@ import type { LNode } from "./LNode/LNode";
 import type { LNode_TextEdit } from "./LNode/LNode_TextEdit";
 import type { Command } from "../core/interfaces";
 import type { NodeManager } from "./NodeManager";
+import { syncNodeDOMVisibility } from "./nodeTreeUtils";
 
 /**
  * @contract
@@ -95,12 +96,7 @@ export function restoreNodeFromTrash(
     node.hiddenBD = false;
   }
   node.hidden = false;
-
-  if (!node.vNode && core.nodeRenderer) {
-    core.nodeRenderer.createVNode(node);
-  } else {
-    node.vNode?.show();
-  }
+  syncNodeDOMVisibility(node);
 
   if (node.list?.parentLID) {
     const parentNode = manager.getNodeByLID(node.list.parentLID);

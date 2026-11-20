@@ -27,7 +27,12 @@ import {
   hardDeleteNode,
 } from "./nodeTrashManager";
 import { syncCurrentPageOutData } from "./nodeOutSync";
-import { calculateMaxLID, reassignNodeLID } from "./nodeLIDManager";
+import {
+  calculateMaxLID,
+  reassignNodeLID,
+  allocateFreeLID,
+  deduplicateLIDs,
+} from "./nodeLIDManager";
 import { DropSlotService } from "./DropSlotService";
 
 export class NodeManager {
@@ -425,11 +430,20 @@ export class NodeManager {
 
   generateLID(): number {
     this.getMaxLID();
-    if (this.maxLID >= 131071) {
-      console.warn("Max LID reached (131071)");
-      return 131071;
+    const nextLID = allocateFreeLID(this.nodes, this.maxLID);
+    if (nextLID > this.maxLID && nextLID <= 131071) {
+      this.maxLID = nextLID;
     }
-    return ++this.maxLID;
+    return nextLID;
+  }
+
+  deduplicateLIDs(): void {
+    deduplicateLIDs(
+      this.nodes,
+      this.nodesByLID,
+      (node, newLID) => this.reassignNodeLID(node, newLID),
+      () => this.generateLID(),
+    );
   }
 
   ensureLID(node: LNode): number {

@@ -189,7 +189,3 @@ export class CTriToggle extends HTMLElement {
     });
   }
 }
-
-if (!customElements.get("c-tri-toggle")) {
-  customElements.define("c-tri-toggle", CTriToggle);
-}

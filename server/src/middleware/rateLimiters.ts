@@ -21,5 +21,6 @@ export const apiLimiter = rateLimit({
   max: 300,
   standardHeaders: true,
   legacyHeaders: false,
+  skip: (req) => req.path.endsWith("/events"),
   message: { error: "Слишком много запросов, попробуйте позже" },
 });

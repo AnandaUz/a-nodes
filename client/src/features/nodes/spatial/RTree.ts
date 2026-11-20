@@ -81,6 +81,75 @@ export class RTree<T> {
     this.root = this.createNode(true, 1);
   }
 
+  load(entries: RTreeLeafEntry<T>[]): void {
+    if (entries.length === 0) {
+      this.clear();
+      return;
+    }
+    if (entries.length <= this.maxEntries) {
+      const leaf = this.createNode(true, 1);
+      leaf.children = entries.slice();
+      updateNodeBBox(leaf);
+      this.root = leaf;
+      return;
+    }
+
+    // STR (Sort-Tile-Recursive) bulk load
+    let currentLevel: RTreeNode<T>[] = this.buildSTRLevel(entries, true, 1);
+    let currentHeight = 2;
+    while (currentLevel.length > 1) {
+      currentLevel = this.buildSTRLevel(currentLevel, false, currentHeight);
+      currentHeight++;
+    }
+    this.root = currentLevel[0]!;
+  }
+
+  private buildSTRLevel<E extends BBox>(
+    items: E[],
+    isLeaf: boolean,
+    height: number,
+  ): RTreeNode<T>[] {
+    const n = items.length;
+    const m = this.maxEntries;
+    if (n <= m) {
+      const node = this.createNode(isLeaf, height);
+      node.children = items as any;
+      updateNodeBBox(node);
+      return [node];
+    }
+
+    const numNodes = Math.ceil(n / m);
+    const numSlices = Math.ceil(Math.sqrt(numNodes));
+    const sliceSize = Math.ceil(numNodes / numSlices) * m;
+
+    const sortedItems = items.slice().sort((a, b) => {
+      const ca = (a.minX + a.maxX) * 0.5;
+      const cb = (b.minX + b.maxX) * 0.5;
+      return ca - cb;
+    });
+
+    const resultNodes: RTreeNode<T>[] = [];
+
+    for (let i = 0; i < n; i += sliceSize) {
+      const slice = sortedItems.slice(i, Math.min(i + sliceSize, n));
+      slice.sort((a, b) => {
+        const ca = (a.minY + a.maxY) * 0.5;
+        const cb = (b.minY + b.maxY) * 0.5;
+        return ca - cb;
+      });
+
+      for (let j = 0; j < slice.length; j += m) {
+        const chunk = slice.slice(j, Math.min(j + m, slice.length));
+        const node = this.createNode(isLeaf, height);
+        node.children = chunk as any;
+        updateNodeBBox(node);
+        resultNodes.push(node);
+      }
+    }
+
+    return resultNodes;
+  }
+
   private createNode(leaf: boolean, height: number): RTreeNode<T> {
     return {
       children: [],
@@ -289,10 +358,10 @@ export class RTree<T> {
               }
             }
 
-            const firstChild = this.root.children[0];
-            if (this.root.children.length === 1 && !this.root.leaf && firstChild) {
-              this.root = firstChild as RTreeNode<T>;
-            } else if (this.root.children.length === 0) {
+            while (!this.root.leaf && this.root.children.length === 1) {
+              this.root = this.root.children[0] as RTreeNode<T>;
+            }
+            if (this.root.children.length === 0) {
               this.root = this.createNode(true, 1);
             }
             return true;

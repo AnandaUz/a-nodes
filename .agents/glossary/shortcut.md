@@ -12,7 +12,7 @@
 ### Code References
 
 - **Logic**:
-  - `features/core/comands.ts` — Слушатель клавиатуры (`window.onKeyDown`), нормализация клавиш, фильтрация контекста `when` и диспетчеризация команд.
+  - `features/core/commands.ts` — Слушатель клавиатуры (`window.onKeyDown`), нормализация клавиш, фильтрация контекста `when` и диспетчеризация команд.
   - `features/core/commands/editorCommands.ts` — Команды редактора (история undo/redo, создание новой ноды по Enter `when: "editing"`).
   - `features/core/commands/transformCommands.ts` — Трансформации (сдвиг по Tab / Shift+Tab `when: "always"`, переключение фрейма/скрытия).
   - `features/core/commands/nodeCommands.ts` — Создание (`1`, `2`) и управление узлами (`delete`, `x`, `escape`).

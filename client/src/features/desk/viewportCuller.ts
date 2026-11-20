@@ -61,16 +61,32 @@ export class ViewportCuller {
       core.nodeManager.searchInRect(visibleRect, false),
     );
 
-    // Если ребенок виден, гарантируем видимость его родительского дерева/фрейма (для фонов и линий elSVG)
+    // Если ребенок виден, гарантируем видимость всей цепочки предков до корневого узла списка (для фонов elSVG и линий)
     const rootsToKeep = new Set<LNode>();
     for (const node of visibleNodes) {
-      const mainP = node.list?.mainParent;
-      if (mainP) {
-        rootsToKeep.add(mainP);
+      let curr: LNode | null = node;
+      while (curr) {
+        rootsToKeep.add(curr);
+        curr = curr.list?.parentNode ?? null;
       }
     }
     for (const root of rootsToKeep) {
       visibleNodes.add(root);
+    }
+
+    // Защищаем корневые узлы всех списков, чья геометрия (cachedRect) пересекает видимую область (для фонов elSVG)
+    for (const node of core.nodeManager.nodes) {
+      if (node.list?.children?.size && !node.list.parentNode && !node.hidden && !node.inTrash) {
+        const rect = node.list._cachedRect ?? node.getNodeRect();
+        if (
+          rect.x < visibleRect.x + visibleRect.width &&
+          rect.x + rect.width > visibleRect.x &&
+          rect.y < visibleRect.y + visibleRect.height &&
+          rect.y + rect.height > visibleRect.y
+        ) {
+          visibleNodes.add(node);
+        }
+      }
     }
 
     const keepRect = this.getVisibleWorldRect(this.hysteresisMargin);

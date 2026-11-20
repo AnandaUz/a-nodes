@@ -15,7 +15,7 @@
   - `nodes/LNode/LNode_TextEdit.ts` — Модель текстового узла (`turnOn_EditTitleMode`, `turnOff_EditTitleMode`, `setTitleText`, `onInput`).
   - `nodes/LNode/LNode.ts` — Базовый класс (композиция `list`, `frame`, `clones`, `repeatMode`).
   - `nodes/node-registry.ts` — Регистрация типа (`NODE_TYPES.TEXT_EDIT.id = 1`).
-  - `core/comands.ts` — Горячие клавиши (создание по Enter, редактирование по клику).
+  - `core/commands.ts` — Горячие клавиши (создание по Enter, редактирование по клику).
 - **View / CSS**:
   - `nodes/VNode/VTextEdit.ts` — Представление узла (`titleEl`, кнопки управления списком, caret positioning).
   - `nodes/VNode/VNode.ts` — Базовое представление узла DOM.
@@ -27,7 +27,7 @@
 
 ### Lifecycle
 
-1. **Создание**: Клик по холсту / нажатие Enter (`comands.ts` -> `NodeManager.createNode` / `createNextNodeAfter`) создает `LNode_TextEdit` (`type: 1`).
+1. **Создание**: Клик по холсту / нажатие Enter (`commands.ts` -> `NodeManager.createNode` / `createNextNodeAfter`) создает `LNode_TextEdit` (`type: 1`).
 2. **Инициализация View**: `core.nodeRenderer.createVNode()` связывает логический узел с `VTextEdit`, настраивая DOM-слушатели.
 3. **Редактирование**: `turnOn_EditTitleMode()` переводит `titleEl` в `contentEditable = true`. Ввод вызывает `setTitleText()` и синхронизацию с клонами.
 4. **Завершение и сохранение**: `turnOff_EditTitleMode()` удаляет пустой узел либо сохраняет данные через `save()`.

@@ -1,4 +1,4 @@
-import { Router } from "@base/client/features/router/router";
+import { Router } from "@/lib/router/router";
 import { getToken, getUser } from "@/services/auth.service";
 import { authGuard } from "@/services/auth.guard";
 import api from "@/features/core/api";
@@ -6,9 +6,13 @@ import { breadcrumbsService } from "@/features/breadcrumbs/breadcrumbsService";
 import { renderHeader } from "@/components/header";
 
 export class AppRouter extends Router {
+  private renderGeneration = 0;
+
   override async render(): Promise<void> {
+    const generation = ++this.renderGeneration;
     authGuard();
     await super.render();
+    if (this.renderGeneration !== generation) return;
     renderHeader();
     const path = window.location.pathname;
     if (path === "/" || path === "/welcome" || path === "/register") {

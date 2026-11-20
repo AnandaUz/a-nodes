@@ -1,4 +1,5 @@
 import { core, EVENTS } from "@/features/core/core";
+import { DisposableComponent } from "@/components/base/DisposableComponent";
 import html from "./c-nodes-menu.html?raw";
 import "./c-nodes-menu.scss";
 import "@/components/c-tri-toggle";
@@ -10,8 +11,7 @@ import { UrlSection } from "./UrlSection";
 import { RepeatSection } from "./RepeatSection";
 import type { OptionsBlock } from "./MenuControls";
 
-export class CNodesMenu extends HTMLElement {
-  private unsubscribes: (() => void)[] = [];
+export class CNodesMenu extends DisposableComponent {
   private styleSection?: StyleSection;
   private frameIoSection?: FrameIoSection;
   private pageOutSection?: PageOutSection;
@@ -28,9 +28,9 @@ export class CNodesMenu extends HTMLElement {
   }
 
   connectedCallback() {
-    this.addEventListener("pointerdown", (e) => e.stopPropagation());
-    this.addEventListener("pointerup", (e) => e.stopPropagation());
-    this.addEventListener("click", (e) => e.stopPropagation());
+    this.listen(this, "pointerdown", (e) => e.stopPropagation());
+    this.listen(this, "pointerup", (e) => e.stopPropagation());
+    this.listen(this, "click", (e) => e.stopPropagation());
     this.innerHTML = html;
 
     this.styleSection = new StyleSection(this);
@@ -39,33 +39,31 @@ export class CNodesMenu extends HTMLElement {
     this.urlSection = new UrlSection(this);
     this.repeatSection = new RepeatSection(this);
 
-    this.unsubscribes.push(
-      core.store.on(EVENTS.node.selected, (node) => {
-        if (core.mode.selectedVNodeCount === 0) return;
+    this.onStore(EVENTS.node.selected, (node) => {
+      if (core.mode.selectedVNodeCount === 0) return;
+      this.styleSection?.render();
+      this.frameIoSection?.render(node);
+      this.pageOutSection?.render(node);
+      this.urlSection?.render();
+      this.repeatSection?.render();
+    });
+    this.onStore(EVENTS.node.unselected, (_node) => {
+      if (core.mode.selectedVNodeCount > 0) {
+        const remainingNode =
+          core.selectManager?.selectedNodes.values().next().value;
         this.styleSection?.render();
-        this.frameIoSection?.render(node);
-        this.pageOutSection?.render(node);
+        this.frameIoSection?.render(remainingNode);
+        this.pageOutSection?.render(remainingNode);
         this.urlSection?.render();
         this.repeatSection?.render();
-      }),
-      core.store.on(EVENTS.node.unselected, (_node) => {
-        if (core.mode.selectedVNodeCount > 0) {
-          const remainingNode =
-            core.selectManager?.selectedNodes.values().next().value;
-          this.styleSection?.render();
-          this.frameIoSection?.render(remainingNode);
-          this.pageOutSection?.render(remainingNode);
-          this.urlSection?.render();
-          this.repeatSection?.render();
-          return;
-        }
-        this.styleSection?.hide();
-        this.frameIoSection?.hide();
-        this.pageOutSection?.hide();
-        this.urlSection?.hide();
-        this.repeatSection?.hide();
-      }),
-    );
+        return;
+      }
+      this.styleSection?.hide();
+      this.frameIoSection?.hide();
+      this.pageOutSection?.hide();
+      this.urlSection?.hide();
+      this.repeatSection?.hide();
+    });
 
     if (core.mode.selectedVNodeCount > 0) {
       this.styleSection?.render();
@@ -77,8 +75,7 @@ export class CNodesMenu extends HTMLElement {
   }
 
   disconnectedCallback() {
-    this.unsubscribes.forEach((unsub) => unsub());
-    this.unsubscribes = [];
+    super.disconnectedCallback();
   }
 }
 

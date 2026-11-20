@@ -1,5 +1,5 @@
 import type { LNode } from "../LNode/LNode";
-import { RTree, type BBox } from "./RTree";
+import { RTree, type BBox, type RTreeLeafEntry } from "./RTree";
 
 export type { BBox };
 
@@ -97,8 +97,18 @@ export class SpatialIndex<T = LNode> {
 
   load(items: Iterable<T>): void {
     this.clear();
+    const entries: RTreeLeafEntry<T>[] = [];
     for (const item of items) {
-      this.insert(item);
+      const box = this.getBox(item);
+      this.itemBoxes.set(item, box);
+      entries.push({
+        item,
+        minX: box.minX,
+        minY: box.minY,
+        maxX: box.maxX,
+        maxY: box.maxY,
+      });
     }
+    this.rtree.load(entries);
   }
 }

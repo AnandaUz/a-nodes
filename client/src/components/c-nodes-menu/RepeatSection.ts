@@ -116,7 +116,8 @@ export class RepeatSection {
     });
 
     DAYS.forEach((day, i) => {
-      const el = document.createElement("div");
+      const el = document.createElement("button");
+      el.type = "button";
       el.textContent = day;
       el.classList.add("btn");
       this.dayBtns.push(el);
@@ -139,7 +140,8 @@ export class RepeatSection {
     });
 
     HOT_BTNS.forEach((item) => {
-      const el = document.createElement("div");
+      const el = document.createElement("button");
+      el.type = "button";
       el.textContent = item.title;
       el.classList.add("btn");
       hotBtnsBlock.appendChild(el);

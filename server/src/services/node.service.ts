@@ -10,6 +10,7 @@ import {
   patchLIDInS,
   extractFlagsFromS,
   packL,
+  unpackL,
 } from "../../../shared/types/INodeDB";
 
 export async function syncPageOutSnapshot(
@@ -62,12 +63,9 @@ export async function syncPageOutSnapshot(
   const childrenByParentLID = new Map<number, ParsedChild[]>();
   for (const n of subNodes) {
     if (n.L === undefined || n.L === null) continue;
-    const parentLID = (((n.L >>> 15) & 0x1ffff) >>> 0);
-    if (parentLID <= 0) continue;
+    const { tab, index, parentLID } = unpackL(n.L);
+    if (!parentLID || parentLID <= 0) continue;
     const nodeLID = extractLIDFromS(n.s);
-    const tab = (n.L & 0x7) >>> 0;
-    const rawIdx = (((n.L >>> 3) & 0xfff) >>> 0);
-    const index = rawIdx > 0 ? rawIdx - 1 : 0;
 
     let list = childrenByParentLID.get(parentLID);
     if (!list) {
@@ -152,97 +150,37 @@ export function isValidObjectId(id: string): boolean {
 }
 
 const PUBLIC_READONLY_PAGE_IDS = new Set(["6a38c536ddc2e09f58fe390f"]);
-const PAGE_CACHE_TTL_MS = 60_000;
 
-interface UserPagesCacheEntry {
-  expiresAt: number;
-  ownedPages: Set<string>;
+export function invalidateUserPagesCache(_userId?: string): void {
+  // В Варианте 3 in-memory кэш удален, так как все страницы имеют UI в БД
 }
 
-const userPagesCache = new Map<string, UserPagesCacheEntry>();
-
-export function invalidateUserPagesCache(userId?: string): void {
-  if (userId) {
-    userPagesCache.delete(userId);
-  } else {
-    userPagesCache.clear();
-  }
-}
-
-export async function getUserOwnedPageIds(
+export async function getUserPageIds(
   userId: string,
 ): Promise<Set<string>> {
-  const now = Date.now();
-  const cached = userPagesCache.get(userId);
-  if (cached && cached.expiresAt > now) {
-    return cached.ownedPages;
-  }
-
   const owned = new Set<string>();
   if (!isValidObjectId(userId)) return owned;
   const userObjId = new mongoose.Types.ObjectId(userId);
 
-  const [userDoc, directPages] = await Promise.all([
-    User.findById(userObjId).select("settings.homeId").lean(),
-    Node.find({ UI: userObjId }).select("_id").lean(),
-  ]);
-
-  for (const p of directPages) {
+  // Прямой индексный поиск страниц пользователя (T === 4 и UI: userId)
+  const pages = await Node.find({ T: 4, UI: userObjId }).select("_id").lean();
+  for (const p of pages) {
     owned.add(String(p._id));
   }
 
+  // Резервная проверка homeId для легаси записей
+  const userDoc = await User.findById(userObjId).select("settings.homeId").lean();
   const rawHomeId = userDoc?.settings?.homeId
     ? String(userDoc.settings.homeId)
     : null;
   if (rawHomeId && isValidObjectId(rawHomeId) && !owned.has(rawHomeId)) {
-    const homeDoc = await Node.findById(rawHomeId).select("_id UI pI").lean();
-    if (homeDoc) {
-      if (homeDoc.UI && String(homeDoc.UI) === userId) {
-        owned.add(rawHomeId);
-      } else if (
-        !homeDoc.UI &&
-        !homeDoc.pI &&
-        !PUBLIC_READONLY_PAGE_IDS.has(rawHomeId)
-      ) {
-        const claimedByOther = await User.exists({
-          _id: { $ne: userObjId },
-          "settings.homeId": rawHomeId,
-        });
-        if (!claimedByOther) {
-          owned.add(rawHomeId);
-        }
-      }
-    }
+    owned.add(rawHomeId);
   }
 
-  if (owned.size > 0) {
-    const allPages = await Node.find({ T: 4, pI: { $ne: null } })
-      .select("_id pI UI")
-      .lean();
-
-    let added = true;
-    while (added) {
-      added = false;
-      for (const p of allPages) {
-        if (p.UI && String(p.UI) !== userId) continue;
-        const pid = p.pI ? String(p.pI) : null;
-        if (pid && owned.has(pid)) {
-          const nid = String(p._id);
-          if (!owned.has(nid)) {
-            owned.add(nid);
-            added = true;
-          }
-        }
-      }
-    }
-  }
-
-  userPagesCache.set(userId, {
-    expiresAt: now + PAGE_CACHE_TTL_MS,
-    ownedPages: owned,
-  });
   return owned;
 }
+
+export const getUserOwnedPageIds = getUserPageIds;
 
 export async function canUserAccessPage(
   nodeId: string,
@@ -253,22 +191,47 @@ export async function canUserAccessPage(
   if (nodeId === "root") return true;
   if (mode === "read" && PUBLIC_READONLY_PAGE_IDS.has(nodeId)) return true;
 
-  const owned = await getUserOwnedPageIds(userId);
-  if (owned.has(nodeId)) return true;
+  if (!isValidObjectId(nodeId)) return false;
 
-  if (isValidObjectId(nodeId)) {
-    const pageDoc = await Node.findById(nodeId).select("UI pI").lean();
-    if (pageDoc) {
-      if (pageDoc.UI && String(pageDoc.UI) === userId) {
-        owned.add(nodeId);
-        return true;
+  const pageObjId = new mongoose.Types.ObjectId(nodeId);
+  const userObjId = new mongoose.Types.ObjectId(userId);
+
+  // Прямая проверка по индексу: документ существует и принадлежит пользователю
+  const pageDoc = await Node.findOne({ _id: pageObjId })
+    .select("UI T pI")
+    .lean();
+
+  if (!pageDoc) return false;
+
+  // Если UI напрямую совпадает с пользователем
+  if (pageDoc.UI && String(pageDoc.UI) === userId) {
+    return true;
+  }
+
+  // Авто-миграция/проверка родителя, если UI на дочерней странице еще не проставлен
+  if (!pageDoc.UI && pageDoc.pI && isValidObjectId(String(pageDoc.pI))) {
+    const parentAccess = await canUserAccessPage(
+      String(pageDoc.pI),
+      userId,
+      mode,
+    );
+    if (parentAccess) {
+      if (pageDoc.T === 4) {
+        await Node.updateOne({ _id: pageObjId }, { $set: { UI: userObjId } });
       }
-      if (pageDoc.pI && owned.has(String(pageDoc.pI))) {
-        owned.add(nodeId);
-        return true;
-      }
+      return true;
     }
   }
+
+  // Резервная проверка для homeId в профиле пользователя
+  const userDoc = await User.findById(userObjId).select("settings.homeId").lean();
+  if (userDoc?.settings?.homeId === nodeId) {
+    if (pageDoc.T === 4 && !pageDoc.UI) {
+      await Node.updateOne({ _id: pageObjId }, { $set: { UI: userObjId } });
+    }
+    return true;
+  }
+
   return false;
 }
 
@@ -641,16 +604,15 @@ export async function bulkSaveNodes(nodes: any[], userId?: string) {
           : existingDoc?.pI;
     const isRootNode = !effectivePageId;
 
-    if (isRootNode) {
+    if (isRootNode || effectiveType === 4) {
       setFields.UI = userObjectId;
+      delete unsetFields.UI;
       hasPageChanges = true;
     } else {
       if (existingDoc?.UI) {
         unsetFields.UI = "";
       }
-      if (effectiveType === 4) {
-        hasPageChanges = true;
-      }
+      delete setFields.UI;
     }
 
     if (setFields.c !== undefined) {
@@ -967,10 +929,8 @@ export async function createQuickNode(input: QuickAddNodeInput) {
   let maxChildIndex = -1;
   for (const n of pageNodes) {
     if (typeof n.L === "number") {
-      const pLID = (n.L >>> 15) & 0x1ffff;
+      const { parentLID: pLID, index: cIdx } = unpackL(n.L);
       if (pLID === targetParentLID) {
-        const rawIdx = (n.L >>> 3) & 0xfff;
-        const cIdx = rawIdx > 0 ? rawIdx - 1 : 0;
         if (cIdx > maxChildIndex) maxChildIndex = cIdx;
       }
     }
@@ -1017,5 +977,54 @@ export async function createQuickNode(input: QuickAddNodeInput) {
     tab: targetTab,
     index: finalIndex,
     pageId: targetPageId,
+  };
+}
+
+/**
+ * Миграция владения страниц: гарантирует наличие UI у всех T===4 страниц,
+ * наследуя его от родителя (или root), и удаляет UI у всех дочерних нод (T !== 4).
+ */
+export async function migratePagesUI(): Promise<{ updatedPagesCount: number; cleanedNodesCount: number }> {
+  // 1. Очистить UI у обычных нод (T !== 4), у которых есть pI
+  const cleanRes = await Node.updateMany(
+    { pI: { $ne: null }, T: { $ne: 4 }, UI: { $exists: true, $ne: null } },
+    { $unset: { UI: "" } }
+  );
+
+  // 2. Найти все страницы T === 4 без UI
+  const missingUiPages = await Node.find({
+    T: 4,
+    $or: [{ UI: { $exists: false } }, { UI: null }],
+  }).select("_id pI").lean();
+
+  let updatedPagesCount = 0;
+  for (const page of missingUiPages) {
+    let curr: any = page;
+    let foundUserId: any = null;
+    const visited = new Set<string>();
+
+    while (curr && curr.pI) {
+      const pidStr = String(curr.pI);
+      if (visited.has(pidStr)) break;
+      visited.add(pidStr);
+
+      const parent: any = await Node.findOne({ _id: curr.pI }).select("UI pI").lean();
+      if (!parent) break;
+      if (parent.UI) {
+        foundUserId = parent.UI;
+        break;
+      }
+      curr = parent;
+    }
+
+    if (foundUserId) {
+      await Node.updateOne({ _id: page._id }, { $set: { UI: foundUserId } });
+      updatedPagesCount++;
+    }
+  }
+
+  return {
+    updatedPagesCount,
+    cleanedNodesCount: cleanRes.modifiedCount ?? 0,
   };
 }

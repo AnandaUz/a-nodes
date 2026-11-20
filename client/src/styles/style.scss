@@ -5,6 +5,12 @@
   line-height: 1.5;
   font-weight: 400;
   --darkBlue: rgba(0, 46, 80, 0.95);
+  --z-canvas-ui: 100;
+  --z-header: 500;
+  --z-menu: 1000;
+  --z-popup: 10000;
+  --z-modal: 20000;
+  --z-toast: 30000;
 }
 
 /* montserrat-regular - latin */
@@ -198,7 +204,7 @@ header {
   top: 0;
   left: 0;
   right: 0;
-  z-index: 10000;
+  z-index: var(--z-popup, 10000);
   pointer-events: none;
 
   nav {

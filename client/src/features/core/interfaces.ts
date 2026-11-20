@@ -1,4 +1,4 @@
-import type { INodeDB } from "@shared/types/INodeDB";
+import type { INodeSnapshot } from "@shared/types/INodeDB";
 
 export interface BreadcrumbItem {
   id: string;
@@ -6,8 +6,8 @@ export interface BreadcrumbItem {
 }
 
 export interface DeskSnapshot {
-  nodes: INodeDB[];
-  pageNode: INodeDB | null;
+  nodes: INodeSnapshot[];
+  pageNode: INodeSnapshot | null;
   breadcrumbs?: BreadcrumbItem[] | undefined;
 }
 export interface Command {

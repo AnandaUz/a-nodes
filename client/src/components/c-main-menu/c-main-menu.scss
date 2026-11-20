@@ -111,7 +111,7 @@
   display: none;
   flex-direction: column;
   gap: var(--main-menu-dropdown-gap);
-  z-index: 1000;
+  z-index: var(--z-menu, 1000);
   backdrop-filter: blur(4px);
 
   &.open {
@@ -212,7 +212,7 @@
   display: none;
   flex-direction: column;
   gap: var(--main-menu-dropdown-gap);
-  z-index: 1001;
+  z-index: calc(var(--z-menu, 1000) + 1);
   backdrop-filter: blur(4px);
 
   &.open {

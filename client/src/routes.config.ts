@@ -1,4 +1,4 @@
-import type { RouteConfig } from "@base/client/features/router/types";
+import type { RouteConfig } from "@/lib/router/types";
 
 export const routes: RouteConfig[] = [
   {
@@ -40,11 +40,6 @@ export const routes: RouteConfig[] = [
     path: "/register",
     load: () => import("./pages/register/register").then((m) => m.registerPage),
     title: "Регистрация",
-  },
-  {
-    path: "/test",
-    load: () => import("./pages/test/test").then((m) => m.testPage),
-    title: "Тест",
   },
 ];
 

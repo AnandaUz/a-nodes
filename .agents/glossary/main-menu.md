@@ -3,7 +3,7 @@
 Верхнее навигационное меню приложения для запуска команд ядра через клики и отображения привязанных горячих клавиш с подсказками.
 
 ### Маппинг сущностей
-- **Logic:** `client/src/features/core/comands.ts`, `client/src/features/core/commands/` (`UICommand`)
+- **Logic:** `client/src/features/core/commands.ts`, `client/src/features/core/commands/` (`UICommand`)
 - **View:** `client/src/components/c-main-menu/c-main-menu.ts`, `c-main-menu.html`, `c-main-menu.scss`
 - **Mount / Container:** `client/src/components/header.ts` (`<c-main-menu>` в `.main-menu-bl`, горизонтальное центрирование)
 - **Figma Design Node:** [node-id=3103-1422](https://www.figma.com/design/MwgXdiAvMZmxc6pwh9wHKS/%D0%93%D0%BB%D0%B0%D0%B2%D0%BD%D1%8B%D0%B9?node-id=3103-1422)

@@ -1,6 +1,7 @@
 import htmlContent from "./c-main-menu.html?raw";
 import styleContent from "./c-main-menu.scss?inline";
-import { commands, type UICommand } from "@/features/core/comands";
+import { commands, type UICommand } from "@/features/core/commands";
+import { DisposableComponent } from "@/components/base/DisposableComponent";
 
 const template = document.createElement("template");
 template.innerHTML = `<style>${styleContent}</style>${htmlContent}`;
@@ -11,7 +12,7 @@ const ARROW_RIGHT_SVG = `
   </svg>
 `;
 
-export class CMainMenu extends HTMLElement {
+export class CMainMenu extends DisposableComponent {
   private isInitialized = false;
   private menuNavEl: HTMLElement | null = null;
   private activeTabIndex: number | null = null;
@@ -27,11 +28,11 @@ export class CMainMenu extends HTMLElement {
       this.isInitialized = true;
     }
 
-    document.addEventListener("pointerdown", this.onDocumentPointerDown);
+    this.listen(document, "pointerdown", this.onDocumentPointerDown);
   }
 
   disconnectedCallback(): void {
-    document.removeEventListener("pointerdown", this.onDocumentPointerDown);
+    super.disconnectedCallback();
   }
 
   private onDocumentPointerDown = (e: PointerEvent): void => {

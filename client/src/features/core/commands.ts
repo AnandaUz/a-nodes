@@ -59,6 +59,10 @@ function getShortcutMap(): Map<string, UICommand> {
       if (!cmd.shortcuts) continue;
       for (const sc of cmd.shortcuts) {
         const normalized = sc.toLowerCase().replace(/\b(cmd|meta)\+/g, "ctrl+");
+        if (shortcutMap.has(normalized)) {
+          console.warn(`[Commands] Дубликат хоткея: ${normalized} для "${cmd.label}". Повторная регистрация пропущена.`);
+          continue;
+        }
         shortcutMap.set(normalized, cmd);
       }
     }
@@ -132,8 +136,8 @@ export function initCommands(signal?: AbortSignal): () => void {
           !isNodeTitleEditor &&
           (activeEl.tagName === "INPUT" ||
             activeEl.tagName === "TEXTAREA" ||
-            activeEl.isContentEditable ||
-            activeEl.closest("input, textarea, [contenteditable='true']")),
+            (activeEl.isContentEditable && !activeEl.closest(".el-title")) ||
+            activeEl.closest("input, textarea")),
       );
       if (isFormInput) return;
 

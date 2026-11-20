@@ -1,8 +1,19 @@
 import { Schema, model, Document } from "mongoose";
 import { IUser } from "../../../shared/types/IUser";
 
+export interface IRefreshSession {
+  hash: string;
+  expiresAt: Date;
+  previousHash?: string;
+  previousHashExpiresAt?: Date;
+  userAgent?: string;
+  createdAt: Date;
+}
+
 export interface IUserDocument extends IUser, Document {
   refreshTokenHashes?: string[];
+  refreshSessions?: IRefreshSession[];
+  tokensRevokedBefore?: Date;
 }
 
 const userSchema = new Schema<IUserDocument>({
@@ -34,6 +45,24 @@ const userSchema = new Schema<IUserDocument>({
     type: [String],
     select: false,
     default: [],
+  },
+  refreshSessions: {
+    type: [
+      {
+        hash: { type: String, required: true },
+        expiresAt: { type: Date, required: true },
+        previousHash: { type: String },
+        previousHashExpiresAt: { type: Date },
+        userAgent: { type: String },
+        createdAt: { type: Date, default: Date.now },
+      },
+    ],
+    select: false,
+    default: [],
+  },
+  tokensRevokedBefore: {
+    type: Date,
+    select: false,
   },
   createdAt: {
     type: Date,

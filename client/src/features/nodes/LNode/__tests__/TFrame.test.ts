@@ -3,7 +3,7 @@ import { toDB, fromDB } from "@shared/types/INodeDB";
 import { LNode_TextEdit } from "@/features/nodes/LNode/LNode_TextEdit";
 import { core } from "@/features/core/core";
 import { GRID } from "@/features/core/CONST";
-import { initCommands } from "@/features/core/comands";
+import { initCommands } from "@/features/core/commands";
 import { setupNodeTestEnv, createTestTextNode, type NodeTestEnv } from "./testHelpers";
 
 describe("TFrame (фрейм)", () => {
@@ -289,6 +289,71 @@ describe("TFrame (фрейм)", () => {
       expect(subFrame.frame.parents.size).toBe(2);
       expect(parentA.frame.children.has(subFrame)).toBe(true);
       expect(parentB.frame.children.has(subFrame)).toBe(true);
+    });
+
+    it("восстанавливает цепочку A -> B -> C при init в обратном порядке (C, B, A)", () => {
+      const frameA = new LNode_TextEdit();
+      frameA.lID = 811;
+      frameA.frame.isFrame = true;
+      const frameB = new LNode_TextEdit();
+      frameB.lID = 812;
+      frameB.frame.isFrame = true;
+      frameB.frame.parentsLID = [811];
+      const frameC = new LNode_TextEdit();
+      frameC.lID = 813;
+      frameC.frame.isFrame = true;
+      frameC.frame.parentsLID = [812];
+      [frameC, frameB, frameA].forEach((f) => core.nodeManager.nodes.add(f));
+
+      frameC.frame.init();
+      frameB.frame.init();
+      frameA.frame.init();
+
+      expect(frameB.frame.children.has(frameC)).toBe(true);
+      expect(frameA.frame.children.has(frameB)).toBe(true);
+      expect(frameC.frame.parentsLID).toEqual([812]);
+      expect(frameB.frame.parentsLID).toEqual([811]);
+      expect(frameC.frame.parents.size).toBe(1);
+      expect(frameB.frame.parents.size).toBe(1);
+    });
+
+    it("повторный init не дублирует связи и не оставляет лишних детей", () => {
+      const parent = new LNode_TextEdit();
+      parent.lID = 821;
+      parent.frame.isFrame = true;
+      const sub = new LNode_TextEdit();
+      sub.lID = 822;
+      sub.frame.isFrame = true;
+      sub.frame.parentsLID = [821];
+      core.nodeManager.nodes.add(parent);
+      core.nodeManager.nodes.add(sub);
+
+      sub.frame.init();
+      sub.frame.init();
+
+      expect(sub.frame.parents.size).toBe(1);
+      expect(parent.frame.children.size).toBe(1);
+    });
+
+    it("init пропускает родителя, который не найден или не является фреймом, и циклы", () => {
+      const notFrame = new LNode_TextEdit();
+      notFrame.lID = 831;
+      const a = new LNode_TextEdit();
+      a.lID = 832;
+      a.frame.isFrame = true;
+      a.frame.parentsLID = [833];
+      const b = new LNode_TextEdit();
+      b.lID = 833;
+      b.frame.isFrame = true;
+      b.frame.parentsLID = [832, 831, 999];
+      [notFrame, a, b].forEach((f) => core.nodeManager.nodes.add(f));
+
+      a.frame.init();
+      b.frame.init();
+
+      expect(a.frame.parents.size).toBe(1);
+      expect(b.frame.parents.size).toBe(0);
+      expect(notFrame.frame.children.size).toBe(0);
     });
   });
 

@@ -1,6 +1,6 @@
 import { core } from "../core";
 import type { Command } from "../interfaces";
-import { fromDB, toDB, extractLIDFromS, type INodeDB } from "@shared/types/INodeDB";
+import { fromDB, toDB, extractLIDFromS, type INodeDB, type INodeSnapshot } from "@shared/types/INodeDB";
 import type { LNode } from "@/features/nodes/LNode/LNode";
 import type { LNode_TextEdit } from "@/features/nodes/LNode/LNode_TextEdit";
 import type VTextEdit from "@/features/nodes/VNode/VTextEdit";
@@ -75,7 +75,7 @@ function areFrameArraysEqual(
   return true;
 }
 
-export function areHistoryStatesEqual(a: INodeDB, b: INodeDB): boolean {
+export function areHistoryStatesEqual(a: INodeSnapshot | INodeDB, b: INodeSnapshot | INodeDB): boolean {
   if (a.T !== b.T) return false;
   if (a.t !== b.t) return false;
   if (Boolean(a.inTrash) !== Boolean(b.inTrash)) return false;
@@ -94,10 +94,12 @@ export function areHistoryStatesEqual(a: INodeDB, b: INodeDB): boolean {
   if ((a.D ?? 0) !== (b.D ?? 0)) return false;
   if (Boolean(a.i) !== Boolean(b.i)) return false;
   if (Boolean(a.o) !== Boolean(b.o)) return false;
-  if (Boolean(a.isLockedInOutFrame) !== Boolean(b.isLockedInOutFrame)) {
+  const snapA = a as INodeSnapshot;
+  const snapB = b as INodeSnapshot;
+  if (Boolean(snapA.isLockedInOutFrame) !== Boolean(snapB.isLockedInOutFrame)) {
     return false;
   }
-  if ((a.outFrameLID ?? 0) !== (b.outFrameLID ?? 0)) return false;
+  if ((snapA.outFrameLID ?? 0) !== (snapB.outFrameLID ?? 0)) return false;
   if (!areFrameArraysEqual(a.f, b.f)) return false;
   if (!areExDataEqual(a.exData, b.exData)) return false;
 

@@ -1,8 +1,10 @@
 import "./c-popup.scss";
+import { DisposableComponent } from "@/components/base/DisposableComponent";
 
-export class CPopup extends HTMLElement {
+export class CPopup extends DisposableComponent {
   targetElement: HTMLElement | null = null;
   private _outsideClickTimer: any = null;
+  private _outsideClickRemover: (() => void) | null = null;
   private _onOutsideClick = (e: PointerEvent) => {
     if (!this.contains(e.target as Node)) this.close();
   };
@@ -14,6 +16,9 @@ export class CPopup extends HTMLElement {
       clearTimeout(this._outsideClickTimer);
       this._outsideClickTimer = null;
     }
+    this._outsideClickRemover?.();
+    this._outsideClickRemover = null;
+
     this.setAttribute("open", "");
 
     if (!this.parentElement) {
@@ -37,7 +42,7 @@ export class CPopup extends HTMLElement {
     this._outsideClickTimer = setTimeout(
       () => {
         this._outsideClickTimer = null;
-        document.addEventListener("click", this._onOutsideClick);
+        this._outsideClickRemover = this.listen(document, "click", this._onOutsideClick as EventListener);
       },
       0,
     );
@@ -48,8 +53,9 @@ export class CPopup extends HTMLElement {
       clearTimeout(this._outsideClickTimer);
       this._outsideClickTimer = null;
     }
+    this._outsideClickRemover?.();
+    this._outsideClickRemover = null;
     this.removeAttribute("open");
-    document.removeEventListener("click", this._onOutsideClick);
     this.onClose(this.targetElement);
   }
 
@@ -64,6 +70,7 @@ export class CPopup extends HTMLElement {
   }
   disconnectedCallback() {
     this.close();
+    super.disconnectedCallback();
   }
 }
 

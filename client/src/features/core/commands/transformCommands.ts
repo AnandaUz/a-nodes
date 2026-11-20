@@ -1,7 +1,7 @@
 import { core } from "@features/core/core";
 import type { LNode } from "@features/nodes/LNode/LNode";
-import { BatchCommand } from "../history";
-import type { Command as IHistoryCommand } from "../interfaces";
+import { SnapshotDiffCommand } from "./historyCommands";
+import { toDB } from "@shared/types/INodeDB";
 import type { UICommand } from "./types";
 import Tools from "../Tools";
 
@@ -22,36 +22,29 @@ export const transformCommands: UICommand[] = [
         execute: (e: KeyboardEvent) => {
           if (core.mode.textEditing) return;
           e.preventDefault();
-          const frameCommands: IHistoryCommand[] = [];
+          const before = new Map<LNode, any>();
+          core.selectManager.selectedNodes.forEach((node) => {
+            if (node.frame) before.set(node, toDB(node));
+          });
+          if (before.size === 0) return;
+
           core.selectManager.selectedNodes.forEach((node) => {
             const frame = node.frame;
             if (!frame) return;
-            const wasFrame = frame.isFrame;
-            if (!wasFrame) {
+            if (!frame.isFrame) {
               frame.turnOn_frameMode();
             } else {
               frame.turnOff_frameMode();
             }
-
             node.save();
             node.vNode?.render();
-            frameCommands.push({
-              execute: () => {
-                if (wasFrame) frame.turnOff_frameMode();
-                else frame.turnOn_frameMode();
-                node.save();
-                node.vNode?.render();
-              },
-              undo: () => {
-                if (wasFrame) frame.turnOn_frameMode();
-                else frame.turnOff_frameMode();
-                node.save();
-                node.vNode?.render();
-              },
-            });
           });
-          if (frameCommands.length > 0) {
-            core.history.push(new BatchCommand(frameCommands));
+
+          const after = new Map<LNode, any>();
+          before.forEach((_, node) => after.set(node, toDB(node)));
+          const cmd = new SnapshotDiffCommand(before, after);
+          if (cmd.hasChanges) {
+            core.history.push(cmd);
           }
         },
       },
@@ -70,18 +63,18 @@ export const transformCommands: UICommand[] = [
           );
           if (toHide.length > 0) {
             lastHiddenNodes = toHide;
+            const before = new Map<LNode, any>();
+            toHide.forEach((node) => before.set(node, toDB(node)));
+
             toHide.forEach((node) => {
               node.hide(true, true);
             });
-            if (core.history) {
-              core.history.push({
-                execute: () => {
-                  toHide.forEach((node) => node.hide(true, true));
-                },
-                undo: () => {
-                  toHide.forEach((node) => node.show(true, true));
-                },
-              });
+
+            const after = new Map<LNode, any>();
+            toHide.forEach((node) => after.set(node, toDB(node)));
+            const cmd = new SnapshotDiffCommand(before, after);
+            if (cmd.hasChanges && core.history) {
+              core.history.push(cmd);
             }
           }
         },
@@ -139,48 +132,34 @@ export const transformCommands: UICommand[] = [
             });
           }
 
+          if (toShow.size === 0) return;
+
           const openedParents = new Set<LNode>();
+          toShow.forEach((node) => {
+            if (node.list.parentNode && !node.list.parentNode.list.isListOpen) {
+              openedParents.add(node.list.parentNode);
+            }
+          });
+
+          const affected = new Set<LNode>([...toShow, ...openedParents]);
+          const before = new Map<LNode, any>();
+          affected.forEach((node) => before.set(node, toDB(node)));
+
           toShow.forEach((node) => {
             if (node.list.parentNode && !node.list.parentNode.list.isListOpen) {
               node.list.parentNode.list.isListOpen = true;
               node.list.parentNode.save();
-              openedParents.add(node.list.parentNode);
             }
             node.show(true, true);
           });
 
-          if (core.history && toShow.size > 0) {
-            const nodesArr = Array.from(toShow);
-            const parentsArr = Array.from(openedParents);
-            core.history.push({
-              execute: () => {
-                parentsArr.forEach((p) => {
-                  p.list.isListOpen = true;
-                  p.save();
-                });
-                nodesArr.forEach((node) => node.show(true, true));
-              },
-              undo: () => {
-                nodesArr.forEach((node) => node.hide(true, true));
-              },
-            });
+          const after = new Map<LNode, any>();
+          affected.forEach((node) => after.set(node, toDB(node)));
+          const cmd = new SnapshotDiffCommand(before, after);
+          if (cmd.hasChanges && core.history) {
+            core.history.push(cmd);
           }
         },
-      },
-      {
-        label: "Порядок ступеньками",
-        shortcuts: ["alt+q"],
-        execute: () => {},
-      },
-      {
-        label: "Порядок в линию друг за другом",
-        shortcuts: ["alt+w"],
-        execute: () => {},
-      },
-      {
-        label: "Порядок в линию",
-        shortcuts: ["alt+e"],
-        execute: () => {},
       },
       {
         label: "Отсортировать",

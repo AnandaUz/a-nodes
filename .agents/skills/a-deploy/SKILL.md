@@ -75,3 +75,8 @@ description: >-
    ```
 3. Вывести отчет максимум в 2 строки: статус ревизии и доступность URL.
 
+
+### SSE и масштабирование
+SSEService хранит подписчиков в памяти процесса, поэтому дельты доходят только до клиентов того же инстанса. Пока нет Redis Pub/Sub / MongoDB Change Streams, сервис должен работать с `--max-instances=1`:
+`gcloud run services update a-nodes --project=liner-486905 --region=europe-west1 --max-instances=1`
+Проверка: `gcloud run services describe a-nodes ... --format="value(spec.template.metadata.annotations['autoscaling.knative.dev/maxScale'])"`. Бэкапы БД не запускаются при старте сервера — только `npm run backup:db` или Cloud Scheduler / Atlas snapshots.

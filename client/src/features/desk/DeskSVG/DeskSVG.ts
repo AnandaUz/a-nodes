@@ -9,7 +9,7 @@ export class DeskSVG {
   private patternSeq = 0;
   svg: SVGElement;
   private bgLayer: SVGGElement;
-  private arrowLayer: SVGGElement;
+  arrowLayer: SVGGElement;
 
   constructor(container: HTMLElement) {
     this.svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -163,12 +163,6 @@ export class DeskSVG {
     this.bgLayer.innerHTML = "";
     this.arrowLayer.innerHTML = "";
     this.defs.innerHTML = "";
-    const directElements = Array.from(this.svg.querySelectorAll("path, circle"));
-    for (const el of directElements) {
-      if (el.parentNode === this.svg) {
-        el.remove();
-      }
-    }
     this.initBaseFramePattern();
   }
   destroy() {

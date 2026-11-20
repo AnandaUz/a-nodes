@@ -56,7 +56,7 @@ c-user-menu {
     transition: opacity 0.2s ease, transform 0.2s ease, visibility 0.2s;
     pointer-events: none;
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
-    z-index: 100;
+    z-index: var(--z-menu, 1000);
 
     a {
         width: 100%;

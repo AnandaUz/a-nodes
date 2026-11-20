@@ -178,8 +178,6 @@ export const saveNodesController = async (req: Request, res: Response) => {
   }
 };
 
-export const saveNodes = bulkSaveNodes;
-
 export const deleteNodeController = async (req: Request, res: Response) => {
   try {
     const userId = (req as AuthRequest).user?.id;

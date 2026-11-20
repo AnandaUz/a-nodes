@@ -1,11 +1,11 @@
 import "./config";
 import express from "express";
 import cors from "cors";
+import helmet from "helmet";
 import { connectDB, isDbReady, waitForDb } from "./db";
 import userRoutes from "./routes/user.routes";
 import authRoutes from "./routes/auth.routes";
 import nodeRoutes from "./routes/node.routes";
-import { runDailyBackup } from "./services/backup.service";
 import { sseService } from "./services/sse.service";
 import { authLimiter, apiLimiter } from "./middleware/rateLimiters";
 
@@ -13,11 +13,20 @@ const app = express();
 app.disable("x-powered-by");
 app.set("trust proxy", 1);
 
-app.use((_req, res, next) => {
-  res.setHeader("X-Content-Type-Options", "nosniff");
-  res.setHeader("X-Frame-Options", "DENY");
-  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
-  next();
+app.use(
+  helmet({
+    contentSecurityPolicy: false,
+    crossOriginEmbedderPolicy: false,
+  }),
+);
+
+// Health check до проверок БД (для Kubernetes / Cloud Run / Docker)
+app.get("/health", (_req, res) => {
+  res.status(200).json({
+    status: "ok",
+    db: isDbReady() ? "connected" : "connecting",
+    timestamp: new Date().toISOString(),
+  });
 });
 
 const port = process.env.PORT || 3000;
@@ -62,17 +71,27 @@ app.use(
     res: express.Response,
     _next: express.NextFunction,
   ) => {
-    console.error("[Global Error Handler]:", err);
+    const isProd = process.env.NODE_ENV === "production";
     const status = typeof err?.status === "number" ? err.status : 500;
+    if (status >= 500) {
+      console.error("[Global Error Handler]:", err);
+    }
     const message =
-      status < 500 ? err.message || "Ошибка запроса" : "Внутренняя ошибка сервера";
-    res.status(status).json({ error: message });
+      status < 500
+        ? err.message || "Ошибка запроса"
+        : isProd
+          ? "Внутренняя ошибка сервера"
+          : err.message || "Внутренняя ошибка сервера";
+
+    res.status(status).json({
+      error: message,
+      ...(isProd ? {} : { stack: err.stack }),
+    });
   },
 );
 
 const start = async () => {
   await connectDB();
-  runDailyBackup().catch((err) => console.error("[backup] Ошибка фонового бэкапа:", err));
   const server = app.listen(port, () => {
     console.log(`Server is running at http://localhost:${port}`);
   });

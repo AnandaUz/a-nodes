@@ -123,5 +123,47 @@ describe("Storage Optimization System", () => {
       expect(localStorage.getItem("anodes_desk_cache_desk_migr")).toBeNull();
     });
   });
+
+  describe("Изоляция клиентского кэша по userId (1.5)", () => {
+    it("изолирует viewports для разных пользователей на одном deskId", () => {
+      // Пользователь A
+      localStorage.setItem(STORAGE_KEYS.AUTH_USER, JSON.stringify({ id: "user_A" }));
+      viewportStore.saveViewport("shared_desk", { x: 100, y: 100, scale: 1 });
+      expect(viewportStore.getViewport("shared_desk")).toEqual({ x: 100, y: 100, scale: 1 });
+
+      // Пользователь B
+      localStorage.setItem(STORAGE_KEYS.AUTH_USER, JSON.stringify({ id: "user_B" }));
+      viewportStore.saveViewport("shared_desk", { x: 500, y: 500, scale: 2 });
+      expect(viewportStore.getViewport("shared_desk")).toEqual({ x: 500, y: 500, scale: 2 });
+
+      // Возвращаемся к пользователю A: его координаты сохранены отдельно
+      localStorage.setItem(STORAGE_KEYS.AUTH_USER, JSON.stringify({ id: "user_A" }));
+      expect(viewportStore.getViewport("shared_desk")).toEqual({ x: 100, y: 100, scale: 1 });
+    });
+
+    it("изолирует deskSnapshotStore снимки между пользователями", async () => {
+      // Пользователь A
+      localStorage.setItem(STORAGE_KEYS.AUTH_USER, JSON.stringify({ id: "user_A" }));
+      await deskSnapshotStore.setSnapshot("desk_123", {
+        nodes: [{ _id: "node_A", type: 1, x: 0, y: 0 } as any],
+        pageNode: null,
+      });
+
+      // Пользователь B
+      localStorage.setItem(STORAGE_KEYS.AUTH_USER, JSON.stringify({ id: "user_B" }));
+      await deskSnapshotStore.setSnapshot("desk_123", {
+        nodes: [{ _id: "node_B", type: 1, x: 10, y: 10 } as any],
+        pageNode: null,
+      });
+
+      // Проверяем снимки каждого пользователя
+      const snapB = await deskSnapshotStore.getSnapshot("desk_123");
+      expect(snapB?.nodes[0]?._id).toBe("node_B");
+
+      localStorage.setItem(STORAGE_KEYS.AUTH_USER, JSON.stringify({ id: "user_A" }));
+      const snapA = await deskSnapshotStore.getSnapshot("desk_123");
+      expect(snapA?.nodes[0]?._id).toBe("node_A");
+    });
+  });
 });
 

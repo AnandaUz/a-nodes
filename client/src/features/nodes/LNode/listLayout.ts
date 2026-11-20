@@ -1,11 +1,12 @@
 import { GRID } from "@/features/core/CONST";
+import { core } from "@/features/core/core";
 import type { LNode } from "./LNode";
 import type TList from "./TList";
 
-let isLayoutRunning = false;
+const runningLayoutRoots = new WeakSet<LNode>();
 
 function syncHiddenSubtreeY(node: LNode, y: number): void {
-  node.y = y;
+  node.setRawY(y);
   if (node.list.children?.size) {
     for (const ch of node.list.children) {
       if (ch.hidden) {
@@ -42,10 +43,10 @@ export function setPositionForChildren(
     }
     return 0;
   }
-  if (isRoot && isLayoutRunning) return 0;
+  if (isRoot && runningLayoutRoots.has(owner)) return 0;
 
   if (isRoot) {
-    isLayoutRunning = true;
+    runningLayoutRoots.add(owner);
   }
   try {
     let oldFrameRect: DOMRect | null = null;
@@ -89,11 +90,20 @@ export function setPositionForChildren(
         frameOwner.frame.bringToFront();
         frameOwner.frame.redrawPaths();
       }
+
+      // Пакетное обновление SpatialIndex
+      if (core.nodeManager?.spatialIndex) {
+        const spatial = core.nodeManager.spatialIndex;
+        spatial.update(owner);
+        owner.list.forEachChildren((child) => {
+          spatial.update(child);
+        });
+      }
     }
     return h;
   } finally {
     if (isRoot) {
-      isLayoutRunning = false;
+      runningLayoutRoots.delete(owner);
     }
   }
 }
@@ -111,12 +121,12 @@ export function syncChildrenCoordinates(
   const m = node.list.getSortedChildren();
   let h = 0;
   for (const child of m) {
-    child.x = node.x + GRID.x * (child.list.tab ?? 0);
+    child.setRawX(node.x + GRID.x * (child.list.tab ?? 0));
     if (child.hidden) {
       syncHiddenSubtreeY(child, node.y);
       continue;
     }
-    child.y = startY + h;
+    child.setRawY(startY + h);
     const chH = child.vNode?.height || 0;
     h += chH;
     if (child.list.children?.size) {
@@ -136,9 +146,9 @@ function propagateTabsAndFrameClass(
   if (!parent.list.children?.size) return;
   const m = parent.list.getSortedChildren();
   for (const child of m) {
-    child.x = parent.x + GRID.x * (child.list.tab ?? 0);
+    child.setRawX(parent.x + GRID.x * (child.list.tab ?? 0));
     if (child.hidden) {
-      child.y = parent.y;
+      child.setRawY(parent.y);
       propagateTabsAndFrameClass(child, baseX, isFrame, depth + 1);
       continue;
     }
@@ -220,7 +230,7 @@ function layoutTree(
     }
     const prevPos = oldPositions?.get(child);
 
-    child.y = startY + h;
+    child.setRawY(startY + h);
     totalIndexRef.count++;
     child.list.totalIndex = totalIndexRef.count;
 

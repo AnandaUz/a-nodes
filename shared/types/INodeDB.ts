@@ -73,18 +73,41 @@ export function extractParentLIDFromL(
   return parentLID > 0 ? parentLID : undefined;
 }
 
+export interface IUnpackedL {
+  tab: number;
+  index: number;
+  parentLID?: number | undefined;
+}
+
+export function unpackL(L: number | null | undefined): IUnpackedL {
+  if (L === undefined || L === null) {
+    return { tab: 1, index: 0, parentLID: undefined };
+  }
+  const unsigned = L >>> 0;
+  const tab = (unsigned & L_BITMASKS.TAB_MASK) >>> 0;
+  const rawIdx = ((unsigned >>> 3) & L_BITMASKS.INDEX_MASK) >>> 0;
+  const index = rawIdx > 0 ? rawIdx - 1 : 0;
+  const parentLID = ((unsigned >>> 15) & L_BITMASKS.PARENT_LID_MASK) >>> 0;
+  return {
+    tab,
+    index,
+    parentLID: parentLID > 0 ? parentLID : undefined,
+  };
+}
+
 export function packL(
   tab: number,
   index: number | undefined,
   parentLID: number | undefined,
 ): number | undefined {
   if (parentLID === undefined) return undefined;
-  const clampedTab = Math.max(0, Math.min(L_BITMASKS.TAB_MASK, tab));
+  const clampedTab = Math.max(0, Math.min(L_BITMASKS.TAB_MASK, Math.floor(tab)));
   const t = (clampedTab & L_BITMASKS.TAB_MASK) >>> 0;
-  const rawIdx = index !== undefined && index >= 0 ? index + 1 : 0;
+  const rawIdx = index !== undefined && Number.isFinite(index) && index >= 0 ? Math.floor(index) + 1 : 0;
   const clampedIdx = Math.max(0, Math.min(L_BITMASKS.INDEX_MASK, rawIdx));
   const idx = (clampedIdx & L_BITMASKS.INDEX_MASK) >>> 0;
-  const clampedParent = Math.max(0, Math.min(L_BITMASKS.PARENT_LID_MASK, parentLID));
+  const rawParent = Number.isFinite(parentLID) ? Math.floor(parentLID) : 0;
+  const clampedParent = Math.max(0, Math.min(L_BITMASKS.PARENT_LID_MASK, rawParent));
   const p = (clampedParent & L_BITMASKS.PARENT_LID_MASK) >>> 0;
   return (t | (idx << 3) | (p << 15)) >>> 0;
 }
@@ -130,30 +153,34 @@ export interface INodeDB {
   D?: number | null | undefined; //переменные для repeatMode и разных дат
   i?: boolean | null | undefined;
   o?: boolean | null | undefined;
+}
+
+export interface INodeSnapshot extends INodeDB {
   isLockedInOutFrame?: boolean | undefined;
   outFrameLID?: number | undefined;
 }
+
 const START_DATE_UTC_MS = Date.UTC(2020, 0, 1);
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
-const daysFromStartDay = {
+export const daysFromStartDay = {
   getDate(days: number | undefined): Date | null {
     if (days === undefined || days <= 0) return null;
     const utcDate = new Date(START_DATE_UTC_MS + (days - 1) * MS_PER_DAY);
-    return new Date(
+    return new Date(Date.UTC(
       utcDate.getUTCFullYear(),
       utcDate.getUTCMonth(),
       utcDate.getUTCDate(),
-    );
+    ));
   },
   getDays(date: Date | undefined | null): number | undefined {
     if (date === null || date === undefined || Number.isNaN(date.getTime())) {
       return undefined;
     }
     const targetUtcMs = Date.UTC(
-      date.getFullYear(),
-      date.getMonth(),
-      date.getDate(),
+      date.getUTCFullYear(),
+      date.getUTCMonth(),
+      date.getUTCDate(),
     );
     const diff = targetUtcMs - START_DATE_UTC_MS;
     if (diff < 0) return undefined;
@@ -360,8 +387,8 @@ const blockL = new TPackedData<ILNode>()
     17,
   );
 
-export function toDB(node: ILNode): INodeDB {
-  const res: INodeDB = {
+export function toDB(node: ILNode): INodeSnapshot {
+  const res: INodeSnapshot = {
     _id: node._id,
     pI: node.pageId,
     inTrash: node.inTrash,
@@ -432,7 +459,7 @@ export function toDB(node: ILNode): INodeDB {
   }
   return res;
 }
-export function fromDB(db: INodeDB, node: ILNode) {
+export function fromDB(db: INodeSnapshot | INodeDB, node: ILNode) {
   node._id = db._id ?? "";
   node.userId = db.UI ?? (db as any).userId;
   node.pageId = db.pI ?? (db as any).pageId;
@@ -515,9 +542,10 @@ export function fromDB(db: INodeDB, node: ILNode) {
     node.frame.isFrameIn = Boolean(db.i);
     node.frame.isFrameOut = Boolean(db.o);
   }
-  if (db.isLockedInOutFrame) {
+  const snapshot = db as INodeSnapshot;
+  if (snapshot.isLockedInOutFrame) {
     node.isLockedInOutFrame = true;
-    node.outFrameLID = db.outFrameLID;
+    node.outFrameLID = snapshot.outFrameLID;
   } else {
     node.isLockedInOutFrame = false;
     node.outFrameLID = undefined;

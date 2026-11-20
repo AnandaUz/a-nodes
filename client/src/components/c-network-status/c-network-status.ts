@@ -1,6 +1,7 @@
 import "./c-network-status.scss";
+import { DisposableComponent } from "@/components/base/DisposableComponent";
 
-export class CNetworkStatus extends HTMLElement {
+export class CNetworkStatus extends DisposableComponent {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private isOffline = false;
 
@@ -13,10 +14,10 @@ export class CNetworkStatus extends HTMLElement {
       </div>
     `;
 
-    window.addEventListener("offline", this.handleOffline);
-    window.addEventListener("online", this.handleOnline);
-    window.addEventListener("connection:offline", this.handleOffline);
-    window.addEventListener("connection:online", this.handleOnline);
+    this.listen(window, "offline", this.handleOffline);
+    this.listen(window, "online", this.handleOnline);
+    this.listen(window, "connection:offline" as any, this.handleOffline);
+    this.listen(window, "connection:online" as any, this.handleOnline);
 
     if (typeof navigator !== "undefined" && !navigator.onLine) {
       this.handleOffline();
@@ -28,10 +29,7 @@ export class CNetworkStatus extends HTMLElement {
       clearTimeout(this.timer);
       this.timer = null;
     }
-    window.removeEventListener("offline", this.handleOffline);
-    window.removeEventListener("online", this.handleOnline);
-    window.removeEventListener("connection:offline", this.handleOffline);
-    window.removeEventListener("connection:online", this.handleOnline);
+    super.disconnectedCallback();
   }
 
   private handleOffline = () => {

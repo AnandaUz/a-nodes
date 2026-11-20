@@ -8,21 +8,6 @@ import {
   invalidateUserPagesCache,
   isValidObjectId,
 } from "../services/node.service";
-// import { createUserSchema } from "../schemas/user.schema"; // проверь путь до своей модели
-
-export const createUser = async (_req: Request, _res: Response) => {
-  // try {
-  //     // 1. Валидация (проверка) входящих данных
-  //     // const validatedData = createUserSchema.parse(req.body);
-  //     // 2. Создание записи из проверенных данных
-  //     const newUser = new User(validatedData.body);
-  //     const savedUser = await newUser.save();
-  //     res.status(201).json(savedUser);
-  // } catch (error: any) {
-  //     // Если валидация найдет ошибку, она "выбросит" её сюда
-  //     res.status(400).json({ error: error.errors || "Ошибка валидации" });
-  // }
-};
 export const getAllUsers = async (_req: Request, res: Response) => {
   try {
     const users = await User.find({})

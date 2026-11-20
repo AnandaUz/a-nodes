@@ -16,8 +16,7 @@ export const LEGACY_STORAGE_KEYS = {
 } as const;
 
 export function getScopedDeskId(deskId: string): string {
-  if (deskId !== "root") return deskId;
-  if (typeof localStorage === "undefined") return "root";
+  if (typeof localStorage === "undefined") return deskId;
   try {
     const raw =
       localStorage.getItem(STORAGE_KEYS.AUTH_USER) ??
@@ -25,9 +24,9 @@ export function getScopedDeskId(deskId: string): string {
     if (raw) {
       const u = JSON.parse(raw);
       const id = u?.id || u?._id;
-      if (id) return `root:${id}`;
+      if (id) return `${id}:${deskId}`;
     }
   } catch {}
-  return "root";
+  return deskId;
 }
 

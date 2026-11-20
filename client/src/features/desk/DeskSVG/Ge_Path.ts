@@ -20,7 +20,7 @@ export class Ge_Path extends GElement {
   }
 
   constructor() {
-    super();
+    super(core.desk?.svgLayer?.arrowLayer);
     this.element.setAttribute("stroke", this.baseStroke);
     this.element.setAttribute("stroke-width", "2");
     this.element.setAttribute("fill", "none");

@@ -4,7 +4,7 @@ import { Desk } from "@features/desk/desk";
 import { getToken } from "@services/auth.service";
 import { ServerPersistence } from "./serverPersistence";
 import { NodeManager } from "@features/nodes/NodeManager";
-import { initCommands, resetCommands } from "./comands";
+import { initCommands, resetCommands } from "./commands";
 import { History } from "@features/core/history";
 import { SelectManager } from "@/features/core/SelectManager/SelectManager";
 import { Clipboard } from "@features/core/Clipboard";
@@ -157,7 +157,7 @@ export class Core {
       this.store.on(EVENTS.NodeManager.reInitAlnodes, () => {
         reInitAllNodes(this.nodeManager);
       }),
-      core.store.on(EVENTS.server.loaded, (snapshot) => {
+      this.store.on(EVENTS.server.loaded, (snapshot) => {
         this.nodeManager.loadSnapshot(snapshot);
         if (snapshot.breadcrumbs) {
           breadcrumbsService.setItems(snapshot.breadcrumbs);
@@ -165,7 +165,7 @@ export class Core {
           breadcrumbsService.clear();
         }
       }),
-      core.store.on(EVENTS.node.updated, (node) => {
+      this.store.on(EVENTS.node.updated, (node) => {
         if (node && node._id && node._id === this.mode.deskId) {
           breadcrumbsService.updateItemTitle(node._id, node.title || "");
         }

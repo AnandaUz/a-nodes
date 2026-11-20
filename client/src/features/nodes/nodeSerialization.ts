@@ -2,7 +2,7 @@ import { core, EVENTS } from "../core/core";
 import Tools from "../core/Tools";
 import { NODE_TYPES } from "./node-registry";
 import { fromDB, toDB } from "@shared/types/INodeDB";
-import type { INodeDB } from "@shared/types/INodeDB";
+import type { INodeDB, INodeSnapshot } from "@shared/types/INodeDB";
 import type { DeskSnapshot } from "../core/interfaces";
 import type { NodeManager } from "./NodeManager";
 import type { LNode } from "./LNode/LNode";
@@ -306,7 +306,7 @@ export function diffDeskSnapshot(
   const dirtyNodes = options?.dirtyNodes;
   const dirtyNodeIds = options?.dirtyNodeIds;
   const snapshotNodes = snapshot.nodes || [];
-  const snapshotMap = new Map<string, INodeDB>();
+  const snapshotMap = new Map<string, INodeSnapshot>();
 
   for (const rawData of snapshotNodes) {
     if (rawData.isLockedInOutFrame) continue;

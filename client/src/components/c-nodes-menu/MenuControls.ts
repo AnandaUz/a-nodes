@@ -103,8 +103,10 @@ export class Btn {
     handler: () => void;
     parent: HTMLElement;
   }) {
-    const el = document.createElement("div");
+    const el = document.createElement("button");
+    el.type = "button";
     if (text) {
+      el.setAttribute("aria-label", text.replace(/<[^>]*>/g, ""));
       el.innerHTML = text;
     }
     el.classList.add("btn");

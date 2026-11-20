@@ -1,0 +1,333 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  api: {
+    clientId: "me",
+    loadNodes: vi.fn(),
+    saveNodes: vi.fn(),
+    deleteNodesBatch: vi.fn(),
+    post: vi.fn(),
+  },
+  getSnapshot: vi.fn(),
+  setSnapshot: vi.fn(),
+  getPendingMutations: vi.fn(),
+  savePendingMutations: vi.fn(),
+}));
+
+vi.mock("@/features/core/api", () => ({ default: mocks.api }));
+vi.mock("@services/storage", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  deskSnapshotStore: {
+    getSnapshot: mocks.getSnapshot,
+    setSnapshot: mocks.setSnapshot,
+  },
+  getPendingMutations: mocks.getPendingMutations,
+  savePendingMutations: mocks.savePendingMutations,
+}));
+vi.mock("@services/auth.service", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  getToken: () => "test-token",
+}));
+vi.mock("@/features/breadcrumbs/breadcrumbsService", () => ({
+  breadcrumbsService: { getItems: () => [] },
+}));
+
+import { core, EVENTS } from "../core";
+import { Store } from "../store";
+import { ServerPersistence } from "../serverPersistence";
+import { LNode_TextEdit } from "@/features/nodes/LNode/LNode_TextEdit";
+
+function deferred<T>() {
+  let resolve!: (v: T) => void;
+  let reject!: (e: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function makeNode(id: string): LNode_TextEdit {
+  const node = new LNode_TextEdit();
+  node._id = id;
+  return node;
+}
+
+/** Сбрасывает микрозадачи и таймеры, не завися от числа await внутри кода */
+async function flush() {
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+}
+
+class FakeEventSource {
+  static instances: FakeEventSource[] = [];
+  static CLOSED = 2;
+  readyState = 1;
+  onopen: (() => void) | null = null;
+  onmessage: ((e: { data: string }) => void) | null = null;
+  onerror: (() => void) | null = null;
+  closed = false;
+  url: string;
+  constructor(url: string) {
+    this.url = url;
+    FakeEventSource.instances.push(this);
+  }
+  close() {
+    this.closed = true;
+    this.readyState = FakeEventSource.CLOSED;
+  }
+}
+
+describe("ServerPersistence", () => {
+  let sp: ServerPersistence;
+  let applyDeltaSnapshot: ReturnType<typeof vi.fn>;
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.clearAllMocks();
+    FakeEventSource.instances = [];
+    vi.stubGlobal("EventSource", FakeEventSource);
+    fetchMock = vi.fn(() => Promise.resolve(new Response("{}")));
+    vi.stubGlobal("fetch", fetchMock);
+
+    mocks.api.saveNodes.mockResolvedValue([]);
+    mocks.api.deleteNodesBatch.mockResolvedValue(undefined);
+    mocks.api.loadNodes.mockResolvedValue({ nodes: [], serverTime: "t0" });
+    mocks.api.post.mockResolvedValue({ ticket: "tk" });
+    mocks.getSnapshot.mockResolvedValue(null);
+    mocks.getPendingMutations.mockResolvedValue(null);
+
+    applyDeltaSnapshot = vi.fn();
+    core.store = new Store();
+    core.nodeManager = {
+      nodes: new Set(),
+      pageNode: null,
+      applyDeltaSnapshot,
+      syncCurrentPageOutData: vi.fn(),
+    } as any;
+
+    sp = new ServerPersistence({ apiUrl: "/api/desks", deskId: "root" });
+    core.serverPersistence = sp;
+  });
+
+  afterEach(() => {
+    sp.unmount();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  describe("сохранение в полёте (in-flight)", () => {
+    it("защищает in-flight ноду от перезаписи дельтой с сервера", async () => {
+      const nodeA = makeNode("a");
+      const saving = deferred<string[]>();
+      mocks.api.saveNodes.mockReturnValueOnce(saving.promise);
+      mocks.api.loadNodes.mockResolvedValue({
+        nodes: [{ _id: "a" }, { _id: "z" }],
+        serverTime: "t1",
+      });
+
+      void sp.updateNode(nodeA);
+      void (sp as any).save();
+      await flush();
+      expect(mocks.api.saveNodes).toHaveBeenCalledTimes(1);
+
+      await (sp as any).applyDelta();
+
+      expect(applyDeltaSnapshot).toHaveBeenCalledTimes(1);
+      const [, protectedNodes, protectedIds] = applyDeltaSnapshot.mock.calls[0]!;
+      expect(protectedNodes.has(nodeA)).toBe(true);
+      expect(protectedIds.has("a")).toBe(true);
+
+      saving.resolve(["a"]);
+      await flush();
+    });
+
+    it("правка во время сохранения не теряется и уходит повторным save", async () => {
+      const nodeA = makeNode("a");
+      const saving = deferred<string[]>();
+      mocks.api.saveNodes.mockReturnValueOnce(saving.promise);
+
+      void sp.updateNode(nodeA);
+      void (sp as any).save();
+      await flush();
+
+      void sp.updateNode(nodeA);
+      saving.resolve(["a"]);
+      await flush();
+
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(mocks.api.saveNodes).toHaveBeenCalledTimes(2);
+    });
+
+    it("при ошибке сохранения возвращает ноду в очередь", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      const nodeA = makeNode("a");
+      mocks.api.saveNodes.mockRejectedValueOnce(new Error("offline"));
+
+      void sp.updateNode(nodeA);
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(mocks.api.saveNodes).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(mocks.api.saveNodes).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe("SSE-дельта", () => {
+    async function openSSE() {
+      await (sp as any).initSSE();
+      return FakeEventSource.instances[0]!;
+    }
+    const msg = (es: FakeEventSource, payload: object) =>
+      es.onmessage?.({ data: JSON.stringify(payload) });
+
+    it("запрашивает дельту по событию чужого клиента и запоминает serverTime", async () => {
+      const es = await openSSE();
+      expect(es.url).toContain("ticket=tk");
+      expect(es.url).toContain("clientId=me");
+
+      msg(es, { type: "nodes_updated", senderId: "other", serverTime: "t5" });
+      await flush();
+      expect(mocks.api.loadNodes).toHaveBeenCalledTimes(1);
+      expect(mocks.api.loadNodes).toHaveBeenLastCalledWith("root", undefined);
+
+      msg(es, { type: "nodes_updated", senderId: "other" });
+      await flush();
+      expect(mocks.api.loadNodes).toHaveBeenLastCalledWith("root", "t0");
+    });
+
+    it("игнорирует собственные события и служебные сообщения", async () => {
+      const es = await openSSE();
+      msg(es, { type: "nodes_updated", senderId: "me" });
+      es.onmessage?.({ data: ": ping" });
+      await flush();
+      expect(mocks.api.loadNodes).not.toHaveBeenCalled();
+    });
+
+    it("схлопывает пачку событий во время загрузки в один повторный запрос", async () => {
+      const first = deferred<{ nodes: never[]; serverTime: string }>();
+      mocks.api.loadNodes.mockReturnValueOnce(first.promise);
+      const es = await openSSE();
+
+      msg(es, { type: "nodes_updated", senderId: "o" });
+      msg(es, { type: "nodes_updated", senderId: "o" });
+      msg(es, { type: "nodes_updated", senderId: "o" });
+      await flush();
+      expect(mocks.api.loadNodes).toHaveBeenCalledTimes(1);
+
+      first.resolve({ nodes: [], serverTime: "t9" });
+      await flush();
+      expect(mocks.api.loadNodes).toHaveBeenCalledTimes(2);
+    });
+
+    it("планирует переподключение при ошибке соединения", async () => {
+      const es = await openSSE();
+      es.onerror?.();
+      expect(es.closed).toBe(true);
+
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(FakeEventSource.instances.length).toBe(2);
+    });
+  });
+
+  describe("гонка удаления", () => {
+    it("удалённая нода отфильтровывается из дельты сервера", async () => {
+      const nodeD = makeNode("d");
+      sp.deleteNode(nodeD);
+      mocks.api.loadNodes.mockResolvedValue({
+        nodes: [{ _id: "d" }, { _id: "keep" }],
+        serverTime: "t2",
+      });
+
+      await (sp as any).applyDelta();
+
+      const [snapshot] = applyDeltaSnapshot.mock.calls[0]!;
+      expect(snapshot.nodes.map((n: { _id: string }) => n._id)).toEqual(["keep"]);
+    });
+
+    it("удаление во время in-flight сохранения уходит отдельным батчем", async () => {
+      const nodeD = makeNode("d");
+      const saving = deferred<string[]>();
+      mocks.api.saveNodes.mockReturnValueOnce(saving.promise);
+
+      void sp.updateNode(nodeD);
+      void (sp as any).save();
+      await flush();
+
+      sp.deleteNode(nodeD);
+      saving.resolve(["d"]);
+      await flush();
+
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(mocks.api.deleteNodesBatch).toHaveBeenCalledWith(["d"]);
+    });
+
+    it("повторное обновление удалённой ноды отменяет удаление", async () => {
+      const nodeD = makeNode("d");
+      sp.deleteNode(nodeD);
+      void sp.updateNode(nodeD);
+
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(mocks.api.deleteNodesBatch).not.toHaveBeenCalled();
+      expect(mocks.api.saveNodes).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("unmount", () => {
+    it("сбрасывает грязные ноды keepalive-запросом и обычным save", async () => {
+      const nodeA = makeNode("a");
+      void sp.updateNode(nodeA);
+
+      sp.unmount();
+      await flush();
+
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining("/nodes/saveNodes"),
+        expect.objectContaining({ method: "PUT", keepalive: true }),
+      );
+      expect(mocks.api.saveNodes).toHaveBeenCalledTimes(1);
+      expect(mocks.savePendingMutations).toHaveBeenCalled();
+    });
+
+    it("отписывается от событий и закрывает SSE", async () => {
+      await (sp as any).initSSE();
+      const es = FakeEventSource.instances[0]!;
+
+      sp.unmount();
+      expect(es.closed).toBe(true);
+
+      core.store.emit(EVENTS.node.updated, makeNode("late"));
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(mocks.api.saveNodes).not.toHaveBeenCalled();
+    });
+
+    it("после unmount scheduleSave и applyDelta ничего не делают", async () => {
+      sp.unmount();
+      sp.scheduleSave();
+      await (sp as any).applyDelta();
+      await vi.advanceTimersByTimeAsync(1100);
+
+      expect(mocks.api.saveNodes).not.toHaveBeenCalled();
+      expect(mocks.api.loadNodes).not.toHaveBeenCalled();
+    });
+
+    it("unmount во время in-flight save дожимает очередь после его завершения", async () => {
+      const nodeA = makeNode("a");
+      const nodeB = makeNode("b");
+      const saving = deferred<string[]>();
+      mocks.api.saveNodes.mockReturnValueOnce(saving.promise);
+
+      void sp.updateNode(nodeA);
+      void (sp as any).save();
+      await flush();
+
+      void sp.updateNode(nodeB);
+      sp.unmount();
+      expect(mocks.api.saveNodes).toHaveBeenCalledTimes(1);
+
+      saving.resolve(["a"]);
+      await flush();
+      expect(mocks.api.saveNodes).toHaveBeenCalledTimes(2);
+    });
+  });
+});

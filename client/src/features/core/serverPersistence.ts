@@ -39,6 +39,8 @@ export class ServerPersistence {
   private isFlushingUnmount = false;
 
   private eventSource: EventSource | null = null;
+  private sseReconnectTimeout: ReturnType<typeof setTimeout> | null = null;
+  private sseReconnectAttempts = 0;
   private lastServerTime: string | null = null;
   private isFetchingDelta = false;
   private hasPendingDelta = false;
@@ -500,7 +502,7 @@ export class ServerPersistence {
     if (!token) return;
 
     const API_URL = import.meta.env.VITE_API_URL;
-    const MAX_KEEPALIVE_BYTES = 55 * 1024;
+    const MAX_KEEPALIVE_BYTES = 48 * 1024;
 
     if (snapshot.length > 0) {
       const prepared = snapshot.map((node) =>
@@ -671,14 +673,23 @@ export class ServerPersistence {
     }
   }
 
-  private lastSseToken: string | null = null;
+  private scheduleSSEReconnect(): void {
+    if (this.isUnmounted || core.serverPersistence !== this) return;
+    if (this.sseReconnectTimeout !== null) return;
+
+    const delay = Math.min(30000, 1000 * Math.pow(2, this.sseReconnectAttempts));
+    this.sseReconnectAttempts++;
+
+    this.sseReconnectTimeout = setTimeout(() => {
+      this.sseReconnectTimeout = null;
+      void this.initSSE();
+    }, delay);
+  }
 
   private async initSSE(): Promise<void> {
     if (typeof window === "undefined" || typeof EventSource === "undefined") return;
     this.closeSSE();
 
-    const token = getToken() || this.opts.token;
-    this.lastSseToken = token || null;
     const clientIdParam = `clientId=${encodeURIComponent(api.clientId)}`;
     let sseUrl = `${import.meta.env.VITE_API_URL}/nodes/${this.opts.deskId}/events?${clientIdParam}`;
 
@@ -686,19 +697,23 @@ export class ServerPersistence {
       const ticketRes = await api.post<{ ticket: string }>("/nodes/sse-ticket");
       if (ticketRes?.ticket) {
         sseUrl += `&ticket=${encodeURIComponent(ticketRes.ticket)}`;
-      } else if (token) {
-        sseUrl += `&token=${encodeURIComponent(token)}`;
+      } else {
+        this.scheduleSSEReconnect();
+        return;
       }
     } catch {
-      if (token) {
-        sseUrl += `&token=${encodeURIComponent(token)}`;
-      }
+      this.scheduleSSEReconnect();
+      return;
     }
 
     if (this.isUnmounted || core.serverPersistence !== this) return;
 
     const es = new EventSource(sseUrl);
     this.eventSource = es;
+
+    es.onopen = () => {
+      this.sseReconnectAttempts = 0;
+    };
 
     es.onmessage = (event) => {
       try {
@@ -712,18 +727,19 @@ export class ServerPersistence {
       }
     };
     es.onerror = () => {
-      const freshToken = getToken() || this.opts.token;
-      if (freshToken && freshToken !== this.lastSseToken) {
-        void this.initSSE();
-        return;
-      }
+      this.closeSSE();
       if (typeof navigator !== "undefined" && !navigator.onLine && typeof window !== "undefined") {
         window.dispatchEvent(new CustomEvent("connection:offline"));
       }
+      this.scheduleSSEReconnect();
     };
   }
 
   private closeSSE(): void {
+    if (this.sseReconnectTimeout !== null) {
+      clearTimeout(this.sseReconnectTimeout);
+      this.sseReconnectTimeout = null;
+    }
     if (this.eventSource) {
       this.eventSource.close();
       this.eventSource = null;
@@ -760,6 +776,9 @@ export class ServerPersistence {
     if (typeof document !== "undefined") {
       document.removeEventListener("visibilitychange", this.onVisibilityOrFocus);
     }
+
+    // Синхронный сброс keepalive-чанками (<= 48 KiB)
+    this.flushSync();
 
     if (this.hasQueuedMutations()) {
       if (this.isSaving) {
