@@ -24,7 +24,7 @@
 - **`client/`**: SPA на чистом TypeScript (без тяжелых фреймворков вроде React/Vue), сборщик Vite, SCSS для стилей. Прямое управление DOM-узлами и SVG-слоем для максимальной скорости отрисовки.
 - **`server/`**: Node.js + Express 5, MongoDB (Mongoose), JWT-авторизация, Google Identity Service, Telegram Bot (`telegraf`).
 - **`shared/`**: Общие TypeScript-типы и алгоритмы сериализации (`INodeDB.ts`, `ILNode.ts`, `IUser.ts`).
-- **`_base/`**: Внешний Git-субмодуль с базовыми утилитами (Router, EventEmitter, иконки).
+- **`client/src/lib/`**: Встроенные утилиты (Router, EventEmitter), перенесённые напрямую в кодовую базу вместо субмодуля `_base`.
 
 ### 1.3. Ключевые архитектурные паттерны
 - **Model-View Separation**: `LNode` (логика, координаты, данные) отделен от `VNode` (DOM-представление, стили, обработчики событий мыши).

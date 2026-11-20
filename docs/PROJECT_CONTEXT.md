@@ -12,9 +12,9 @@
 ## 1. Концепция и назначение проекта
 **a-nodes** — это бесконечный пространственный аутлайнер (Spatial Outliner & Visual Knowledge Graph), сочетающий древовидную структуру списков (WorkFlowy / Dynalist) с пространственной организацией на 2D-холсте (Miro / Heptabase) и концепцией синхронизированных клонов (Frame / Subframe / Clone system).
 
-- **Клиент**: Vanilla TypeScript, Vite, SCSS, SVG Canvas (`DeskSVG`), SPA роутер (`_base`).
+- **Клиент**: Vanilla TypeScript, Vite, SCSS, SVG Canvas (`DeskSVG`), встроенный SPA роутер (`client/src/lib/router`).
 - **Сервер**: Node.js, Express 5, TypeScript (`tsx`), MongoDB (Mongoose), Google OAuth, JWT, Telegraf Bot.
-- **Монорепозиторий**: npm workspaces (`client`, `server`, `shared`, submodule `_base`).
+- **Монорепозиторий**: npm workspaces (`client`, `server`, `shared`).
 
 ---
 

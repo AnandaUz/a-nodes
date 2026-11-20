@@ -15,10 +15,9 @@
 
 ```
 a-nodes/
-├── client/          # Frontend: Vite + TypeScript + SCSS (Vanilla TS UI, SVG Canvas)
+├── client/          # Frontend: Vite + TypeScript + SCSS (Vanilla TS UI, SVG Canvas, router/event-emitter в lib/)
 ├── server/          # Backend: Node.js, Express 5, MongoDB (Mongoose), Telegraf
 ├── shared/          # Общие типы данных и упаковщики битовых масок (INodeDB, ILNode)
-├── _base/           # Git-субмодуль: Router, EventEmitter, базовые SCSS-иконки
 ├── docs/            # Аналитика, архитектурный контекст и отчёты
 └── .tasks/          # Трекер текущих проектных задач (..task)
 ```
