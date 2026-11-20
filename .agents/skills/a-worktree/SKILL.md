@@ -169,7 +169,7 @@ description: >-
    ```bash
    git status
    ```
-3. Выполнить валидацию типов основного проекта:
+3. Выполнить валидацию основного проекта:
    ```bash
-   npm --prefix client run typecheck
+   npm run verify
    ```

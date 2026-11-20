@@ -5,12 +5,15 @@ import {
   extractFlagsFromS,
   patchFlagInS,
   packL,
+  unpackL,
   extractParentLIDFromL,
   toDB,
   fromDB,
   S_BITMASKS,
 } from "@shared/types/INodeDB";
 import { LNode_TextEdit } from "../LNode/LNode_TextEdit";
+import { LNode_TEClone } from "../LNode/LNode_TEClone";
+import { LNode_Page } from "../LNode/LNode_Page";
 
 describe("Битовые маски и упаковка s / L", () => {
   it("extractLIDFromS корректно извлекает 17-битный lID и безопасен к undefined/null", () => {
@@ -127,6 +130,70 @@ describe("Битовые маски и упаковка s / L", () => {
     expect(node.list.isListOpen).toBe(true);
     expect(node.list.isHiddenOpen).toBe(false);
     expect(node.out).toEqual([]);
+  });
+
+  it("unpackL корректно распаковывает tab, index и 17-битный parentLID", () => {
+    const packed = packL(5, 123, 131071);
+    const unpacked = unpackL(packed);
+    expect(unpacked).toEqual({ tab: 5, index: 123, parentLID: 131071 });
+    expect(unpackL(undefined)).toEqual({ tab: 1, index: 0, parentLID: undefined });
+  });
+
+  it("toDB и fromDB сохраняют поле A (mainNodeLID), isHiddenOpen и флаги фрейма i/o", () => {
+    const clone = new LNode_TEClone();
+    clone.lID = 55;
+    clone.clones.mainNodeLID = 131071;
+    clone.clones.sourceNodeId = "654321654321654321654321";
+    clone.list.isHiddenOpen = true;
+    clone.frame.isFrame = true;
+    clone.frame.isFrameIn = true;
+
+    const db = toDB(clone);
+    expect(db.A).toBeGreaterThan(0);
+    expect(db.i).toBe(true);
+    expect(db.o).toBeNull();
+
+    const restored = new LNode_TEClone();
+    fromDB(db, restored);
+    expect(restored.lID).toBe(55);
+    expect(restored.clones.mainNodeLID).toBe(131071);
+    expect(restored.clones.sourceNodeId).toBe("654321654321654321654321");
+    expect(restored.list.isHiddenOpen).toBe(true);
+    expect(restored.frame.isFrameIn).toBe(true);
+    expect(restored.frame.isFrameOut).toBe(false);
+
+    const outFrame = new LNode_TextEdit();
+    outFrame.lID = 56;
+    outFrame.frame.isFrame = true;
+    outFrame.frame.isFrameOut = true;
+    const outDb = toDB(outFrame);
+    expect(outDb.o).toBe(true);
+    expect(outDb.i).toBeNull();
+    const restoredOut = new LNode_TextEdit();
+    fromDB(outDb, restoredOut);
+    expect(restoredOut.frame.isFrameOut).toBe(true);
+  });
+
+  it("toDB и fromDB сохраняют поле D (repeatMode + date) и поле P (selectedOutLID + outLimit)", () => {
+    const page = new LNode_Page();
+    page.type = 4;
+    page.lID = 77;
+    page.selectedOutLID = 131071;
+    page.outLimit = 25;
+    page.repeatMode.mode = 1;
+    page.repeatMode.date = new Date(2027, 0, 15);
+
+    const db = toDB(page);
+    expect(db.P).toBeGreaterThan(0);
+    expect(db.D).toBeGreaterThan(0);
+
+    const restored = new LNode_Page();
+    fromDB(db, restored);
+    expect(restored.selectedOutLID).toBe(131071);
+    expect(restored.outLimit).toBe(25);
+    expect(restored.repeatMode.mode).toBe(1);
+    expect(restored.repeatMode.date).toBeInstanceOf(Date);
+    expect(Number.isNaN(restored.repeatMode.date!.getTime())).toBe(false);
   });
 });
 

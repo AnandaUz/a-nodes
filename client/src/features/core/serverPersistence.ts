@@ -5,13 +5,14 @@ import type { LNode } from "@/features/nodes/LNode/LNode";
 import { toDB, type INodeDB } from "@shared/types/INodeDB";
 import type { DeskSnapshot } from "./interfaces";
 import { areSnapshotsEqual } from "@/features/nodes/snapshotUtils";
-import { getToken } from "@services/auth.service";
 import { breadcrumbsService } from "@/features/breadcrumbs/breadcrumbsService";
 import {
   deskSnapshotStore,
   getPendingMutations,
   savePendingMutations,
 } from "@services/storage";
+import { flushPendingViaKeepalive } from "./persistenceKeepalive";
+import { PersistenceSSEClient } from "./persistenceSSE";
 
 interface ServerPersistenceOptions {
   apiUrl: string; // например '/api/desks'
@@ -38,9 +39,7 @@ export class ServerPersistence {
   private isUnmounted = false;
   private isFlushingUnmount = false;
 
-  private eventSource: EventSource | null = null;
-  private sseReconnectTimeout: ReturnType<typeof setTimeout> | null = null;
-  private sseReconnectAttempts = 0;
+  private sseClient: PersistenceSSEClient;
   private lastServerTime: string | null = null;
   private isFetchingDelta = false;
   private hasPendingDelta = false;
@@ -48,6 +47,13 @@ export class ServerPersistence {
 
   constructor(opts: ServerPersistenceOptions) {
     this.opts = opts;
+    this.sseClient = new PersistenceSSEClient({
+      deskId: opts.deskId,
+      isActive: () => !this.isUnmounted && core.serverPersistence === this,
+      onNodesUpdated: (serverTime) => {
+        void this.applyDelta(serverTime);
+      },
+    });
 
     this.unsubscribers = [
       core.store.on(EVENTS.node.updated, (node) => {
@@ -502,70 +508,7 @@ export class ServerPersistence {
   /** Синхронный сброс грязных нод через keepalive fetch (при закрытии/перезагрузке вкладки) */
   private flushSync(): void {
     const { nodes: snapshot, deleteIds } = this.collectAllPendingSnapshot();
-    if (snapshot.length === 0 && deleteIds.length === 0) return;
-
-    const token =
-      (document.cookie.match(/(?:^|;\s*)token=([^;]+)/) || [])[1] || getToken() || this.opts.token;
-    if (!token) return;
-
-    const API_URL = import.meta.env.VITE_API_URL;
-    const MAX_KEEPALIVE_BYTES = 48 * 1024;
-
-    if (snapshot.length > 0) {
-      const prepared = snapshot.map((node) =>
-        Object.fromEntries(
-          Object.entries(node).map(([k, v]) => [k, v === undefined ? null : v]),
-        ),
-      );
-
-      const chunks: Array<typeof prepared> = [];
-      let currentChunk: typeof prepared = [];
-      let currentBytes = 0;
-
-      for (const item of prepared) {
-        const itemBytes = new TextEncoder().encode(JSON.stringify(item)).length;
-        if (currentChunk.length > 0 && currentBytes + itemBytes > MAX_KEEPALIVE_BYTES) {
-          chunks.push(currentChunk);
-          currentChunk = [];
-          currentBytes = 0;
-        }
-        currentChunk.push(item);
-        currentBytes += itemBytes;
-      }
-      if (currentChunk.length > 0) {
-        chunks.push(currentChunk);
-      }
-
-      for (const chunk of chunks) {
-        try {
-          fetch(`${API_URL}/nodes/saveNodes`, {
-            method: "PUT",
-            keepalive: true,
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${token}`,
-              "X-Client-Id": api.clientId,
-            },
-            body: JSON.stringify({ nodes: chunk }),
-          }).catch(() => {});
-        } catch {}
-      }
-    }
-
-    if (deleteIds.length > 0) {
-      try {
-        fetch(`${API_URL}/nodes`, {
-          method: "DELETE",
-          keepalive: true,
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-            "X-Client-Id": api.clientId,
-          },
-          body: JSON.stringify({ ids: deleteIds.slice(0, 500) }),
-        }).catch(() => {});
-      } catch {}
-    }
+    flushPendingViaKeepalive(snapshot, deleteIds, this.opts.token);
   }
 
   private cacheCurrentNodes(): void {
@@ -612,11 +555,7 @@ export class ServerPersistence {
   private onVisibilityOrFocus = () => {
     if (typeof document === "undefined" || document.visibilityState !== "visible") return;
 
-    if (
-      this.eventSource &&
-      typeof EventSource !== "undefined" &&
-      this.eventSource.readyState === EventSource.CLOSED
-    ) {
+    if (this.sseClient.isClosed()) {
       void this.initSSE();
     }
 
@@ -680,77 +619,12 @@ export class ServerPersistence {
     }
   }
 
-  private scheduleSSEReconnect(): void {
-    if (this.isUnmounted || core.serverPersistence !== this) return;
-    if (this.sseReconnectTimeout !== null) return;
-
-    const delay = Math.min(30000, 1000 * Math.pow(2, this.sseReconnectAttempts));
-    this.sseReconnectAttempts++;
-
-    this.sseReconnectTimeout = setTimeout(() => {
-      this.sseReconnectTimeout = null;
-      void this.initSSE();
-    }, delay);
-  }
-
   private async initSSE(): Promise<void> {
-    if (typeof window === "undefined" || typeof EventSource === "undefined") return;
-    this.closeSSE();
-
-    const clientIdParam = `clientId=${encodeURIComponent(api.clientId)}`;
-    let sseUrl = `${import.meta.env.VITE_API_URL}/nodes/${this.opts.deskId}/events?${clientIdParam}`;
-
-    try {
-      const ticketRes = await api.post<{ ticket: string }>("/nodes/sse-ticket");
-      if (ticketRes?.ticket) {
-        sseUrl += `&ticket=${encodeURIComponent(ticketRes.ticket)}`;
-      } else {
-        this.scheduleSSEReconnect();
-        return;
-      }
-    } catch {
-      this.scheduleSSEReconnect();
-      return;
-    }
-
-    if (this.isUnmounted || core.serverPersistence !== this) return;
-
-    const es = new EventSource(sseUrl);
-    this.eventSource = es;
-
-    es.onopen = () => {
-      this.sseReconnectAttempts = 0;
-    };
-
-    es.onmessage = (event) => {
-      try {
-        const data = JSON.parse(event.data);
-        if (data?.type === "nodes_updated") {
-          if (data.senderId && data.senderId === api.clientId) return;
-          void this.applyDelta(data.serverTime);
-        }
-      } catch {
-        // Пропускаем служебные SSE-сообщения (например ": ping")
-      }
-    };
-    es.onerror = () => {
-      this.closeSSE();
-      if (typeof navigator !== "undefined" && !navigator.onLine && typeof window !== "undefined") {
-        window.dispatchEvent(new CustomEvent("connection:offline"));
-      }
-      this.scheduleSSEReconnect();
-    };
+    await this.sseClient.connect();
   }
 
   private closeSSE(): void {
-    if (this.sseReconnectTimeout !== null) {
-      clearTimeout(this.sseReconnectTimeout);
-      this.sseReconnectTimeout = null;
-    }
-    if (this.eventSource) {
-      this.eventSource.close();
-      this.eventSource = null;
-    }
+    this.sseClient.close();
   }
 
   unmount() {

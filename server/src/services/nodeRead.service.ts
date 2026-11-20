@@ -1,0 +1,241 @@
+import mongoose from "mongoose";
+import { Node } from "../models/Node";
+import {
+  isValidObjectId,
+  PUBLIC_READONLY_PAGE_IDS,
+  getUserOwnedPageIds,
+  canUserAccessPage,
+} from "./nodeAccess.service";
+import { syncPageOutSnapshot } from "./nodeOutSnapshot.service";
+
+export async function getNodesAndPageByNodeId(
+  nodeId: string,
+  userId?: string,
+  since?: Date,
+) {
+  const serverTime = new Date();
+  const isRoot = nodeId === "root";
+  if (!isRoot && !isValidObjectId(nodeId)) {
+    const err: any = new Error("Некорректный ID страницы");
+    err.status = 400;
+    throw err;
+  }
+
+  if (!(await canUserAccessPage(nodeId, userId, "read"))) {
+    const err: any = new Error("Доступ к этой странице запрещён");
+    err.status = 403;
+    throw err;
+  }
+
+  const pageFilter = isRoot ? null : new mongoose.Types.ObjectId(nodeId);
+
+  const nodeQuery: any = {
+    pI: pageFilter,
+  };
+  if (isRoot && userId && isValidObjectId(userId)) {
+    nodeQuery.UI = new mongoose.Types.ObjectId(userId);
+  }
+
+  // Дельта-синхронизация: возвращаем только изменившиеся/удаленные после since
+  if (since && !isNaN(since.getTime())) {
+    nodeQuery.lU = { $gt: since };
+  } else {
+    nodeQuery.inTrash = { $ne: true };
+    nodeQuery.$or = [
+      { ok: { $ne: true } },
+      { "exData.repeatDay": { $lt: new Date() } },
+    ];
+  }
+
+  const exStr = since ? "-__v -UI" : "-__v -inTrash -ok -UI";
+
+  const pageQuery: any = isRoot
+    ? null
+    : { _id: new mongoose.Types.ObjectId(nodeId) };
+
+  const [nodes, pageNode] = await Promise.all([
+    Node.find(nodeQuery).select(exStr).lean(),
+    pageQuery ? Node.findOne(pageQuery).select("-__v").lean() : null,
+  ]);
+
+  if (pageNode && PUBLIC_READONLY_PAGE_IDS.has(nodeId)) {
+    delete (pageNode as any).UI;
+  }
+
+  const isDelta = Boolean(since && !isNaN(since.getTime()));
+
+  // Фоновая синхронизация `out` для старых нод-страниц (T === 4), где `out` ещё не сохранён
+  for (const n of nodes as any[]) {
+    if (n.T === 4 && n.out === undefined && n._id) {
+      n.out = [];
+      void syncPageOutSnapshot(n._id);
+    }
+  }
+
+  // Подгрузка оригиналов для клонов (поле `c`), если оригиналы находятся на других страницах
+  const loadedIds = new Set(nodes.map((n: any) => String(n._id)));
+  const cloneSourceIds = new Set<string>();
+  for (const n of nodes as any[]) {
+    if (n.c && !loadedIds.has(String(n.c))) {
+      cloneSourceIds.add(String(n.c));
+    }
+    if (n.T === 4 && Array.isArray(n.out)) {
+      for (const group of n.out) {
+        for (const item of group.items || []) {
+          if (item.c && !loadedIds.has(String(item.c))) {
+            cloneSourceIds.add(String(item.c));
+          }
+        }
+      }
+    }
+  }
+  const missingSourceIds = [...cloneSourceIds]
+    .filter((id) => isValidObjectId(id))
+    .map((id) => new mongoose.Types.ObjectId(id));
+
+  if (missingSourceIds.length > 0 && userId) {
+    const ownedPages = await getUserOwnedPageIds(userId);
+    const ownedPageObjIds = [...ownedPages]
+      .filter((id) => isValidObjectId(id))
+      .map((id) => new mongoose.Types.ObjectId(id));
+
+    const sourcePageFilters: any[] = [{ pI: { $in: ownedPageObjIds } }];
+    if (isValidObjectId(userId)) {
+      sourcePageFilters.push({
+        pI: null,
+        UI: new mongoose.Types.ObjectId(userId),
+      });
+    }
+    const publicPageObjIds = [...PUBLIC_READONLY_PAGE_IDS]
+      .filter((id) => isValidObjectId(id))
+      .map((id) => new mongoose.Types.ObjectId(id));
+    if (publicPageObjIds.length > 0) {
+      sourcePageFilters.push({ pI: { $in: publicPageObjIds } });
+    }
+
+    const missingSources = await Node.find({
+      _id: { $in: missingSourceIds },
+      $or: sourcePageFilters,
+      inTrash: { $ne: true },
+    })
+      .select(exStr)
+      .lean();
+
+    for (const src of missingSources) {
+      if (!loadedIds.has(String(src._id))) {
+        loadedIds.add(String(src._id));
+        nodes.push(src);
+      }
+    }
+  }
+
+  if (isDelta) {
+    return { nodes, pageNode, serverTime, breadcrumbs: undefined };
+  }
+
+  const breadcrumbs: { id: string; title: string }[] = [];
+  const ownedPagesForBreadcrumbs = userId
+    ? await getUserOwnedPageIds(userId)
+    : new Set<string>();
+
+  let targetPageNode: any = pageNode;
+  if (!targetPageNode && !isRoot && isValidObjectId(nodeId)) {
+    const ownedPageObjIds = [...ownedPagesForBreadcrumbs]
+      .filter((id) => isValidObjectId(id))
+      .map((id) => new mongoose.Types.ObjectId(id));
+    targetPageNode = await Node.findOne({
+      pI: { $in: ownedPageObjIds },
+      $or: [{ "exData.url": nodeId }, { "exData.url": `/desk/${nodeId}` }],
+    })
+      .select("_id t pI")
+      .lean();
+  }
+
+  if (targetPageNode && !isRoot) {
+    breadcrumbs.unshift({
+      id: targetPageNode._id.toString(),
+      title: targetPageNode.t || targetPageNode.title || "",
+    });
+
+    const firstParentId = targetPageNode.pI;
+    if (firstParentId && isValidObjectId(firstParentId.toString())) {
+      const collectionName = Node.collection?.name || "nodes";
+      const aggResult = await Node.aggregate([
+        {
+          $match: {
+            _id: new mongoose.Types.ObjectId(firstParentId.toString()),
+          },
+        },
+        {
+          $graphLookup: {
+            from: collectionName,
+            startWith: "$pI",
+            connectFromField: "pI",
+            connectToField: "_id",
+            as: "ancestors",
+            maxDepth: 19,
+          },
+        },
+        {
+          $project: {
+            _id: 1,
+            t: 1,
+            pI: 1,
+            "ancestors._id": 1,
+            "ancestors.t": 1,
+            "ancestors.pI": 1,
+          },
+        },
+      ]);
+
+      const firstDoc = aggResult[0];
+      if (firstDoc) {
+        const ancestorsMap = new Map<string, any>();
+        ancestorsMap.set(firstDoc._id.toString(), firstDoc);
+        for (const anc of firstDoc.ancestors || []) {
+          ancestorsMap.set(anc._id.toString(), anc);
+        }
+
+        let currentParentId: any = firstParentId;
+        const visited = new Set<string>([targetPageNode._id.toString()]);
+        let depth = 0;
+
+        while (
+          currentParentId &&
+          isValidObjectId(currentParentId.toString()) &&
+          depth < 20
+        ) {
+          depth++;
+          const parentIdStr = currentParentId.toString();
+          if (visited.has(parentIdStr)) break;
+          visited.add(parentIdStr);
+
+          if (!ownedPagesForBreadcrumbs.has(parentIdStr)) break;
+          const parentNode = ancestorsMap.get(parentIdStr);
+          if (!parentNode) break;
+
+          const rawTitle = parentNode.t || parentNode.title || "";
+          const cleanTitle = rawTitle
+            .replace(/^[^\p{L}\p{N}]+/u, "")
+            .trim()
+            .toLowerCase();
+          const isHomeDesk =
+            cleanTitle === "главная" ||
+            cleanTitle === "главная страница" ||
+            cleanTitle === "home";
+
+          if (!isHomeDesk) {
+            breadcrumbs.unshift({
+              id: parentNode._id.toString(),
+              title: rawTitle,
+            });
+          }
+
+          currentParentId = parentNode.pI;
+        }
+      }
+    }
+  }
+
+  return { nodes, pageNode, serverTime, breadcrumbs };
+}

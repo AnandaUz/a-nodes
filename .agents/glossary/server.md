@@ -1,0 +1,28 @@
+## Сервер и API / Server & Node Service
+
+Backend-слой на Express 5 + Mongoose: авторизация, многопользовательская изоляция (`UI`), пакетное сохранение нод и пересчёт OUT-фреймов.
+
+### Term Mapping
+
+- **node.service**: Бизнес-логика загрузки досок, `bulkWrite` сохранения, корзины и OUT-фреймов.
+- **node.controller**: HTTP-слой валидации DTO (`zod`), проверки авторизации и ответов REST API.
+- **Node.ts**: Mongoose-схема коллекции `Nodes` с индексами по `pI`, `UI`, `inTrash`, `lU`, `c`.
+
+### Code References
+
+- **Server**:
+  - [node.service.ts](file:///a:/a-node_2.0/server/src/services/node.service.ts) — Фасад и запись (`bulkSaveNodes`, удаление, миграция `UI`) + реэкспорт подсервисов.
+  - [nodeAccess.service.ts](file:///a:/a-node_2.0/server/src/services/nodeAccess.service.ts) — Проверка прав и владения страницами (`canUserAccessPage`, `getUserPageIds`).
+  - [nodeRead.service.ts](file:///a:/a-node_2.0/server/src/services/nodeRead.service.ts) — Загрузка доски, дельта-синхронизация, кросс-досковые клоны и хлебные крошки.
+  - [nodeOutSnapshot.service.ts](file:///a:/a-node_2.0/server/src/services/nodeOutSnapshot.service.ts) — Пересчёт слепков OUT-фреймов (`syncPageOutSnapshot`).
+  - [nodeQuickAdd.service.ts](file:///a:/a-node_2.0/server/src/services/nodeQuickAdd.service.ts) — Быстрое добавление заметок (`findQuickTargets`, `createQuickNode`).
+  - [node.controller.ts](file:///a:/a-node_2.0/server/src/controllers/node.controller.ts) — REST-обработчики `/nodes/*`.
+  - [Node.ts](file:///a:/a-node_2.0/server/src/models/Node.ts) — Схема и индексы MongoDB.
+  - [sse.service.ts](file:///a:/a-node_2.0/server/src/services/sse.service.ts) — Realtime-уведомления.
+
+### Lifecycle
+
+1. **Запрос**: Express middleware проверяет JWT/сессию и кладёт `req.user.id`.
+2. **Валидация**: Контроллер валидирует тело запроса через Zod-схемы (`server/src/schemas/`).
+3. **Изоляция**: Сервис фильтрует/проставляет `UI` (`req.user.id`) и проверяет владение доской (`pI`).
+4. **БД и SSE**: Выполняется `bulkWrite`/запрос в MongoDB и при необходимости рассылается SSE-уведомление.

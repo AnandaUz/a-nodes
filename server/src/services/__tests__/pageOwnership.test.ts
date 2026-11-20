@@ -207,5 +207,39 @@ describe("Проверка доступа к страницам и владен�
       expect(textOp).toBeDefined();
       expect(textOp.updateOne.update.$set.UI).toBeUndefined();
     });
+
+    it("отклоняет сохранение без авторизованного userId", async () => {
+      await expect(
+        bulkSaveNodes([{ _id: new mongoose.Types.ObjectId().toString(), T: 1, t: "Test" }], ""),
+      ).rejects.toThrow("Не указан авторизованный пользователь");
+      expect(Node.bulkWrite).not.toHaveBeenCalled();
+    });
+
+    it("не допускает запись ноды в чужую страницу (multi-tenancy изоляция)", async () => {
+      const foreignPageId = new mongoose.Types.ObjectId().toString();
+      const foreignNodeId = new mongoose.Types.ObjectId().toString();
+
+      vi.mocked(Node.find).mockReturnValue(createChainableQuery([]));
+      vi.mocked(Node.findOne).mockReturnValue(
+        createChainableQuery({
+          _id: new mongoose.Types.ObjectId(foreignPageId),
+          UI: new mongoose.Types.ObjectId(otherUserId),
+          T: 4,
+        }),
+      );
+      vi.mocked(User.findById).mockReturnValue({
+        select: vi.fn().mockReturnValue({
+          lean: vi.fn().mockResolvedValue(null),
+        }),
+      } as any);
+
+      const res = await bulkSaveNodes(
+        [{ _id: foreignNodeId, T: 1, pI: foreignPageId, t: "Hacked" }],
+        userId,
+      );
+
+      expect(res.ids).toEqual([]);
+      expect(Node.bulkWrite).not.toHaveBeenCalled();
+    });
   });
 });

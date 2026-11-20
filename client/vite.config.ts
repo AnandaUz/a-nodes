@@ -6,6 +6,7 @@ export default defineConfig({
   test: {
     environment: "happy-dom",
     globals: true,
+    pool: "vmThreads",
   },
   server: {
     headers: {

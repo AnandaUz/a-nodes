@@ -1,19 +1,68 @@
+# Игнорируемые файлы и директории для AI-агента (синхронизировано с .agentignore)
+
+# Зависимости и lock-файлы
 node_modules/
+package-lock.json
+yarn.lock
+pnpm-lock.yaml
+
+# Сборки, кэши и артефакты TypeScript
 dist/
 dist-client/
 dist-server/
 client/dist/
+server/dist/
+build/
 .turbo/
 coverage/
+tsconfig.tsbuildinfo
+*.tsbuildinfo
+.eslintcache
+
+# Секреты и конфиденциальные данные
+.env
+.env.local
+.env.*
+*.pem
+
+# Логи и временные файлы
 *.log
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
-.eslintcache
 .DS_Store
+temp/
+tmp/
+*.patch
+
+# Медиа, шрифты и минифицированные ассеты
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.svg
+*.ico
+*.woff
+*.woff2
+*.ttf
+*.eot
+*.min.js
+*.min.css
+
+# Локальные БД, дампы и бэкапы
+.data/
 db_backups/
+*.dump
+*.sqlite
+*.db
+
+# IDE, Git и служебные утилиты
+.vscode/
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
 .git/
 .tools/
-tsconfig.tsbuildinfo
-*.tsbuildinfo
-

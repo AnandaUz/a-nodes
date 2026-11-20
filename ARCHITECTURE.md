@@ -1,4 +1,4 @@
-﻿# Architecture Overview: a-nodes
+# Architecture Overview: a-nodes
 
 Системная архитектура пространственного аутлайнера **a-nodes** — бесконечной визуальной доски со структурированными иерархическими списками, синхронизированными клонами и фреймами.
 
@@ -87,7 +87,9 @@ graph TD
 | **`L`** (List)   | Дерево и позиция                | `tab` (3 бита), `index` (12 бит), `parentLID` (17 бит)                                                                                                                                            |
 | **`A`** (Clones) | Связи клонов                    | `mainNodeLID` (17 бит)                                                                                                                                                                            |
 | **`D`** (Dates)  | Повторы и даты                  | `repeatMode` (3 бита), `daysFromStartDay` (13 бит от `2026-10-13`)                                                                                                                                |
+| **`P`** (Page)   | Настройки страницы (OUT)        | `selectedOutLID` (17 бит), `outLimit` (7 бит) — управление превью OUT-фреймов на `LNode_Page`                                                                                                     |
 | **`f`**          | Массив родителей                | `number[]` (`parentsLID` для фреймов)                                                                                                                                                             |
+| **`inTrash` / `out`** | Корзина и слепок OUT       | `inTrash: boolean` (мягкое удаление, индекс `{ pI: 1, inTrash: 1 }`), `out: IOutFrameData[]` (слепок OUT-фреймов)                                                                                 |
 
 ---
 

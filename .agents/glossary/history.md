@@ -16,7 +16,7 @@
   - [historyCommands.ts](file:///a:/a-node_2.0/client/src/features/core/commands/historyCommands.ts#L1-L120) — Команды фиксации координат нод до и после перетаскивания.
 - **View / Event Handlers**:
   - [c-main-menu](file:///a:/a-node_2.0/client/src/components/c-main-menu/c-main-menu.ts) — Кнопки Undo / Redo в панели управления.
-  - [shortcut.ts](file:///a:/a-node_2.0/client/src/features/core/shortcut.ts) — Горячие клавиши `Ctrl+Z` и `Ctrl+Y` / `Ctrl+Shift+Z`.
+  - [commands.ts](file:///a:/a-node_2.0/client/src/features/core/commands.ts) и [editorCommands.ts](file:///a:/a-node_2.0/client/src/features/core/commands/editorCommands.ts) — Горячие клавиши `Ctrl+Z` и `Ctrl+Y` / `Ctrl+Shift+Z`.
 - **Managers / DB**:
   - [core.ts](file:///a:/a-node_2.0/client/src/features/core/core.ts#L48) — Регистрация синглтона `core.history = new History()`.
 

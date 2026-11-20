@@ -11,6 +11,8 @@
     "restore:db": "tsx ./restore_db.ts",
     "restore:db:drop": "tsx ./restore_db.ts --drop",
     "typecheck": "npm --prefix client run typecheck && tsc -p server/tsconfig.json --noEmit",
+    "check:rules": "tsx ./.tools/check-agent-rules.ts",
+    "verify": "npm run typecheck && npm run check:rules && npm --prefix client test -- --reporter=dot && npm --prefix server test -- --reporter=dot",
     "test:nodes": "npm --prefix client test -- --run src/features/nodes",
     "test:related": "npm --prefix client run test:related --",
     "test:client": "npm run test -w client",

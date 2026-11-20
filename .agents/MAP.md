@@ -36,17 +36,19 @@
 
 | Путь | Назначение и ограничения |
 |---|---|
-| `client/src/features/core/` | Ядро приложения: шина `core.store`, `core.history`, `SelectManager`, `Tools`. |
-| `client/src/features/nodes/LNode/` | Логическая модель: базовый `LNode`, `TList` (списки), `TFrame` (фреймы), `nodeBits`. |
-| `client/src/features/nodes/VNode/` | Визуальное представление: `VTextEdit`, нативные элементы DOM, SVG рендеринг. |
-| `client/src/features/nodes/spatial/`| `SpatialIndex` (R-tree / grid) для быстрого пространственного поиска узлов на доске. |
-| `client/src/features/desk/` | Вьюпорт, панорамирование, масштабирование канваса и координатные сетки (`GRID.x = 50`). |
-| `shared/types/` | Контракты и сериализация: `INodeDB.ts` (битовые маски `s`, `L`, `A`, `D`, `P`), `IExData.ts`. |
-| `server/src/` | Сервер Express + Mongoose: многопользовательская изоляция (`userId`), валидация и персистентность. |
+| `client/src/features/core/` | Ядро приложения: шина `core.store`, `core.history`, `SelectManager`, `ServerPersistence`, команды и хоткеи. |
+| `client/src/features/nodes/LNode/` | Логическая модель: базовый `LNode`, `TList` (списки), `TFrame` (фреймы), `TClones`, `TRepeatMode`. |
+| `client/src/features/nodes/VNode/` | Визуальное представление: `VTextEdit`, `VTextEditClone`, `VPage` (OUT-фреймы), нативный DOM/SVG. |
+| `client/src/features/nodes/spatial/` | `SpatialIndex` (`RTree.ts`) для быстрого пространственного поиска и `ViewportCuller`. |
+| `client/src/features/nodes/` | Менеджеры графа: `NodeManager`, `nodeHierarchy`, `nodeSerialization`, `nodeTrashManager`, `nodeDiagnostics`. |
+| `client/src/features/desk/` | Вьюпорт (`desk.viewport`, `viewportTransform`, `viewportGestures`, `viewportCuller`), `DeskSVG` (`Ge_Path`), сетка (`GRID.x = 50`). |
+| `client/src/services/storage/` | Локальное хранение: `deskSnapshotStore` (IndexedDB-кэш и офлайн-очередь), `viewportStore`. |
+| `shared/types/` | Контракты и битовая упаковка: `INodeDB.ts` (`s`, `L`, `A`, `D`, `P`, `inTrash`, `out`), `IExData.ts`, `ILNode.ts`. |
+| `server/src/` | Express 5 + Mongoose: многопользовательская изоляция (`UI`), `node.service`, `sse.service` (realtime), Zod-схемы. |
 
 ## Ключевые инварианты потока данных
 
-1. **Мутации графа:** Строго через методы `LNode.list` (`setParent`, `clearParent`, `setPositionForChildren`) или команды истории (`HistoryCommand`).
-2. **Битовые поля:** Изменение состояния нод — только через типизированные свойства модели (`node.lID`, `node.frame.isFrame`, `node.hiddenBD`, `node.list.tab`, `node.list.index`, `node.clones.mainNodeLID`). Упаковка сырых чисел (`s`, `L`) разрешена только в `toDB()`.
-3. **Персистентность:** Нода помечается грязной (`node.save()`) и сохраняется дебаунсом через `core.serverPersistence`.
+1. **Мутации графа:** Строго через методы `LNode.list` (`setParent`, `clearParent`, `setPositionForChildren`) или команды истории (`ICommand`).
+2. **Битовые поля:** Изменение состояния нод — только через типизированные свойства модели (`node.lID`, `node.frame.isFrame`, `node.hiddenBD`, `node.list.tab`, `node.list.index`, `node.list.parentLID`, `node.clones.mainNodeLID`, `node.repeatMode`, `node.selectedOutLID`, `node.outLimit`). Упаковка сырых чисел (`s`, `L`, `A`, `D`, `P`) разрешена только в `toDB()`.
+3. **Персистентность:** Нода помечается грязной (`node.save()`), кэшируется в `deskSnapshotStore` (IndexedDB) и синхронизируется дебаунсом через `ServerPersistence` + realtime-обновления через SSE.
 

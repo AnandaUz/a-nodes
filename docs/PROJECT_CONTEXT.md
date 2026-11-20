@@ -55,11 +55,13 @@
 
 Для минимизации размера в MongoDB числа и флаги пакуются побитово:
 
-- `s` (universal): `lID` (17 бит, 0..131071), `isFrame` (1 бит), `hiddenBD` (1 бит).
+- `s` (universal): `lID` (17 бит, 0..131071), `isFrame` (1 бит), `hiddenBD` (1 бит), `isListClosed` (1 бит, 0 = открыт), `reserved` (1 бит), `isHiddenOpen` (1 бит).
 - `L` (list): `tab` (3 бита, 0..7), `index` (12 бит, 0..4095), `parentLID` (17 бит, 0..131071).
 - `A` (clones): `mainNodeLID` (17 бит).
 - `D` (dates/repeat): `repeatMode` (3 бита), `daysFromStartDay` (13 бит от `2026-10-13`).
+- `P` (page OUT): `selectedOutLID` (17 бит), `outLimit` (7 бит).
 - `f`: массив `number[]` — список `parentsLID` для фреймов.
+- Доп. подсистемы: `inTrash` (мягкое удаление / `nodeTrashManager`), `SpatialIndex` + `ViewportCuller`, `deskSnapshotStore` (IndexedDB-кэш), `sse.service` (realtime), `nodeDiagnostics`.
 
 > ⚠️ **Важное замечание (Gotcha)**: `parentLID` в `L` смещается на 15 бит при ширине 17 бит (15 + 17 = 32 бита). В JavaScript побитовые операторы работают с 32-битными знаковыми целыми (`Int32`), старший бит вызывает смену знака! При превышении требуется `BigInt` или `>>> 0`.
 

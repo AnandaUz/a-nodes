@@ -24,3 +24,9 @@
 | `!трансформация`, `!transformMove` | [.agents/glossary/transform-move.md](file:///a:/a-node_2.0/.agents/glossary/transform-move.md) |
 | `!селектор`, `!selectionRect` | [.agents/glossary/selection-rect.md](file:///a:/a-node_2.0/.agents/glossary/selection-rect.md) |
 | `!линияИндикатор`, `!dropIndicator` | [.agents/glossary/drop-indicator.md](file:///a:/a-node_2.0/.agents/glossary/drop-indicator.md) |
+| `!синхронизация`, `!persistence` | [.agents/glossary/persistence.md](file:///a:/a-node_2.0/.agents/glossary/persistence.md) |
+| `!sse`, `!realtime` | [.agents/glossary/sse.md](file:///a:/a-node_2.0/.agents/glossary/sse.md) |
+| `!корзина`, `!trash` | [.agents/glossary/trash.md](file:///a:/a-node_2.0/.agents/glossary/trash.md) |
+| `!вьюпорт`, `!desk` | [.agents/glossary/viewport.md](file:///a:/a-node_2.0/.agents/glossary/viewport.md) |
+| `!диагностика`, `!diagnostics` | [.agents/glossary/diagnostics.md](file:///a:/a-node_2.0/.agents/glossary/diagnostics.md) |
+| `!сервер`, `!server` | [.agents/glossary/server.md](file:///a:/a-node_2.0/.agents/glossary/server.md) |
