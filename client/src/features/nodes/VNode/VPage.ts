@@ -5,8 +5,50 @@ import VTextEdit from "@/features/nodes/VNode/VTextEdit";
 import { breadcrumbsService } from "@/features/breadcrumbs/breadcrumbsService";
 
 export class VPage extends VTextEdit {
+  ensureFrameBtn() {
+    if (this.body.querySelector(".el-frame-btn")) return;
+    const frameBlock = document.createElement("div");
+    frameBlock.classList.add("el-frame-btn");
+    frameBlock.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      Tools.stopEvent(e);
+    });
+    this.body.appendChild(frameBlock);
+
+    const btnAdd = document.createElement("div");
+    btnAdd.classList.add("btn", "ico", "ico-plus");
+    btnAdd.title = "Add Frame";
+    frameBlock.appendChild(btnAdd);
+
+    btnAdd.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      Tools.stopEvent(e);
+      (this.node as any)?.frame?.addFrame?.();
+    });
+  }
+
+  override turnOn_frameMode() {
+    if (this.isFrameMode) return;
+    this.isFrameMode = true;
+    this.body.classList.add("frame");
+    this.ensureFrameBtn();
+    this.renderSVG();
+  }
+
+  override turnOff_frameMode() {
+    if (!this.isFrameMode) return;
+    this.isFrameMode = false;
+    this.body.classList.remove("frame");
+    if (this.elFrameBg) {
+      this.elFrameBg.remove();
+      this.elFrameBg = null;
+    }
+    this.renderSVG();
+  }
+
   init() {
     super.init();
+    this.ensureFrameBtn();
 
     const btnEl = this.body.querySelector(".btn-el") as HTMLElement;
     if (btnEl) {
@@ -106,5 +148,6 @@ export class VPage extends VTextEdit {
   }
   render() {
     super.render();
+    this.ensureFrameBtn();
   }
 }

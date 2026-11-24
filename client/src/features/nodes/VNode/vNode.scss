@@ -350,15 +350,48 @@
     }
 
     &.v-n-page {
+        grid-template-columns: 0px [title] 1fr [p-end] auto [end] auto [s-end];
+
         .page-btns {
             --w: 16px;
-            grid-column: end/s-end;
+            grid-column: p-end/end;
             grid-row: title;
             display: inline-flex;
             align-items: center;
             gap: 8.7px;
             margin-left: 8px;
             z-index: 10;
+        }
+
+        .el-frame-btn {
+            grid-column: end/s-end;
+            grid-row: title;
+            --w: 16px;
+            width: 28px;
+            height: 28px;
+            margin-left: 8.7px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            z-index: 10;
+
+            .btn {
+                --w: 16px;
+                width: 28px;
+                height: 28px;
+                cursor: pointer;
+                background: url("@/assets/ico-page-union.svg") no-repeat center;
+                background-size: var(--w, 16px) var(--w, 16px);
+                opacity: 0.7;
+                filter: none;
+                transition: background-size 0.18s ease, opacity 0.18s ease;
+
+                &:hover {
+                    opacity: 1;
+                    background-size: 28px 28px;
+                    transform: none;
+                }
+            }
         }
 
         .btn-put-into {
@@ -394,6 +427,7 @@
         }
 
         .el-title {
+            grid-column: title/p-end;
             color: #485d65;
             font-size: 24px;
             text-indent: 0;
@@ -401,7 +435,6 @@
         }
 
         &.frame {
-            grid-template-columns: 0px [title] 1fr [p-end] auto [end] auto [s-end];
             background-color: #f4dff9;
             border: 1px solid #dba1e0;
             border-radius: 11px 11px 0 0;
@@ -411,50 +444,13 @@
             padding-right: 12px;
 
             .el-title {
-                grid-column: title/p-end;
-                color: #485d65;
-                font-size: 24px;
                 min-height: 40px;
                 display: flex;
                 align-items: center;
-                padding-left: 12px;
-                text-indent: 0;
             }
 
             .el-list-btns {
                 margin-left: 12px;
-            }
-
-            .page-btns {
-                grid-column: p-end/end;
-                grid-row: title;
-            }
-
-            .el-frame-btn {
-                grid-column: end/s-end;
-                grid-row: title;
-                --w: 28px;
-                width: var(--w);
-                height: var(--w);
-                margin-left: 8.7px;
-                display: flex;
-                align-items: center;
-                justify-content: center;
-
-                .btn {
-                    --w: 21.4px;
-                    width: var(--w);
-                    height: var(--w);
-                    background: url("@/assets/ico-page-union.svg") no-repeat center / contain;
-                    opacity: 0.7;
-                    filter: none;
-                    transition: transform 0.15s ease, opacity 0.15s ease;
-
-                    &:hover {
-                        opacity: 1;
-                        transform: scale(1.1);
-                    }
-                }
             }
         }
     }

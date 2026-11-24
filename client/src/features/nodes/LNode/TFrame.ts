@@ -131,7 +131,9 @@ export default class TFrame {
   /** подключаем детей к родителям */
   init() {
     this.clearParentConnections();
-    (this.owner.vNode as VTextEdit)?.turnOn_frameMode();
+    if (this.owner.type !== 4) {
+      (this.owner.vNode as VTextEdit)?.turnOn_frameMode();
+    }
     this.updateIoClasses();
 
     const seenParents = new Set<LNode_TextEdit>();
@@ -212,7 +214,7 @@ export default class TFrame {
   /** связать: parent становится родителем этого фрейма */
   linkToParent(parent: LNode_TextEdit, recordHistory = true) {
     if (!this.canLinkTo(parent)) return;
-    if (!parent.frame.isFrame) {
+    if (!parent.frame.isFrame && parent.type !== 4) {
       parent.frame.turnOn_frameMode();
     }
     core.nodeManager.ensureLID(parent);

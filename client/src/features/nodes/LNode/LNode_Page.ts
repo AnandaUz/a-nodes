@@ -210,12 +210,15 @@ export class LNode_Page extends LNode_TextEdit {
       }
     }
 
-    if (!this.frame.isFrame || !this.vNode?.isFrameMode) {
-      this.frame.turnOn_frameMode();
+    if (!this.frame.isFrame) {
+      this.frame.isFrame = true;
     }
 
     const hasChildren = Boolean(this.list?.children && this.list.children.size > 0);
     if (hasChildren) {
+      if (!this.vNode?.isFrameMode) {
+        this.vNode?.turnOn_frameMode();
+      }
       applyTreeVisibility(this);
       this.frame.initBtns();
       this.frame.setBtnsState();
@@ -225,8 +228,13 @@ export class LNode_Page extends LNode_TextEdit {
           core.nodeManager.spatialIndex.update(outNode);
         }
       }
+    } else {
+      if (this.vNode?.isFrameMode) {
+        this.vNode.turnOff_frameMode();
+      }
     }
     this.vNode?.renderSVG();
+    this.frame.redrawPaths();
     (this.vNode as VPage | undefined)?.refreshListBtns();
   }
 }
