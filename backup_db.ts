@@ -3,7 +3,7 @@ import { connectDB } from "./server/src/db";
 import { runDailyBackup, getBackupDir } from "./server/src/services/backup.service";
 import mongoose from "mongoose";
 
-const force = process.argv.includes("--force") || true;
+const force = process.argv.includes("--force");
 
 async function main() {
   console.log(`[backup] Запуск дампа базы в ${getBackupDir()}...`);

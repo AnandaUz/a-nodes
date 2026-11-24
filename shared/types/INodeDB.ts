@@ -162,20 +162,11 @@ export interface INodeSnapshot extends INodeDB {
 
 const START_DATE_UTC_MS = Date.UTC(2020, 0, 1);
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
-const OLD_START_DATE_UTC_MS = Date.UTC(2026, 9, 13);
 
 export const daysFromStartDay = {
   getDate(days: number | undefined): Date | null {
     if (days === undefined || days <= 0) return null;
     const utcDate = new Date(START_DATE_UTC_MS + (days - 1) * MS_PER_DAY);
-    if (utcDate.getUTCFullYear() < 2026) {
-      const oldUtcDate = new Date(OLD_START_DATE_UTC_MS + days * MS_PER_DAY);
-      return new Date(
-        oldUtcDate.getUTCFullYear(),
-        oldUtcDate.getUTCMonth(),
-        oldUtcDate.getUTCDate(),
-      );
-    }
     return new Date(
       utcDate.getUTCFullYear(),
       utcDate.getUTCMonth(),
