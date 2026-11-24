@@ -142,7 +142,7 @@ export default class TFrame {
       if (
         parentNode &&
         parentNode !== this.owner &&
-        parentNode.frame?.isFrame &&
+        (parentNode.frame?.isFrame || parentNode.type === 4) &&
         !seenParents.has(parentNode) &&
         this.canLinkTo(parentNode)
       ) {
@@ -205,13 +205,16 @@ export default class TFrame {
   }
   /** можно ли сделать parent родителем этого фрейма (дубли, self, циклы — нельзя) */
   canLinkTo(parent: LNode_TextEdit): boolean {
-    if (parent === this.owner || !parent.frame.isFrame) return false;
+    if (parent === this.owner || (!parent.frame.isFrame && parent.type !== 4)) return false;
     for (const p of this.parents) if (p.node === parent) return false;
     return !this.hasDescendant(parent);
   }
   /** связать: parent становится родителем этого фрейма */
   linkToParent(parent: LNode_TextEdit, recordHistory = true) {
     if (!this.canLinkTo(parent)) return;
+    if (!parent.frame.isFrame) {
+      parent.frame.turnOn_frameMode();
+    }
     core.nodeManager.ensureLID(parent);
     core.nodeManager.ensureLID(this.owner);
     const before = recordHistory ? toDB(this.owner) : null;
@@ -221,6 +224,7 @@ export default class TFrame {
     parent.frame.setBtnsState();
     this.parentsLID = this.pack();
     this.owner.save();
+    parent.save();
     this.redrawPaths();
     if (before && core.history) {
       const cmd = new SnapshotDiffCommand(

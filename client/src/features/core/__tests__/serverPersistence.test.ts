@@ -288,6 +288,21 @@ describe("ServerPersistence", () => {
       await vi.advanceTimersByTimeAsync(1100);
       expect(mocks.api.deleteNodesBatch).toHaveBeenCalledWith(["d"]);
     });
+
+    it("при ошибке 404 в deleteNodesBatch не возвращает id в очередь повторной отправки", async () => {
+      mocks.api.deleteNodesBatch.mockRejectedValueOnce(
+        new Error("Ошибка пакетного удаления нод: HTTP 404"),
+      );
+      const nodeD = makeNode("d");
+      sp.deleteNode(nodeD);
+
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(mocks.api.deleteNodesBatch).toHaveBeenCalledWith(["d"]);
+
+      mocks.api.deleteNodesBatch.mockClear();
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(mocks.api.deleteNodesBatch).not.toHaveBeenCalled();
+    });
   });
 
   describe("unmount", () => {

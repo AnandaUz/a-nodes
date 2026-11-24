@@ -202,7 +202,7 @@ export class Core {
       if (typeof document !== "undefined" && "fonts" in document) {
         await Promise.race([
           document.fonts.ready,
-          new Promise((resolve) => setTimeout(resolve, 2000)),
+          new Promise((resolve) => setTimeout(resolve, 150)),
         ]);
       }
       if (this.initGeneration !== generation) return;

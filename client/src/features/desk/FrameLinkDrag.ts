@@ -28,7 +28,11 @@ export class FrameLinkDrag {
     const src = this.source!;
     for (const node of core.nodeManager.nodes.values()) {
       const n = node as LNode_TextEdit;
-      if (!n.frame?.isFrame || n === src) continue;
+      if (n === src) continue;
+      if (n.type === 4 && n.frame && !n.frame.isFrame) {
+        n.frame.turnOn_frameMode();
+      }
+      if (!n.frame?.isFrame && n.type !== 4) continue;
       if (!src.frame.canLinkTo(n)) continue;
       const r = n.getNodeRect(true);
       if (x >= r.x && x <= r.x + r.width && y >= r.y && y <= r.y + r.height)

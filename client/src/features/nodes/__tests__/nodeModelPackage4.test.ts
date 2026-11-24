@@ -4,6 +4,8 @@ import { core } from "@/features/core/core";
 import { NODE_TYPES } from "../node-registry";
 import { LNode_TextEdit } from "../LNode/LNode_TextEdit";
 import { putNodeInTrash, restoreNodeFromTrash, createDeleteCommand } from "../nodeTrashManager";
+import { processNodeLinksAndCompatibility } from "../nodeInstantiate";
+import { clearParent } from "../LNode/listHierarchy";
 import { areNodesEqual } from "../snapshotUtils";
 import type { INodeDB } from "@shared/types/INodeDB";
 
@@ -100,5 +102,37 @@ describe("Пакет 4: Клиентская модель (LNode, клоны, к
     expect(parent.inTrash).toBe(false);
     expect(child1.list.tab).toBe(1);
     expect(child2.list.tab).toBe(2);
+  });
+
+  it("processNodeLinksAndCompatibility сохраняет parentLID, если родитель временно не найден", () => {
+    const manager = core.nodeManager;
+    const node = manager.createNode({ type: NODE_TYPES.TEXT_EDIT.id }) as LNode_TextEdit;
+    node.list.parentLID = 9999; // Родителю присвоен LID, но в manager он еще не зарегистрирован
+
+    processNodeLinksAndCompatibility(node, manager);
+
+    // parentLID не должен сбрасываться в undefined, чтобы связь не потерялась при автосохранении
+    expect(node.list.parentLID).toBe(9999);
+    expect(node.list.parentNode).toBeNull();
+  });
+
+  it("clearParent фиксирует координаты ноды относительно родителя, если у ноды были нули", () => {
+    const manager = core.nodeManager;
+    const parent = manager.createNode({ type: NODE_TYPES.TEXT_EDIT.id, x: 500, y: 300 }) as LNode_TextEdit;
+    const child = manager.createNode({ type: NODE_TYPES.TEXT_EDIT.id, x: 0, y: 0 }) as LNode_TextEdit;
+
+    child.list.initParent(parent);
+    child.list.tab = 1;
+    // Сбрасываем сырые x и y в 0 (как после fromDB до вызова clearParent)
+    child.setRawX(0);
+    child.setRawY(0);
+
+    clearParent(child.list, child);
+
+    expect(child.list.parentNode).toBeNull();
+    expect(child.list.parentLID).toBeUndefined();
+    // Координаты должны быть вычислены относительно родителя, а не остаться в (0, 0)
+    expect(child.x).toBeGreaterThan(0);
+    expect(child.y).toBeGreaterThan(0);
   });
 });

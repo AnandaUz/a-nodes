@@ -223,11 +223,22 @@ export function diffDeskSnapshot(
     }
   });
 
+  manager.nodes.forEach((node) => {
+    if (node.list?.children && node.list.children.size > 0) {
+      const sorted = node.list.getSortedChildren();
+      sorted.forEach((ch, idx) => {
+        if (ch.list && ch.list.index !== idx) {
+          ch.list.index = idx;
+        }
+      });
+    }
+  });
+
   manager.initCloneLinks();
   manager.setPositionForAllLinkedChildNodes();
 
   const frames = Array.from(manager.nodes).filter(
-    (n) => (n as LNode_TextEdit).frame?.isFrame,
+    (n) => (n as LNode_TextEdit).frame?.isFrame || n.type === NODE_TYPES.PAGE.id,
   ) as LNode_TextEdit[];
 
   for (const frameNode of frames) {

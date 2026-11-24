@@ -23,9 +23,7 @@ export function instantiateSubgraph(
     const rawType = nodeData.T ?? (nodeData as any).type;
     const isFrameAdaptation =
       rawType === NODE_TYPES.FRAME.main || rawType === 21;
-    const type = isFrameAdaptation
-      ? NODE_TYPES.TEXT_EDIT.id
-      : (rawType ?? 0);
+    const type = isFrameAdaptation ? NODE_TYPES.TEXT_EDIT.id : (rawType ?? 0);
     const node = manager.addNode(type);
 
     fromDB(nodeData, node);
@@ -208,12 +206,23 @@ export function processNodeLinksAndCompatibility(
   // если дата repeatMode вышла, то показывает
   if (node.repeatMode.date) {
     const now = new Date();
-    if (node.repeatMode.date < now && node.hiddenBD) {
-      node.hiddenBD = false;
-      if (!node.repeatMode.mode || node.repeatMode.mode <= 0) {
-        node.repeatMode.date = null;
+    if (node.repeatMode.date < now) {
+      let changed = false;
+      if (node.hiddenBD) {
+        node.hiddenBD = false;
+        changed = true;
       }
-      node.save();
+      if (
+        !node.repeatMode.mode ||
+        node.repeatMode.mode <= 0 ||
+        !node.hiddenBD
+      ) {
+        node.repeatMode.date = null;
+        changed = true;
+      }
+      if (changed) {
+        node.save();
+      }
     }
   }
   // показываем кому быть видимым кому нет
@@ -249,7 +258,7 @@ export function processNodeLinksAndCompatibility(
         }
         node.list.initParent(parentNode);
       }
-    } else {
+    } else if (parentNode && parentNode.inTrash) {
       if (node.list.parentNode) {
         node.list.parentNode.list.children?.delete(node);
         node.list.parentNode.list.invalidateChildrenOrder();
@@ -257,6 +266,15 @@ export function processNodeLinksAndCompatibility(
         node.list.parentNode = null;
       }
       node.list.parentLID = undefined;
+    } else {
+      // Родитель временно не найден в NodeManager (частичная дельта или разный порядок загрузки).
+      // Не сбрасываем parentLID, чтобы не уничтожить связь в БД при автосохранении.
+      if (node.list.parentNode) {
+        node.list.parentNode.list.children?.delete(node);
+        node.list.parentNode.list.invalidateChildrenOrder();
+        node.list.parentNode.vNode?.refreshListBtns?.();
+        node.list.parentNode = null;
+      }
     }
   } else if (node.list.parentNode) {
     node.list.parentNode.list.children?.delete(node);
@@ -269,7 +287,11 @@ export function processNodeLinksAndCompatibility(
   if (frame && frame.parentsLID?.length) {
     frame.parentsLID = frame.parentsLID.filter((pLid) => {
       const pNode = manager.getNodeByLID(pLid);
-      return pNode && !pNode.inTrash && (pNode as LNode_TextEdit).frame?.isFrame;
+      return (
+        pNode &&
+        !pNode.inTrash &&
+        ((pNode as LNode_TextEdit).frame?.isFrame || pNode.type === 4)
+      );
     });
   }
 }

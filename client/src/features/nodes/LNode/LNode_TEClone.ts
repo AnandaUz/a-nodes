@@ -32,7 +32,7 @@ export class LNode_TEClone extends LNode_TextEdit {
 
   setLineOfParentsTitle() {
     const vNode = this.vNode;
-    if (!vNode) return;
+    if (!vNode || !vNode.elLineOfParentsTitle) return;
     vNode.elLineOfParentsTitle.innerHTML = "";
 
     const mainNode = this.clones.mainNode;

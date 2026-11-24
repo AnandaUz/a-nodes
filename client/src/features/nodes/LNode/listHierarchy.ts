@@ -142,7 +142,7 @@ export function checkTree(owner: LNode): void {
 /**
  * @contract
  *   Предусловия: owner прикреплен или открепляется от list.parentNode.
- *   Постусловия: очищает родительские ссылки, сбрасывает tab = 0, удаляет клоны при необходимости,
+ *   Постусловия: очищает родительские ссылки, сбрасывает tab = 0,
  *                возвращает список родителей, требующих обновления геометрии.
  */
 export function clearParent(list: TList, owner: LNode): LNode[] {
@@ -157,6 +157,13 @@ export function clearParent(list: TList, owner: LNode): LNode[] {
     parentNode.list.invalidateRectCache();
     parentNode.vNode?.refreshListBtns?.();
     willRefParent.push(parentNode);
+
+    if (!owner.x && !owner.y) {
+      const currentX = parentNode.x + GRID.x * (list.tab || 1);
+      const currentY = parentNode.y + (parentNode.vNode?.height ?? 50);
+      owner.setRawX(Tools.getDiskPosition(currentX));
+      owner.setRawY(Math.round(currentY));
+    }
 
     const isRepeat =
       (owner.repeatMode?.mode ?? 0) > 0 ||
@@ -184,9 +191,6 @@ export function clearParent(list: TList, owner: LNode): LNode[] {
   list.parentNode = null;
   list.index = undefined;
   list.tab = 0;
-  if ((owner as any).clones?.nodes?.size) {
-    core.nodeManager?.removeAllClones(owner as any);
-  }
   if (owner.vNode?.body) {
     delete owner.vNode.body.dataset.totaltab;
     owner.vNode.refreshBodyRect();
@@ -296,19 +300,30 @@ export function setParent(
 
   const siblings = [...parent.list.children]
     .filter((ch) => ch !== owner)
-    .sort((a, b) => (a.list.index ?? 0) - (b.list.index ?? 0));
+    .sort(
+      (a, b) =>
+        (a.list.index ?? 0) - (b.list.index ?? 0) ||
+        ((a.lID ?? 0) - (b.lID ?? 0)),
+    );
 
   const targetIdx = isCollapsed
     ? siblings.length
     : Math.max(0, Math.min(Math.round(newIndex), siblings.length));
   siblings.splice(targetIdx, 0, owner);
 
+  let ownerSaved = false;
   siblings.forEach((node, index) => {
-    if (node.list && node.list.index !== index) {
-      node.list.index = index;
-      node.save();
+    if (node.list) {
+      if (node.list.index !== index) {
+        node.list.index = index;
+        node.save();
+        if (node === owner) ownerSaved = true;
+      }
     }
   });
+  if (!ownerSaved) {
+    owner.save();
+  }
 
   if (isCollapsed) {
     owner.hidden = true;

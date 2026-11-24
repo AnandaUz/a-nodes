@@ -44,7 +44,11 @@ function startCurrentProject() {
 }
 
 console.log("Starting build client");
-execSync("npm run build", { cwd: `${SOURCE}/client`, stdio: "inherit" });
+execSync("npm run build", {
+  cwd: `${SOURCE}/client`,
+  stdio: "inherit",
+  env: { ...process.env, VITE_API_URL: `http://localhost:${SERVER_PORT}` },
+});
 
 console.log("Starting build server");
 execSync("npm run build", { cwd: `${SOURCE}/server`, stdio: "inherit" });

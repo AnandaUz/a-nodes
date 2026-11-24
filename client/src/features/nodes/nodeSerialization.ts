@@ -65,6 +65,17 @@ export function loadDeskSnapshot(
   });
 
   manager.nodes.forEach((node) => {
+    if (node.list?.children && node.list.children.size > 0) {
+      const sorted = node.list.getSortedChildren();
+      sorted.forEach((ch, idx) => {
+        if (ch.list && ch.list.index !== idx) {
+          ch.list.index = idx;
+        }
+      });
+    }
+  });
+
+  manager.nodes.forEach((node) => {
     if (!node.list.parentNode) {
       applyTreeVisibility(node);
     }

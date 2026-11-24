@@ -6,7 +6,7 @@ c-loading {
   z-index: var(--z-header, 500);
 
   opacity: 0;
-  transition: opacity 0.5s ease;
+  transition: opacity 0.15s ease;
   pointer-events: none;
   // display: none;
 
@@ -25,5 +25,39 @@ c-loading {
   canvas {
     width: 200px;
     height: 200px;
+  }
+
+  &[mini] {
+    position: relative;
+    top: auto;
+    left: auto;
+    transform: none;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 0;
+    height: 28px;
+    margin-right: -0.75rem;
+    opacity: 0;
+    overflow: hidden;
+    pointer-events: none;
+    transition: width 0.2s ease, opacity 0.15s ease, margin-right 0.2s ease;
+
+    &.show {
+      width: 28px;
+      margin-right: 0;
+      opacity: 1;
+    }
+
+    .text {
+      display: none;
+    }
+
+    canvas {
+      width: 28px;
+      height: 28px;
+      flex-shrink: 0;
+    }
   }
 }

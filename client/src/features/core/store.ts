@@ -7,6 +7,8 @@ export const EVENTS = {
   loader: {
     show: "loader:show",
     hide: "loader:hide",
+    miniShow: "loader:mini:show",
+    miniHide: "loader:mini:hide",
   },
   mode: {
     changed: "mode:changed",
@@ -75,6 +77,8 @@ export type DeskEvents = AssertExactEvents<{
   [EVENTS.vNode.pointer.up]: VNode;
   [EVENTS.loader.show]: void;
   [EVENTS.loader.hide]: void;
+  [EVENTS.loader.miniShow]: void;
+  [EVENTS.loader.miniHide]: void;
   [EVENTS.mode.changed]: { key: string; value: unknown };
 }>;
 

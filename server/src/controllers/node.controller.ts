@@ -226,10 +226,7 @@ export const deleteNodeController = async (req: Request, res: Response) => {
           senderId,
         );
       }
-      if (!deleteResult.allowedIds || deleteResult.allowedIds.length === 0) {
-        return res.status(404).json({ success: false, error: "Ноды не найдены или нет прав для удаления" });
-      }
-      return res.json({ success: true, ids: deleteResult.allowedIds });
+      return res.json({ success: true, ids: deleteResult.allowedIds || [] });
     }
 
     const id = req.params["id"] as string;

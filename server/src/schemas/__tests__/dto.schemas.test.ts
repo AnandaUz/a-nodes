@@ -61,6 +61,24 @@ describe("DTO Валидация (Zod)", () => {
       const result = saveNodesDtoSchema.safeParse(input);
       expect(result.success).toBe(false);
     });
+
+    it("принимает ноды с пустыми _id, массивом f и булевыми флагами i/o", () => {
+      const input = {
+        nodes: [
+          {
+            _id: "",
+            pI: "",
+            c: null,
+            f: [100, 200],
+            i: true,
+            o: null,
+            t: "New Frame Node",
+          },
+        ],
+      };
+      const result = saveNodesDtoSchema.safeParse(input);
+      expect(result.success).toBe(true);
+    });
   });
 
   describe("updateSettingsDtoSchema", () => {

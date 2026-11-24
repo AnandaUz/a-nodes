@@ -11,8 +11,13 @@ export class VPage extends VTextEdit {
     const btnEl = this.body.querySelector(".btn-el") as HTMLElement;
     if (btnEl) {
       btnEl.addEventListener("pointerdown", (e) => {
-        if (e.button !== 0) return;
+        if (e.button !== 0 && e.button !== 1) return;
         Tools.stopEvent(e);
+      });
+      btnEl.addEventListener("mousedown", (e) => {
+        if (e.button === 1) {
+          Tools.stopEvent(e);
+        }
       });
       btnEl.addEventListener("touchstart", (e) => {
         e.stopPropagation();
@@ -48,7 +53,10 @@ export class VPage extends VTextEdit {
         const isInternal = url.startsWith("/") && !url.startsWith("//");
 
         if (openInNewTab || !isInternal) {
-          window.open(url, "_blank", "noopener,noreferrer");
+          const win = window.open(url, "_blank");
+          try {
+            win?.focus();
+          } catch {}
         } else {
           const deskTargetId =
             essUrl && /^[a-f0-9]{24}$/i.test(essUrl) ? essUrl : _id;
@@ -68,7 +76,20 @@ export class VPage extends VTextEdit {
         ) {
           return;
         }
-        navigateToPage(false);
+        navigateToPage(e.ctrlKey || e.metaKey);
+      });
+
+      btnEl.addEventListener("auxclick", (e) => {
+        if (e.button === 1) {
+          Tools.stopEvent(e);
+          if (
+            core.mode.isPinching ||
+            Date.now() - core.mode.lastPinchEndTime < 300
+          ) {
+            return;
+          }
+          navigateToPage(true);
+        }
       });
     }
   }

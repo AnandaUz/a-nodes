@@ -11,6 +11,11 @@ export class LNode_Page extends LNode_TextEdit {
   override outLimit: number = 10;
   private renderedOutNodes = new Map<string, LNode>();
 
+  constructor() {
+    super();
+    this.frame.isFrame = true;
+  }
+
   getVNodeType() {
     return VPage;
   }
@@ -205,11 +210,12 @@ export class LNode_Page extends LNode_TextEdit {
       }
     }
 
+    if (!this.frame.isFrame || !this.vNode?.isFrameMode) {
+      this.frame.turnOn_frameMode();
+    }
+
     const hasChildren = Boolean(this.list?.children && this.list.children.size > 0);
     if (hasChildren) {
-      if (!this.frame.isFrame || !this.vNode?.isFrameMode) {
-        this.frame.turnOn_frameMode();
-      }
       applyTreeVisibility(this);
       this.frame.initBtns();
       this.frame.setBtnsState();
@@ -219,13 +225,8 @@ export class LNode_Page extends LNode_TextEdit {
           core.nodeManager.spatialIndex.update(outNode);
         }
       }
-      this.vNode?.renderSVG();
-    } else {
-      if (this.frame.isFrame || this.vNode?.isFrameMode) {
-        this.frame.turnOff_frameMode();
-        this.vNode?.renderSVG();
-      }
     }
+    this.vNode?.renderSVG();
     (this.vNode as VPage | undefined)?.refreshListBtns();
   }
 }

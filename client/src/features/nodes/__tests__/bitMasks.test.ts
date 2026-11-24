@@ -195,5 +195,18 @@ describe("Битовые маски и упаковка s / L", () => {
     expect(restored.repeatMode.date).toBeInstanceOf(Date);
     expect(Number.isNaN(restored.repeatMode.date!.getTime())).toBe(false);
   });
+
+  it("fromDB восстанавливает старые значения D (эпоха 13.10.2026), предотвращая даты 2020 года", () => {
+    // В старой системе days=27 при mode=1 давало D = 1 | (27 << 3) = 217 (дата 09.11.2026)
+    const oldD = (1 | (27 << 3)) >>> 0;
+    const node = new LNode_TextEdit();
+    fromDB({ _id: "test", D: oldD }, node);
+
+    expect(node.repeatMode.mode).toBe(1);
+    expect(node.repeatMode.date).toBeInstanceOf(Date);
+    expect(node.repeatMode.date!.getFullYear()).toBe(2026);
+    expect(node.repeatMode.date!.getMonth()).toBe(10); // ноябрь (0-based 10)
+    expect(node.repeatMode.date!.getDate()).toBe(9);
+  });
 });
 

@@ -14,8 +14,14 @@ export function reInitAllNodes(manager: NodeManager): void {
     node.repeatMode.refreshIndicator();
   });
 
+  manager.nodes.forEach((node) => {
+    if (node.type === 4) {
+      node.checkOutNodesMode?.();
+    }
+  });
+
   const frames = [...manager.nodes.values()].filter(
-    (node: any) => node?.frame?.isFrame,
+    (node: any) => node?.frame?.isFrame || node?.type === 4,
   ) as LNode_TextEdit[];
 
   frames.forEach((node) => {
@@ -33,12 +39,6 @@ export function reInitAllNodes(manager: NodeManager): void {
   });
   manager.nodes.forEach((node) => {
     node.vNode?.readMeasure();
-  });
-
-  manager.nodes.forEach((node) => {
-    if (node.type === 4) {
-      node.checkOutNodesMode?.();
-    }
   });
 
   manager.setPositionForAllLinkedChildNodes();

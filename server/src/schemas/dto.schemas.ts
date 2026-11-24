@@ -15,9 +15,9 @@ export const coordinateSchema = z
   ]);
 
 export const saveNodeItemSchema = z.object({
-  _id: z.string().refine((val) => /^[0-9a-fA-F]{24}$/.test(val), "Некорректный _id").optional(),
-  pI: z.union([objectIdSchema, z.literal("root"), z.null()]).optional(),
-  pageId: z.union([objectIdSchema, z.literal("root"), z.null()]).optional(),
+  _id: z.union([objectIdSchema, z.literal(""), z.null()]).optional(),
+  pI: z.union([objectIdSchema, z.literal("root"), z.literal(""), z.null()]).optional(),
+  pageId: z.union([objectIdSchema, z.literal("root"), z.literal(""), z.null()]).optional(),
   inTrash: z.boolean().nullable().optional(),
   lU: z.union([z.string(), z.date(), z.null()]).optional(),
   T: z.number().int().min(0).max(20).nullable().optional(),
@@ -33,11 +33,11 @@ export const saveNodeItemSchema = z.object({
   P: z.number().int().refine(Number.isFinite).nullable().optional(),
   D: z.number().int().refine(Number.isFinite).nullable().optional(),
   out: z.array(z.any()).nullable().optional(),
-  c: z.union([objectIdSchema, z.null()]).optional(),
+  c: z.union([objectIdSchema, z.literal(""), z.null()]).optional(),
   exData: z.record(z.string(), z.any()).nullable().optional(),
-  f: finiteNumberSchema.nullable().optional(),
-  i: finiteNumberSchema.nullable().optional(),
-  o: z.boolean().nullable().optional(),
+  f: z.union([z.array(finiteNumberSchema), finiteNumberSchema, z.null()]).optional(),
+  i: z.union([z.boolean(), finiteNumberSchema, z.null()]).optional(),
+  o: z.union([z.boolean(), finiteNumberSchema, z.null()]).optional(),
   w: finiteNumberSchema.nullable().optional(),
   h: finiteNumberSchema.nullable().optional(),
 }).passthrough();

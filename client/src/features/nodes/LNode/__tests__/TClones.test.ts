@@ -112,6 +112,27 @@ describe("TClones (клоны)", () => {
 
       expect(fn).not.toHaveBeenCalled();
     });
+
+    it("перемещение оригинальной ноды не удаляет созданный клон", () => {
+      const orig = makeOrig();
+      orig.lID = 100;
+      orig.x = 10;
+      orig.y = 10;
+      const clone = core.nodeManager.create_TextEditCloneNode(orig, 50, 50);
+      clone.lID = 101;
+
+      expect(orig.clones.nodes.has(clone)).toBe(true);
+
+      core.selectManager.selectedNodes.clear();
+      core.selectManager.selectedNodes.add(orig);
+      orig.x = 200;
+      orig.y = 200;
+      core.nodeManager.onSelectedNodesMoved();
+
+      expect(orig.clones.nodes.has(clone)).toBe(true);
+      expect(clone.inTrash).toBeFalsy();
+      expect(core.nodeManager.nodes.has(clone)).toBe(true);
+    });
   });
 });
 

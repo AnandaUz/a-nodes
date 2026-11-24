@@ -6,6 +6,7 @@ import { router } from "@/router";
 import { routes, notFoundRoute } from "@/routes.config";
 import { CLoading } from "./components/loading/loading";
 import { CNetworkStatus } from "./components/c-network-status/c-network-status";
+import { CErrorIndicator } from "./components/c-error-indicator/c-error-indicator";
 import { registerNodeTypeDescriptor, NODE_TYPES } from "@features/nodes/node-registry";
 import { LNode_TextEdit } from "@features/nodes/LNode/LNode_TextEdit";
 import { LNode_TEClone } from "@features/nodes/LNode/LNode_TEClone";
@@ -41,7 +42,7 @@ registerNodeTypeDescriptor({
   capabilities: { canClone: false, canFrame: true, canList: false },
 });
 
-const LOADER_DELAY_MS = 150;
+const LOADER_DELAY_MS = 300;
 class App {
   router = router;
   private loaderTimer: ReturnType<typeof setTimeout> | undefined;
@@ -52,6 +53,7 @@ class App {
   constructor() {
     document.body.appendChild(this.loading);
     document.body.appendChild(this.networkStatus);
+    document.body.appendChild(new CErrorIndicator());
     window.addEventListener("loader:show", () => this.showLoader());
     window.addEventListener("loader:hide", () => this.hideLoader());
     window.addEventListener("loader:reset", () => this.resetLoader());
@@ -64,6 +66,9 @@ class App {
       this.loaderTimer = undefined;
     }
     this.loading.hide();
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("loader:mini:hide"));
+    }
   }
   showLoader(): void {
     this.loaderCount++;

@@ -9,52 +9,78 @@ export class CLoading extends DisposableComponent {
   private animId: number | null = null;
   private nodes!: { x: number; y: number; vx: number; vy: number }[];
 
+  private isMini = false;
   private W = 200;
   private H = 200;
   private R = 10;
+  private stopTimer: ReturnType<typeof setTimeout> | null = null;
 
   init() {
-    this.innerHTML = html;
+    this.isMini = this.hasAttribute("mini");
+    if (this.isMini) {
+      this.W = 28;
+      this.H = 28;
+      this.R = 2.5;
+      this.innerHTML = `<canvas class="ani-canvas"></canvas>`;
+    } else {
+      this.innerHTML = html;
+    }
+
     this.canvas = this.querySelector(".ani-canvas") as HTMLCanvasElement;
-    // const rect = this.canvas.getBoundingClientRect();
-    // this.W = rect.width;
-    // this.H = rect.height;
-    this.canvas.width = this.W;
-    this.canvas.height = this.H;
+    const dpr = typeof window !== "undefined" ? Math.min(window.devicePixelRatio || 1, 2) : 1;
+    this.canvas.width = Math.round(this.W * dpr);
+    this.canvas.height = Math.round(this.H * dpr);
 
     this.ctx = this.canvas.getContext("2d")!;
+    if (dpr !== 1) {
+      this.ctx.scale(dpr, dpr);
+    }
+
+    const marginX = this.isMini ? 4 : 60;
+    const marginY = this.isMini ? 4 : 40;
+    const speed = this.isMini ? 0.6 : 1.2;
 
     this.nodes = [0, 1, 2].map(() => ({
-      x: 60 + Math.random() * (this.W - 120),
-      y: 40 + Math.random() * (this.H - 80),
-      vx: (Math.random() - 0.5) * 1.2,
-      vy: (Math.random() - 0.5) * 1.2,
+      x: marginX + Math.random() * (this.W - marginX * 2),
+      y: marginY + Math.random() * (this.H - marginY * 2),
+      vx: (Math.random() - 0.5) * speed,
+      vy: (Math.random() - 0.5) * speed,
     }));
+
+    if (this.isMini) {
+      this.listen(window, "loader:mini:show", () => this.show());
+      this.listen(window, "loader:mini:hide", () => this.hide());
+      this.listen(window, "loader:reset", () => this.hide());
+      this.listen(window, "auth:logout", () => this.hide());
+    }
   }
 
   start() {
     if (this.animId !== null) return;
-    const step = 2;
+    const step = this.isMini ? 1 : 2;
+    const boundMargin = this.isMini ? 2 : 10;
+    const lineWidth = this.isMini ? 1.5 : 4;
+
     const draw = () => {
       this.ctx.clearRect(0, 0, this.W, this.H);
 
       this.nodes.forEach((n) => {
         n.x += n.vx * step;
         n.y += n.vy * step;
-        if (n.x < this.R + 10) {
-          n.x = this.R + 10;
+        if (n.x < this.R + boundMargin) {
+          n.x = this.R + boundMargin;
           n.vx *= -1;
         }
-        if (n.x > this.W - this.R - 10) {
-          n.x = this.W - this.R - 10;
+        if (n.x > this.W - this.R - boundMargin) {
+          n.x = this.W - this.R - boundMargin;
           n.vx *= -1;
         }
-        if (n.y < this.R + 10) {
-          n.y = this.R + 10;
+        if (n.y < this.R + boundMargin) {
+          n.y = this.R + boundMargin;
           n.vy *= -1;
         }
-        if (n.y > this.H - this.R - 10) {
-          n.y = this.H - this.R - 10;
+        if (n.y > this.H - this.R - boundMargin) {
+          n.y = this.H - this.R - boundMargin;
           n.vy *= -1;
         }
       });
@@ -72,7 +98,7 @@ export class CLoading extends DisposableComponent {
         this.ctx.moveTo(nA.x, nA.y);
         this.ctx.lineTo(nB.x, nB.y);
         this.ctx.strokeStyle = "#FFA46B";
-        this.ctx.lineWidth = 4;
+        this.ctx.lineWidth = lineWidth;
         this.ctx.stroke();
       });
 
@@ -81,14 +107,6 @@ export class CLoading extends DisposableComponent {
         this.ctx.arc(n.x, n.y, this.R, 0, Math.PI * 2);
         this.ctx.fillStyle = "#FF8F20";
         this.ctx.fill();
-        // this.ctx.strokeStyle = "rgba(29,158,117,0.9)";
-        // this.ctx.lineWidth = 2;
-        // this.ctx.stroke();
-
-        // this.ctx.beginPath();
-        // this.ctx.arc(n.x, n.y, this.R * 0.35, 0, Math.PI * 2);
-        // this.ctx.fillStyle = "rgba(29,158,117,0.85)";
-        // this.ctx.fill();
       });
 
       this.animId = requestAnimationFrame(draw);
@@ -105,22 +123,42 @@ export class CLoading extends DisposableComponent {
   }
 
   destroy() {
+    if (this.stopTimer) {
+      clearTimeout(this.stopTimer);
+      this.stopTimer = null;
+    }
     this.stop();
-    this.canvas.remove();
+    this.canvas?.remove();
   }
+
   show() {
+    if (this.stopTimer) {
+      clearTimeout(this.stopTimer);
+      this.stopTimer = null;
+    }
     this.classList.add("show");
     this.start();
   }
+
   hide() {
     this.classList.remove("show");
-    this.stop();
+    if (this.stopTimer) {
+      clearTimeout(this.stopTimer);
+    }
+    this.stopTimer = setTimeout(() => {
+      if (!this.classList.contains("show")) {
+        this.stop();
+      }
+      this.stopTimer = null;
+    }, 200);
   }
+
   connectedCallback() {
     this.init();
   }
+
   disconnectedCallback() {
-    this.stop();
+    this.destroy();
     super.disconnectedCallback();
   }
 }

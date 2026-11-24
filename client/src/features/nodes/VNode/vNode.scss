@@ -351,6 +351,7 @@
 
     &.v-n-page {
         .page-btns {
+            --w: 16px;
             grid-column: end/s-end;
             grid-row: title;
             display: inline-flex;
@@ -361,30 +362,34 @@
         }
 
         .btn-put-into {
+            --w: 16px;
             width: 28px;
             height: 28px;
             cursor: pointer;
-            background: url("@/assets/bt-put-into.svg") no-repeat center / contain;
+            background: url("@/assets/bt-put-into.svg") no-repeat center;
+            background-size: var(--w, 16px) var(--w, 16px);
             opacity: 0.7;
-            transition: transform 0.15s ease, opacity 0.15s ease;
+            transition: background-size 0.18s ease, opacity 0.18s ease;
 
             &:hover {
                 opacity: 1;
-                transform: scale(1.08);
+                background-size: 28px 28px;
             }
         }
 
         .btn-page-in {
+            --w: 16px;
             width: 28px;
             height: 28px;
             cursor: pointer;
-            background: url("@/assets/bt-page-in.svg") no-repeat center / contain;
+            background: url("@/assets/bt-page-in.svg") no-repeat center;
+            background-size: var(--w, 16px) var(--w, 16px);
             opacity: 0.7;
-            transition: transform 0.15s ease, opacity 0.15s ease;
+            transition: background-size 0.18s ease, opacity 0.18s ease;
 
             &:hover {
                 opacity: 1;
-                transform: scale(1.08);
+                background-size: 28px 28px;
             }
         }
 

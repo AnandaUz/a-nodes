@@ -33,6 +33,7 @@ export class ServerPersistence {
   private pendingCreateCallbacks: Map<LNode, (id: string) => void> = new Map();
 
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  private cacheTimer: ReturnType<typeof setTimeout> | null = null;
   private isScheduleMicrotaskQueued = false;
   private unsubscribers: Array<() => void> = [];
   private isSaving = false;
@@ -127,9 +128,20 @@ export class ServerPersistence {
     }
 
     if (hasCache) {
-      await this.load(cachedSnapshot).catch((err) => {
-        console.warn("[ServerPersistence] Фоновая загрузка нод не удалась:", err);
-      });
+      void (async () => {
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("loader:mini:show"));
+        }
+        try {
+          await this.load(cachedSnapshot);
+        } catch (err) {
+          console.warn("[ServerPersistence] Фоновая загрузка нод не удалась:", err);
+        } finally {
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(new CustomEvent("loader:mini:hide"));
+          }
+        }
+      })();
     } else {
       await this.load().catch((err) => {
         console.warn("[ServerPersistence] Загрузка нод не удалась:", err);
@@ -450,16 +462,21 @@ export class ServerPersistence {
           hasChanges = true;
         } catch (err) {
           this.inFlightDeleteIds.clear();
-          const reEditedIds = new Set(
-            Array.from(this.dirtyNodes)
-              .map((n) => n._id)
-              .filter((id): id is string => Boolean(id)),
-          );
-          deleteIds.forEach((id) => {
-            if (!reEditedIds.has(id) && !this.restoredDirtyNodes.has(id)) {
-              this.pendingDeleteIds.add(id);
-            }
-          });
+          const isNotFound =
+            err instanceof Error &&
+            (err.message.includes("404") || err.message.includes("400"));
+          if (!isNotFound) {
+            const reEditedIds = new Set(
+              Array.from(this.dirtyNodes)
+                .map((n) => n._id)
+                .filter((id): id is string => Boolean(id)),
+            );
+            deleteIds.forEach((id) => {
+              if (!reEditedIds.has(id) && !this.restoredDirtyNodes.has(id)) {
+                this.pendingDeleteIds.add(id);
+              }
+            });
+          }
           console.warn("[ServerPersistence] Ошибка пакетного удаления нод:", err);
         }
       }
@@ -511,26 +528,41 @@ export class ServerPersistence {
     flushPendingViaKeepalive(snapshot, deleteIds, this.opts.token);
   }
 
-  private cacheCurrentNodes(): void {
-    try {
-      if (this.isUnmounted || core.serverPersistence !== this) return;
-      if (!core.nodeManager?.nodes) return;
-      const nodes = Array.from(core.nodeManager.nodes.values())
-        .filter(
-          (n) =>
-            !n.inTrash &&
-            !n.isLockedInOutFrame &&
-            !this.isPendingOrInFlightDelete(n._id),
-        )
-        .map((n) => toDB(n));
-      const pageNode = core.nodeManager.pageNode ? toDB(core.nodeManager.pageNode) : null;
-      const breadcrumbs = breadcrumbsService.getItems();
-      void deskSnapshotStore.setSnapshot(this.opts.deskId, {
-        nodes,
-        pageNode,
-        ...(breadcrumbs.length > 0 ? { breadcrumbs } : {}),
-      });
-    } catch {}
+  private cacheCurrentNodes(immediate = false): void {
+    if (this.cacheTimer !== null) {
+      clearTimeout(this.cacheTimer);
+      this.cacheTimer = null;
+    }
+    const execute = () => {
+      try {
+        if (this.isUnmounted || core.serverPersistence !== this) return;
+        if (!core.nodeManager?.nodes) return;
+        const nodes = Array.from(core.nodeManager.nodes.values())
+          .filter(
+            (n) =>
+              !n.inTrash &&
+              !n.isLockedInOutFrame &&
+              !this.isPendingOrInFlightDelete(n._id),
+          )
+          .map((n) => toDB(n));
+        const pageNode = core.nodeManager.pageNode ? toDB(core.nodeManager.pageNode) : null;
+        const breadcrumbs = breadcrumbsService.getItems();
+        void deskSnapshotStore.setSnapshot(this.opts.deskId, {
+          nodes,
+          pageNode,
+          ...(breadcrumbs.length > 0 ? { breadcrumbs } : {}),
+        });
+      } catch {}
+    };
+
+    if (immediate) {
+      execute();
+    } else {
+      this.cacheTimer = setTimeout(() => {
+        this.cacheTimer = null;
+        execute();
+      }, 50);
+    }
   }
 
   private onBeforeUnload = () => {
@@ -538,8 +570,12 @@ export class ServerPersistence {
       clearTimeout(this.debounceTimer);
       this.debounceTimer = null;
     }
+
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("loader:mini:hide"));
+    }
     this.persistPendingMutations();
-    this.cacheCurrentNodes();
+    this.cacheCurrentNodes(true);
     this.flushSync();
   };
 
@@ -633,8 +669,12 @@ export class ServerPersistence {
       this.debounceTimer = null;
     }
 
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("loader:mini:hide"));
+    }
+
     // Сохраняем актуальный кэш доски и фиксируем dirty-ноды в plain INodeDB-снимки до очистки NodeManager
-    this.cacheCurrentNodes();
+    this.cacheCurrentNodes(true);
     for (const node of this.dirtyNodes) {
       if (node._id !== "") {
         const db = toDB(node);

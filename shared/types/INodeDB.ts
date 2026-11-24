@@ -162,25 +162,34 @@ export interface INodeSnapshot extends INodeDB {
 
 const START_DATE_UTC_MS = Date.UTC(2020, 0, 1);
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
+const OLD_START_DATE_UTC_MS = Date.UTC(2026, 9, 13);
 
 export const daysFromStartDay = {
   getDate(days: number | undefined): Date | null {
     if (days === undefined || days <= 0) return null;
     const utcDate = new Date(START_DATE_UTC_MS + (days - 1) * MS_PER_DAY);
-    return new Date(Date.UTC(
+    if (utcDate.getUTCFullYear() < 2026) {
+      const oldUtcDate = new Date(OLD_START_DATE_UTC_MS + days * MS_PER_DAY);
+      return new Date(
+        oldUtcDate.getUTCFullYear(),
+        oldUtcDate.getUTCMonth(),
+        oldUtcDate.getUTCDate(),
+      );
+    }
+    return new Date(
       utcDate.getUTCFullYear(),
       utcDate.getUTCMonth(),
       utcDate.getUTCDate(),
-    ));
+    );
   },
   getDays(date: Date | undefined | null): number | undefined {
     if (date === null || date === undefined || Number.isNaN(date.getTime())) {
       return undefined;
     }
     const targetUtcMs = Date.UTC(
-      date.getUTCFullYear(),
-      date.getUTCMonth(),
-      date.getUTCDate(),
+      date.getFullYear(),
+      date.getMonth(),
+      date.getDate(),
     );
     const diff = targetUtcMs - START_DATE_UTC_MS;
     if (diff < 0) return undefined;
@@ -409,6 +418,9 @@ export function toDB(node: ILNode): INodeSnapshot {
   }
   // упаковываем данные в одну переменную listData
   if (node.list && node.list.parentLID !== undefined) {
+    if (node.list.index === undefined || !Number.isFinite(node.list.index) || node.list.index < 0) {
+      node.list.index = 0;
+    }
     const restoreParentLID = node.outOrigParentLID || node.outFrameLID;
     if (node.isLockedInOutFrame && restoreParentLID) {
       const origParentLID = node.list.parentLID;
@@ -477,7 +489,7 @@ export function fromDB(db: INodeSnapshot | INodeDB, node: ILNode) {
     node.repeatMode.date = null;
   }
   if (node.frame) {
-    node.frame.isFrame = false;
+    node.frame.isFrame = node.type === 4;
   }
   node.hiddenBD = false;
   if (node.clones) {
@@ -514,6 +526,9 @@ export function fromDB(db: INodeSnapshot | INodeDB, node: ILNode) {
   // распаковываем разные переменные
   if (db.s !== undefined && db.s !== null) {
     blockS.unpack(node, db.s);
+  }
+  if (node.type === 4 && node.frame) {
+    node.frame.isFrame = true;
   }
 
   // распаковываем TClones
