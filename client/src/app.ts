@@ -54,6 +54,16 @@ class App {
     document.body.appendChild(this.networkStatus);
     window.addEventListener("loader:show", () => this.showLoader());
     window.addEventListener("loader:hide", () => this.hideLoader());
+    window.addEventListener("loader:reset", () => this.resetLoader());
+    window.addEventListener("auth:logout", () => this.resetLoader());
+  }
+  resetLoader(): void {
+    this.loaderCount = 0;
+    if (this.loaderTimer) {
+      clearTimeout(this.loaderTimer);
+      this.loaderTimer = undefined;
+    }
+    this.loading.hide();
   }
   showLoader(): void {
     this.loaderCount++;

@@ -192,6 +192,7 @@ export class Core {
       this.nodeRenderer.init();
 
       this.selectManager = new SelectManager();
+      initCommands();
 
       this.serverPersistence = new ServerPersistence({
         apiUrl: "/api/nodes",
@@ -199,16 +200,20 @@ export class Core {
         token: token,
       });
       if (typeof document !== "undefined" && "fonts" in document) {
-        await document.fonts.ready;
+        await Promise.race([
+          document.fonts.ready,
+          new Promise((resolve) => setTimeout(resolve, 2000)),
+        ]);
       }
       if (this.initGeneration !== generation) return;
 
-      await this.serverPersistence.init();
+      await Promise.race([
+        this.serverPersistence.init(),
+        new Promise((resolve) => setTimeout(resolve, 5000)),
+      ]);
       if (this.initGeneration !== generation) return;
-
-      initCommands();
     } finally {
-      if (this.initGeneration === generation && typeof window !== "undefined") {
+      if (typeof window !== "undefined") {
         window.dispatchEvent(new CustomEvent("loader:hide"));
       }
     }
