@@ -1,0 +1,39 @@
+c-node-context-menu.c-popup {
+  min-width: 130px;
+  min-height: auto;
+  padding: 4px;
+  background: #ffffff;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12), 0 1px 3px rgba(0, 0, 0, 0.08);
+  z-index: var(--z-popup, 10000);
+  font-family: inherit;
+
+  .c-node-context-menu-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .menu-item {
+    display: flex;
+    align-items: center;
+    padding: 6px 12px;
+    font-size: 13px;
+    line-height: 1.4;
+    color: #24292f;
+    border-radius: 4px;
+    cursor: pointer;
+    user-select: none;
+    transition: background 0.12s ease, color 0.12s ease;
+
+    &:hover {
+      background: #f0f4f9;
+      color: #0969da;
+    }
+
+    &:active {
+      background: #e2ecf9;
+    }
+  }
+}

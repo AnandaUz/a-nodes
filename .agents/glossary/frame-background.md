@@ -16,7 +16,7 @@ DOM-подложка (`div.frame-bg`), визуально объединяюща
 - **View / CSS**:
   - `nodes/VNode/VNode.ts` — `renderBgSVG()` (создание, позиционирование и вызов `bringToFront`).
   - `nodes/VNode/VTextEdit.ts` — актуализация фона и z-index при переключении списков (`toggleListOpen`, фильтры).
-  - `nodes/VNode/vNode.scss` — стили `.frame-bg` (базовый `z-index: 90`, текстура, скругление).
+  - `nodes/VNode/styles/_frameBg.scss` (`vNode.scss`) — стили `.frame-bg` (базовый `z-index: 90`, текстура, скругление).
 
 ### Lifecycle
 

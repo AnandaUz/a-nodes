@@ -30,3 +30,4 @@
 | `!вьюпорт`, `!desk` | [.agents/glossary/viewport.md](file:///a:/a-node_2.0/.agents/glossary/viewport.md) |
 | `!диагностика`, `!diagnostics` | [.agents/glossary/diagnostics.md](file:///a:/a-node_2.0/.agents/glossary/diagnostics.md) |
 | `!сервер`, `!server` | [.agents/glossary/server.md](file:///a:/a-node_2.0/.agents/glossary/server.md) |
+| `!аутНода`, `!аутНод`, `!outNode` | [.agents/glossary/out-node.md](file:///a:/a-node_2.0/.agents/glossary/out-node.md) |

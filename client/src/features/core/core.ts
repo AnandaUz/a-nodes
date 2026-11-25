@@ -9,6 +9,7 @@ import { History } from "@features/core/history";
 import { SelectManager } from "@/features/core/SelectManager/SelectManager";
 import { Clipboard } from "@features/core/Clipboard";
 import { CPopupSort } from "@/components/c-popup-sort/c-popup-sort";
+import { CNodeContextMenu } from "@/components/c-node-context-menu";
 import { breadcrumbsService } from "@/features/breadcrumbs/breadcrumbsService";
 import Tools from "./Tools";
 import { reInitAllNodes } from "../nodes/nodeLifecycle";
@@ -28,6 +29,7 @@ export class Core {
   history!: History;
   clipboard!: Clipboard;
   popupSort: CPopupSort = new CPopupSort();
+  nodeContextMenu: CNodeContextMenu = new CNodeContextMenu();
   private unsubscribers: (() => void)[] = [];
   private abortController = new AbortController();
   private initGeneration = 0;

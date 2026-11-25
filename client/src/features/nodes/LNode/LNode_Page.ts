@@ -166,6 +166,8 @@ export class LNode_Page extends LNode_TextEdit {
 
         childNode.isLockedInOutFrame = true;
         childNode.outFrameLID = frameData.lID;
+        childNode.outFrameTitle = item.outNodeTitle ?? frameData.t;
+        childNode.outAncestors = item.ancestors;
         childNode.outOrigParentLID = item.parentLID || frameData.lID;
         childNode.list.children?.clear();
 

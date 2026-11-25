@@ -13,4 +13,5 @@
 | `core.serverPersistence` | [serverPersistence.ts](file:///client/src/features/core/serverPersistence.ts) | Синхронизация данных с `/api/nodes` |
 | `core.store` | [store.ts](file:///client/src/features/core/store.ts) | Шина событий и реактивные события (`EVENTS`) |
 | `core.popupSort` | [c-popup-sort.ts](file:///client/src/components/c-popup-sort/c-popup-sort.ts) | Меню сортировки |
+| `core.nodeContextMenu` | [c-node-context-menu.ts](file:///client/src/components/c-node-context-menu/c-node-context-menu.ts) | Контекстное меню ноды |
 | `commands` | [commands.ts](file:///client/src/features/core/commands.ts) | Горячие клавиши и диспетчер команд |

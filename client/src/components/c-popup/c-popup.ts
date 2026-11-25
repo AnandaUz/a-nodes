@@ -11,7 +11,7 @@ export class CPopup extends DisposableComponent {
   onOpen: (owner: any) => void = () => {};
   onClose: (owner: any) => void = () => {};
 
-  open(anchor?: HTMLElement) {
+  open(anchor?: HTMLElement | { x: number; y: number }) {
     if (this._outsideClickTimer) {
       clearTimeout(this._outsideClickTimer);
       this._outsideClickTimer = null;
@@ -26,14 +26,26 @@ export class CPopup extends DisposableComponent {
     }
 
     if (anchor) {
-      const rect = anchor.getBoundingClientRect();
-      let y = rect.bottom + 6;
-      let x = rect.left;
+      let x = 0;
+      let y = 0;
+      if ("x" in anchor && "y" in anchor) {
+        x = anchor.x;
+        y = anchor.y;
+      } else {
+        const rect = (anchor as HTMLElement).getBoundingClientRect();
+        y = rect.bottom + 6;
+        x = rect.left;
+      }
 
-      if (x + this.offsetWidth > window.innerWidth)
-        x = window.innerWidth - this.offsetWidth;
-      if (y + this.offsetHeight > window.innerHeight)
-        y = window.innerHeight - this.offsetHeight;
+      const w = this.offsetWidth || 140;
+      const h = this.offsetHeight || 36;
+
+      if (typeof window !== "undefined") {
+        if (x + w > window.innerWidth)
+          x = Math.max(0, window.innerWidth - w - 8);
+        if (y + h > window.innerHeight)
+          y = Math.max(0, window.innerHeight - h - 8);
+      }
       this.style.top = `${y}px`;
       this.style.left = `${x}px`;
     }
@@ -42,7 +54,24 @@ export class CPopup extends DisposableComponent {
     this._outsideClickTimer = setTimeout(
       () => {
         this._outsideClickTimer = null;
-        this._outsideClickRemover = this.listen(document, "click", this._onOutsideClick as EventListener);
+        const rmPointer = this.listen(
+          document,
+          "pointerdown",
+          this._onOutsideClick as EventListener,
+        );
+        const rmClick = this.listen(
+          document,
+          "click",
+          this._onOutsideClick as EventListener,
+        );
+        const rmKey = this.listen(document, "keydown", ((e: KeyboardEvent) => {
+          if (e.key === "Escape") this.close();
+        }) as EventListener);
+        this._outsideClickRemover = () => {
+          rmPointer();
+          rmClick();
+          rmKey();
+        };
       },
       0,
     );

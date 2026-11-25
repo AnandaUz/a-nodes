@@ -3,8 +3,42 @@ import {
   type IOutFrameData,
   type IOutNodeItem,
 } from "@shared/types/INodeDB";
+import type { LNode } from "./LNode/LNode";
 import type { LNode_TextEdit } from "./LNode/LNode_TextEdit";
 import type { NodeManager } from "./NodeManager";
+
+function getNodeAncestors(node: LNode): string[] {
+  const titles: string[] = [];
+  let cur: LNode | null = node.list.parentNode;
+  const seen = new Set<LNode>();
+  while (cur && !seen.has(cur)) {
+    seen.add(cur);
+    const title = cur.title?.trim();
+    if (title) titles.push(title);
+    cur = cur.list.parentNode;
+  }
+  return titles.reverse();
+}
+
+function getItemAncestors(
+  ch: LNode,
+  frame: LNode,
+  frameAncestors: string[],
+  frameTitle: string,
+): string[] {
+  const titles: string[] = [];
+  let cur: LNode | null = ch.list.parentNode;
+  const seen = new Set<LNode>();
+  while (cur && cur !== frame && !seen.has(cur)) {
+    seen.add(cur);
+    const title = cur.title?.trim();
+    if (title) titles.push(title);
+    cur = cur.list.parentNode;
+  }
+  const itemParents = titles.reverse();
+  const base = [...frameAncestors, ...(frameTitle ? [frameTitle] : [])];
+  return [...base, ...itemParents];
+}
 
 /**
  * @contract
@@ -32,6 +66,8 @@ export function syncCurrentPageOutData(manager: NodeManager): void {
     for (const frame of outFrames) {
       manager.ensureLID(frame);
       if (!frame.lID) continue;
+      const frameAncestors = getNodeAncestors(frame);
+      const frameTitle = (frame.title || "").trim();
       const items: IOutNodeItem[] = [];
       frame.list.forEachChildren((ch) => {
         if (ch.inTrash || ch.hiddenBD) return;
@@ -49,6 +85,12 @@ export function syncCurrentPageOutData(manager: NodeManager): void {
 
         manager.ensureLID(ch);
         const dbCh = toDB(ch);
+        const ancestors = getItemAncestors(
+          ch,
+          frame,
+          frameAncestors,
+          frameTitle,
+        );
         items.push({
           _id: ch._id || undefined,
           lID: ch.lID || 0,
@@ -59,12 +101,15 @@ export function syncCurrentPageOutData(manager: NodeManager): void {
           c: dbCh.c,
           s: dbCh.s,
           D: dbCh.D,
+          ancestors: ancestors.length > 0 ? ancestors : undefined,
+          outNodeTitle: frameTitle || undefined,
         });
       });
       nextOut.push({
         _id: frame._id || undefined,
         lID: frame.lID,
         t: frame.title || "",
+        ancestors: frameAncestors.length > 0 ? frameAncestors : undefined,
         items,
       });
     }

@@ -1,0 +1,22 @@
+:root {
+    --orange-color: #d45500;
+    --f-widthStep: 50px;
+    --f-start-width: 565px;
+    --f-font-step: 0.5px;
+    --f-font-size-start: 18px;
+    --h-scale: 1;
+}
+
+@mixin setFontSizeH($s) {
+    font-size: $s * 1px;
+    line-height: 0.8;
+    padding: ($s * 0.1 * 1px) 0 ($s * 0.15 * 1px);
+    max-width: 600px;
+
+    .el-title {
+        --f-s: #{$s * 1px};
+        font-size: var(--f-s);
+        min-height: calc(var(--f-s) * 1.4);
+        line-height: 0.8;
+    }
+}

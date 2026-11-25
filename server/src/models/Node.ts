@@ -37,6 +37,8 @@ const outNodeItemSchema = new mongoose.Schema(
     c: { type: String },
     s: { type: Number },
     D: { type: Number },
+    ancestors: { type: [String], default: undefined },
+    outNodeTitle: { type: String, default: undefined },
   },
   { _id: false },
 );
@@ -46,6 +48,7 @@ const outFrameSchema = new mongoose.Schema(
     _id: { type: String },
     lID: { type: Number },
     t: { type: String },
+    ancestors: { type: [String], default: undefined },
     items: { type: [outNodeItemSchema], default: [] },
   },
   { _id: false },

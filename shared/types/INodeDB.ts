@@ -122,12 +122,15 @@ export interface IOutNodeItem {
   c?: string | null | undefined;
   s?: number | null | undefined;
   D?: number | null | undefined;
+  ancestors?: string[] | undefined;
+  outNodeTitle?: string | undefined;
 }
 
 export interface IOutFrameData {
   _id?: string | undefined;
   lID: number;
   t?: string | undefined;
+  ancestors?: string[] | undefined;
   items: IOutNodeItem[];
 }
 

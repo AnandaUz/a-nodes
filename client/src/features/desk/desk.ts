@@ -2,6 +2,7 @@ import { STORAGE_KEYS, LEGACY_STORAGE_KEYS } from "../../services/storage";
 import { Viewport } from "./desk.viewport";
 import "./desk.scss";
 import "@components/c-nodes-menu/c-nodes-menu";
+import "@components/c-node-context-menu";
 import "@components/c-mobi-submenu/c-mobi-submenu";
 import "@components/c-breadcrumbs";
 

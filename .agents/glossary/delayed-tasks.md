@@ -18,7 +18,7 @@
 - **View / CSS**:
   - `nodes/VNode/VNodeRepeatMode.ts` — UI индикатора на самом узле (`showIndicator`, `hideIndicator`).
   - `nodes/VNode/VTextEdit.ts` — кнопка фильтра `.btn-repeats` и метод `toggleRepeatsOpen()`.
-  - `nodes/VNode/vNode.scss` — стили `.btn-repeats` и `.ind-repeat` (hsl(32, 95%, 56%)).
+  - `nodes/VNode/styles/_textEdit.scss` (`vNode.scss`) — стили `.btn-repeats` и `.ind-repeat` (hsl(32, 95%, 56%)).
 - **DB / Manager**:
   - `shared/types/INodeDB.ts` — битовое поле `D` (`blockD: TPackedData` для `mode` 3 бита и `daysFromStartDay` 13 бит).
   - `shared/types/ILNode.ts` — интерфейс `IRepeatMode` (`mode`, `date`).

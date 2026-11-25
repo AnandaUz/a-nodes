@@ -17,7 +17,7 @@
   - `nodes/node-registry.ts` — Регистрация типа (`NODE_TYPES.PAGE.id = 4`).
 - **View / CSS**:
   - `nodes/VNode/VPage.ts` — Представление узла, обработчики кнопки перехода `.btn-el`.
-  - `nodes/VNode/vNode.scss` — Классы `.v-n-page`, `.btn-el`.
+  - `nodes/VNode/styles/_page.scss` (`vNode.scss`) — Классы `.v-n-page`, `.btn-el`.
 - **DB / Manager**:
   - `nodes/NodeManager.ts` — Поле `pageNode`, создание и адаптация узла страницы.
 

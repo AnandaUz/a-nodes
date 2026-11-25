@@ -13,7 +13,7 @@ UI-элемент хлебных крошек над заголовком нод
   - `nodes/LNode/LNode_TEClone.ts` — Метод `setLineOfParentsTitle()` вычисляет цепочку предков от `mainNode` и родительских фреймов.
 - **View / CSS**:
   - `nodes/VNode/VTextEditClone.ts` — Создание элемента `.el-lineOfParentsTitle` и вызов в `render()`.
-  - `nodes/VNode/vNode.scss` — Стили блока `.el-lineOfParentsTitle` и дочерних `span`.
+  - `nodes/VNode/styles/_textEdit.scss` (`vNode.scss`) — Стили блока `.el-lineOfParentsTitle` и дочерних `span`.
 
 ### Lifecycle
 

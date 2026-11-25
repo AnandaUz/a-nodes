@@ -1,0 +1,149 @@
+.vNode.text-edit {
+    &.v-n-page {
+        grid-template-columns: 0px [title] 1fr [p-end] auto [end] auto [s-end];
+
+        .page-btns {
+            --w: 16px;
+            grid-column: p-end/end;
+            grid-row: title;
+            display: inline-flex;
+            align-items: center;
+            gap: 8.7px;
+            margin-left: 8px;
+            z-index: 10;
+        }
+
+        .el-frame-btn {
+            grid-column: end/s-end;
+            grid-row: title;
+            --w: 16px;
+            width: 28px;
+            height: 28px;
+            margin-left: 8.7px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            z-index: 10;
+
+            .btn {
+                --w: 16px;
+                width: 28px;
+                height: 28px;
+                cursor: pointer;
+                background: url("@/assets/ico-page-union.svg") no-repeat center;
+                background-size: var(--w, 16px) var(--w, 16px);
+                opacity: 0.7;
+                filter: none;
+                transition: background-size 0.18s ease, opacity 0.18s ease;
+
+                &:hover {
+                    opacity: 1;
+                    background-size: 28px 28px;
+                    transform: none;
+                }
+            }
+        }
+
+        .btn-put-into {
+            --w: 16px;
+            width: 28px;
+            height: 28px;
+            cursor: pointer;
+            background: url("@/assets/bt-put-into.svg") no-repeat center;
+            background-size: var(--w, 16px) var(--w, 16px);
+            opacity: 0.7;
+            transition: background-size 0.18s ease, opacity 0.18s ease;
+
+            &:hover {
+                opacity: 1;
+                background-size: 28px 28px;
+            }
+        }
+
+        .btn-page-in {
+            --w: 16px;
+            width: 28px;
+            height: 28px;
+            cursor: pointer;
+            background: url("@/assets/bt-page-in.svg") no-repeat center;
+            background-size: var(--w, 16px) var(--w, 16px);
+            opacity: 0.7;
+            transition: background-size 0.18s ease, opacity 0.18s ease;
+
+            &:hover {
+                opacity: 1;
+                background-size: 28px 28px;
+            }
+        }
+
+        .el-title {
+            grid-column: title/p-end;
+            color: #485d65;
+            font-size: 24px;
+            text-indent: 0;
+            padding-left: 12px;
+        }
+
+        &.frame {
+            background-color: #f4dff9;
+            border: 1px solid #dba1e0;
+            border-radius: 11px 11px 0 0;
+            min-height: 40px;
+            box-sizing: border-box;
+            padding-left: 0;
+            padding-right: 12px;
+
+            .el-title {
+                min-height: 40px;
+                display: flex;
+                align-items: center;
+            }
+
+            .el-list-btns {
+                margin-left: 12px;
+            }
+        }
+    }
+
+    &.out-group-header {
+        pointer-events: none;
+        display: flex;
+        align-items: center;
+        width: var(--frame-w, 220px);
+        padding: 6px 12px 2px 12px;
+        background: transparent !important;
+        border-bottom: none !important;
+
+        .el-title {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            width: 100%;
+            max-width: none !important;
+            min-width: 0;
+            padding: 0;
+            text-indent: 0;
+            font-size: 12px;
+            line-height: 1.2;
+            min-height: 16px;
+            color: #8c5d94;
+            font-weight: 500;
+            white-space: nowrap;
+            opacity: 0.9;
+
+            &::after {
+                content: "";
+                flex: 1;
+                height: 1px;
+                min-width: 24px;
+                background: #dba1e0;
+            }
+        }
+
+        .el-list-btns,
+        .el-indicators,
+        .el-frame-power-btns {
+            display: none !important;
+        }
+    }
+}

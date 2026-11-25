@@ -1,4 +1,6 @@
 import { LNode } from "./LNode";
+import { core } from "@/features/core/core";
+import { NODE_TYPES } from "@/features/nodes/node-registry";
 
 export default class TClones {
   owner: LNode;
@@ -18,9 +20,21 @@ export default class TClones {
     this.nodes.clear();
   }
   get sourceNode(): LNode | undefined {
-    return this._sourceNode || (this.nodes.size > 0 ? this.owner : undefined);
+    if (this._sourceNode) return this._sourceNode;
+    if (this.owner.type === NODE_TYPES.TEXT_EDIT_CLONE.id) {
+      if (this.sourceNodeId && typeof core !== "undefined" && core.nodeManager) {
+        const found = core.nodeManager.getNodeById(this.sourceNodeId);
+        if (found && found !== this.owner) {
+          this._sourceNode = found;
+          return found;
+        }
+      }
+      return undefined;
+    }
+    return this.nodes.size > 0 ? this.owner : undefined;
   }
   set sourceNode(node: LNode | undefined) {
+    if (node === this.owner) return;
     this._sourceNode = node;
     if (node?._id) {
       this.sourceNodeId = node._id;

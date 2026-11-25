@@ -1,0 +1,20 @@
+.lod-compact {
+    .vNode:not(.h1):not(.h2):not(.h3):not(.frame):not(.v-n-page):not(.is-editing):not(.is-selected) {
+        border-bottom-color: transparent;
+
+        .el-list-btns,
+        .el-indicators,
+        .repeat-icon {
+            display: none !important;
+        }
+
+        .el-title {
+            color: transparent !important;
+            text-shadow: none !important;
+            user-select: none !important;
+            background: linear-gradient(rgba(140, 160, 180, 0.28), rgba(140, 160, 180, 0.28)) no-repeat;
+            background-size: 100% 6px;
+            background-position: left center;
+        }
+    }
+}

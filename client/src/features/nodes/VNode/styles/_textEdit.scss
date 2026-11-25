@@ -1,0 +1,204 @@
+.vNode.text-edit {
+    display: grid;
+    grid-template-columns: 0px [title] 40px [ind] auto [p-end] auto [end] auto [s-end];
+    grid-template-rows: auto auto [title] auto [p-end] 0 [end];
+
+    .el-divider {
+        display: none;
+    }
+
+    &.is-divider {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 435px;
+        min-width: 435px;
+        max-width: 435px;
+        height: 37px;
+        min-height: 37px;
+        background: transparent;
+        border-bottom: none;
+        box-shadow: none;
+        padding: 0;
+        cursor: grab;
+
+        &:hover {
+            border-bottom: none;
+
+            .el-divider {
+                opacity: 0.85;
+            }
+        }
+
+        &.is-selected {
+            border-bottom: none;
+
+            .el-divider {
+                filter: drop-shadow(0 0 1px var(--orange-color, #d45500));
+            }
+        }
+
+        .el-title {
+            display: none;
+        }
+
+        .el-list-btns {
+            display: none !important;
+        }
+
+        .el-divider {
+            display: block;
+            width: 435px;
+            height: 37px;
+            background: url("@assets/divider-line.svg") no-repeat center / 435px 37px;
+            pointer-events: none;
+        }
+
+        &.is-editing {
+            .el-title {
+                display: block;
+                min-width: 60px;
+            }
+
+            .el-divider {
+                display: none;
+            }
+        }
+    }
+
+    .el-lineOfParentsTitle {
+        grid-row: 1;
+        grid-column: 1/end;
+
+        display: flex;
+        gap: 6px;
+        margin: 0 0 -5px;
+
+        span {
+            font-size: 10px;
+            color: rgb(1 52 83 / 73%);
+            max-width: 300px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+    }
+
+    .el-title {
+        grid-column: 1/end;
+        grid-row: title;
+    }
+
+    .el-list-btns {
+        --list-btn-size: 14px;
+        grid-column: title;
+        grid-row: p-end/end;
+        display: flex;
+        align-items: center;
+        gap: 2px;
+        height: var(--list-btn-size);
+        margin: calc(var(--list-btn-size) * -0.5) 0 0;
+        z-index: 10;
+
+        .bt {
+            position: relative;
+            width: var(--list-btn-size);
+            height: var(--list-btn-size);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: transparent;
+            border: none;
+            cursor: pointer;
+            padding: 0;
+            flex-shrink: 0;
+            user-select: none;
+            opacity: 0.9;
+            transition: opacity 0.15s ease;
+
+            &::after {
+                content: "";
+                display: block;
+                box-sizing: border-box;
+                border-radius: 50%;
+                width: 7px;
+                height: 7px;
+                background-color: transparent;
+                border: 2px solid var(--ring-color);
+                transition: width 0.15s ease, height 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+            }
+
+            &:hover {
+                opacity: 1;
+
+                &::after {
+                    width: 9px;
+                    height: 9px;
+                    background-color: transparent;
+                    border: 3px solid var(--ring-hover, var(--ring-color));
+                }
+            }
+
+            &.open {
+                &::after {
+                    width: 5px;
+                    height: 5px;
+                    background-color: var(--dot-color);
+                    border: none;
+                }
+
+                &:hover::after {
+                    width: 5px;
+                    height: 5px;
+                    background-color: var(--dot-hover, var(--dot-color));
+                    border: none;
+                }
+            }
+
+            &.btn-open {
+                --dot-color: #9a9a9a;
+                --dot-hover: #253d4a;
+                --ring-color: #253d4a;
+            }
+
+            &.btn-hidden {
+                --dot-color: #228ec9;
+                --dot-hover: #196f9e;
+                --ring-color: #228ec9;
+            }
+        }
+    }
+
+    .btn-el {
+        grid-column: end/s-end;
+        grid-row: title;
+    }
+
+    .el-indicators {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        height: 0px;
+        grid-row: 2;
+        grid-column: ind/end;
+
+        div {
+            display: inline-block;
+            --w1: 3px;
+            width: var(--w1);
+            height: var(--w1);
+            border-radius: 50%;
+
+            &.ind-repeat {
+                background-color: hsl(32, 95%, 56%);
+            }
+
+            &.ind-hidden {
+                width: 14px;
+                height: 7px;
+                border-radius: 0;
+                background: url("@/assets/ico-hidden.svg") no-repeat center / contain;
+            }
+        }
+    }
+}

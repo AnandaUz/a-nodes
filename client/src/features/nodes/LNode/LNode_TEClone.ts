@@ -35,6 +35,17 @@ export class LNode_TEClone extends LNode_TextEdit {
     if (!vNode || !vNode.elLineOfParentsTitle) return;
     vNode.elLineOfParentsTitle.innerHTML = "";
 
+    if (
+      this.isLockedInOutFrame &&
+      this.outAncestors &&
+      this.outAncestors.length > 0
+    ) {
+      vNode.elLineOfParentsTitle.innerHTML = this.outAncestors
+        .map((s) => `<span>${escapeHtml(s)}</span>`)
+        .join("");
+      return;
+    }
+
     const mainNode = this.clones.mainNode;
     if (!mainNode) return;
 
@@ -173,7 +184,11 @@ export class LNode_TEClone extends LNode_TextEdit {
     this._cachedTitle = v;
   }
   get title(): string | undefined {
-    return this.clones?.sourceNode?.title ?? this._cachedTitle;
+    const src = this.clones?.sourceNode;
+    if (src && src !== this) {
+      return src.title ?? this._cachedTitle;
+    }
+    return this._cachedTitle;
   }
 
   selectPost() {

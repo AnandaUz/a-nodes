@@ -50,6 +50,33 @@ export async function syncPageOutSnapshot(
     ok: { $ne: true },
   }).lean();
 
+  const nodeByLID = new Map<number, any>();
+  for (const n of subNodes) {
+    const lid = extractLIDFromS(n.s);
+    if (lid > 0) nodeByLID.set(lid, n);
+  }
+  for (const f of rawOutFrames) {
+    const lid = extractLIDFromS(f.s);
+    if (lid > 0 && !nodeByLID.has(lid)) nodeByLID.set(lid, f);
+  }
+
+  const getAncestors = (startLID: number): string[] => {
+    const titles: string[] = [];
+    let curLID = startLID;
+    const seen = new Set<number>();
+    while (curLID > 0 && !seen.has(curLID)) {
+      seen.add(curLID);
+      const node = nodeByLID.get(curLID);
+      if (!node) break;
+      const title = (node.t ?? node.title ?? "").trim();
+      if (title) titles.push(title);
+      if (!node.L) break;
+      const { parentLID = 0 } = unpackL(node.L);
+      curLID = parentLID ?? 0;
+    }
+    return titles.reverse();
+  };
+
   type ParsedChild = {
     raw: any;
     nodeLID: number;
@@ -79,15 +106,22 @@ export async function syncPageOutSnapshot(
     const outFrameLID = extractLIDFromS(frame.s);
     if (!outFrameLID) continue;
 
+    const frameParentLID = frame.L ? (unpackL(frame.L).parentLID ?? 0) : 0;
+    const frameAncestors = getAncestors(frameParentLID);
+    const frameTitle = (frame.t ?? (frame as any).title ?? "").trim();
+    const baseAncestors = [...frameAncestors, ...(frameTitle ? [frameTitle] : [])];
+
     const items: IOutNodeItem[] = [];
     const visited = new Set<number>([outFrameLID]);
 
-    const walk = (pLID: number) => {
+    const walk = (pLID: number, parentAncestors: string[]) => {
       const children = childrenByParentLID.get(pLID) || [];
       children.sort((a, b) => a.index - b.index);
       for (const ch of children) {
         const { hiddenBD } = extractFlagsFromS(ch.raw.s);
         if (hiddenBD || ch.nodeLID <= 0) continue;
+        const itemTitle = (ch.raw.t ?? ch.raw.title ?? "").trim();
+        const ancestors = parentAncestors.length > 0 ? [...parentAncestors] : undefined;
         items.push({
           _id: String(ch.raw._id),
           lID: ch.nodeLID,
@@ -98,20 +132,23 @@ export async function syncPageOutSnapshot(
           c: ch.raw.c ? String(ch.raw.c) : undefined,
           s: ch.raw.s,
           D: ch.raw.D,
+          ancestors,
+          outNodeTitle: frameTitle || undefined,
         });
         if (ch.nodeLID > 0 && !visited.has(ch.nodeLID)) {
           visited.add(ch.nodeLID);
-          walk(ch.nodeLID);
+          walk(ch.nodeLID, itemTitle ? [...parentAncestors, itemTitle] : parentAncestors);
         }
       }
     };
 
-    walk(outFrameLID);
+    walk(outFrameLID, baseAncestors);
 
     out.push({
       _id: String(frame._id),
       lID: outFrameLID,
       t: frame.t ?? (frame as any).title ?? "",
+      ancestors: frameAncestors.length > 0 ? frameAncestors : undefined,
       items,
     });
   }

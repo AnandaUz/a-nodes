@@ -19,7 +19,7 @@
 - **View / CSS**:
   - `nodes/VNode/VTextEdit.ts` — Представление узла (`titleEl`, кнопки управления списком, caret positioning).
   - `nodes/VNode/VNode.ts` — Базовое представление узла DOM.
-  - `nodes/VNode/vNode.scss` — Классы `.text-edit`, `.el-title`, `.el-list-btns`.
+  - `nodes/VNode/styles/_textEdit.scss` (`vNode.scss`) — Классы `.text-edit`, `.el-title`, `.el-list-btns`.
 - **DB / Manager**:
   - `nodes/NodeManager.ts` — Создание (`createNode`, `addNode`), копирование (`copyNode`), вставка (`createNextNodeAfter`).
   - `shared/types/INodeDB.ts` — Поля документа (`type: 1`, `title`, маски `L`, `s`, `D`, `f`).

@@ -172,6 +172,23 @@ export default class VTextEdit extends VNode {
       this.dividerEl = null;
     }
     this.body.classList.toggle("out-group-header", Boolean(this.node.isOutGroupHeader));
+    if (
+      this.node.isLockedInOutFrame &&
+      this.node.outAncestors &&
+      this.node.outAncestors.length > 0
+    ) {
+      let lineEl = this.body.querySelector(
+        ".el-lineOfParentsTitle",
+      ) as HTMLElement | null;
+      if (!lineEl) {
+        lineEl = document.createElement("div");
+        lineEl.className = "el-lineOfParentsTitle";
+        this.body.appendChild(lineEl);
+      }
+      lineEl.innerHTML = this.node.outAncestors
+        .map((s) => `<span>${escapeHtml(s)}</span>`)
+        .join("");
+    }
     (this.node as LNode_TextEdit).frame?.updateIoClasses();
     if (measure) {
       this.refreshBodyRect();

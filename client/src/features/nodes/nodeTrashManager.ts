@@ -255,8 +255,8 @@ export function hardDeleteNode(manager: NodeManager, node: LNode): void {
     node.list.clearParent();
   }
 
-  core.serverPersistence.deleteNode(node);
-  core.selectManager.unselectNode(node);
+  core.serverPersistence?.deleteNode(node);
+  core.selectManager?.unselectNode(node);
   manager.unregisterNode(node);
   manager.spatialIndex.remove(node);
   node.remove();

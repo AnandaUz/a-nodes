@@ -223,11 +223,22 @@ export class VNode {
   }
   bind() {
     this.dndController.bind(this.movingElement);
+    this.body.addEventListener("contextmenu", this.onContextMenu);
   }
 
   unbind() {
+    this.body.removeEventListener("contextmenu", this.onContextMenu);
     this.dndController.unbind();
   }
+
+  onContextMenu = (e: MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!this.node.isSelected) {
+      core.selectManager.selectNode(this.node, { ctrlKey: false });
+    }
+    core.nodeContextMenu?.show(this.node, e.clientX, e.clientY);
+  };
 
   cancelDrag() {
     this.dndController.cancelDrag();
@@ -432,6 +443,7 @@ export class VNode {
               this.node as unknown as { frame?: { bringToFront(): void } }
             ).frame?.bringToFront();
           });
+          this.elFrameBg.addEventListener("contextmenu", this.onContextMenu);
           this.container.appendChild(this.elFrameBg);
         }
         const frame = (

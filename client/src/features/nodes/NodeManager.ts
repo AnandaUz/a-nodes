@@ -413,8 +413,10 @@ export class NodeManager {
       cloneNode.clones.sourceNode = mainNode;
     }
     const resolvedSource = cloneNode.clones.sourceNode || mainNode;
-    if (resolvedSource._id) {
-      cloneNode.clones.sourceNodeId = resolvedSource._id;
+    const inheritedSourceId =
+      mainNode.clones?.sourceNodeId || resolvedSource._id;
+    if (inheritedSourceId) {
+      cloneNode.clones.sourceNodeId = inheritedSourceId;
     }
     cloneNode.title = resolvedSource.title;
 
@@ -447,6 +449,9 @@ export class NodeManager {
   }
 
   ensureLID(node: LNode): number {
+    if (node.isLockedInOutFrame) {
+      return node.lID || 0;
+    }
     if (!node.lID) {
       node.lID = this.generateLID();
       this.nodesByLID.set(node.lID, node);

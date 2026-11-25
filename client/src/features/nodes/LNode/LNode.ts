@@ -104,6 +104,8 @@ export class LNode implements ILNode {
   }
   isLockedInOutFrame?: boolean;
   outFrameLID?: number | undefined;
+  outFrameTitle?: string | undefined;
+  outAncestors?: string[] | undefined;
   outOrigParentLID?: number | undefined;
   isOutGroupHeader?: boolean;
   selectedOutLID?: number | undefined;

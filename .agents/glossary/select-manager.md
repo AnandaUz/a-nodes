@@ -15,7 +15,7 @@
   - [TransformMove.ts](file:///a:/a-node_2.0/client/src/features/core/SelectManager/TransformMove.ts#L10-L150) — Координация синхронного сдвига всех выделенных узлов.
 - **View / CSS**:
   - [SelectManager.scss](file:///a:/a-node_2.0/client/src/features/core/SelectManager/SelectManager.scss#L1-L40) — Стили активных рамок выделения и вспомогательных элементов.
-  - [vNode.scss](file:///a:/a-node_2.0/client/src/features/nodes/VNode/vNode.scss) — Классы `.selected`, `.is-dragging`.
+  - [nodes/VNode/styles/_base.scss](file:///a:/a-node_2.0/client/src/features/nodes/VNode/styles/_base.scss) (`vNode.scss`) — Классы `.selected`, `.is-dragging`.
 - **Managers**:
   - [core.ts](file:///a:/a-node_2.0/client/src/features/core/core.ts) — Инициализация `core.selectManager = new SelectManager()`.
 

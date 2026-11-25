@@ -46,6 +46,8 @@ export interface ILNode {
   repeatMode: IRepeatMode;
   isLockedInOutFrame?: boolean | undefined;
   outFrameLID?: number | undefined;
+  outFrameTitle?: string | undefined;
+  outAncestors?: string[] | undefined;
   outOrigParentLID?: number | undefined;
   isOutGroupHeader?: boolean;
   selectedOutLID?: number | undefined;

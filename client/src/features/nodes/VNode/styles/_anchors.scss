@@ -1,0 +1,17 @@
+.desk-anchor {
+    position: absolute;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: #fff;
+    border: 2px solid #4a90e2;
+    cursor: crosshair;
+    z-index: 200;
+    box-sizing: border-box;
+    transition: transform 0.1s ease, background 0.1s ease;
+
+    &:hover {
+        transform: scale(1.4);
+        background: #4a90e2;
+    }
+}

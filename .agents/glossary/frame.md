@@ -20,7 +20,7 @@ A text edit node (`LNode_TextEdit`) with frame mode enabled (`frame.isFrame = tr
   - `nodes/LNode/LNode.ts` — Base tree hierarchy (`list.mainParent`, children).
 - **View / CSS**:
   - `nodes/VNode/VTextEdit.ts` — UI rendering & event handlers (`turnOn_frameMode`, power buttons).
-  - `nodes/VNode/vNode.scss` — Classes: `.frame`, `.in-frame`, `.el-frame-power-btns`, `.el-frame-btn`.
+  - `nodes/VNode/styles/_frame.scss` (`vNode.scss`) — Classes: `.frame`, `.in-frame`, `.el-frame-power-btns`, `.el-frame-btn`.
 - **Managers / DB**:
   - `nodes/NodeManager.ts` — Legacy type adaptation (`NODE_TYPES.FRAME.main = 201`/`21`), clone management.
   - `shared/types/ILNode.ts` — `IFrame` interface (`isFrame`, `parents`, `pack()`, `parentsLID`).

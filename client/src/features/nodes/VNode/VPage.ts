@@ -39,6 +39,7 @@ export class VPage extends VTextEdit {
     if (!this.isFrameMode) return;
     this.isFrameMode = false;
     this.body.classList.remove("frame");
+    this.body.querySelector(".el-frame-btn")?.remove();
     if (this.elFrameBg) {
       this.elFrameBg.remove();
       this.elFrameBg = null;
@@ -48,7 +49,9 @@ export class VPage extends VTextEdit {
 
   init() {
     super.init();
-    this.ensureFrameBtn();
+    if (this.isFrameMode) {
+      this.ensureFrameBtn();
+    }
 
     const btnEl = this.body.querySelector(".btn-el") as HTMLElement;
     if (btnEl) {
@@ -95,10 +98,13 @@ export class VPage extends VTextEdit {
         const isInternal = url.startsWith("/") && !url.startsWith("//");
 
         if (openInNewTab || !isInternal) {
-          const win = window.open(url, "_blank");
-          try {
-            win?.focus();
-          } catch {}
+          const a = document.createElement("a");
+          a.href = url;
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
         } else {
           const deskTargetId =
             essUrl && /^[a-f0-9]{24}$/i.test(essUrl) ? essUrl : _id;
@@ -135,8 +141,7 @@ export class VPage extends VTextEdit {
       });
     }
   }
-  onSelectedDrop() {
-  }
+  onSelectedDrop() {}
   bodyInit() {
     super.bodyInit();
     this.body.classList.add("v-n-page");
@@ -148,6 +153,8 @@ export class VPage extends VTextEdit {
   }
   render() {
     super.render();
-    this.ensureFrameBtn();
+    if (this.isFrameMode) {
+      this.ensureFrameBtn();
+    }
   }
 }

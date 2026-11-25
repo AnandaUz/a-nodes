@@ -191,6 +191,15 @@ export const nodeActionCommands: UICommand[] = [
               }
               node.save();
             }
+          } else if (node.list.tab < 2) {
+            node.list.tab = node.list.tab + 1;
+            node.x = node.list.parentNode.x + GRID.x * node.list.tab;
+            const root = node.list.mainParent || node.list.parentNode;
+            if (root) {
+              root.list.setPositionForChildren();
+              root.vNode?.renderSVG();
+            }
+            node.save();
           }
         } else {
           const nodeFrame = (node as unknown as { frame?: { isInFrame: boolean; frameNode?: unknown } }).frame?.isInFrame
@@ -227,6 +236,12 @@ export const nodeActionCommands: UICommand[] = [
               root.vNode?.renderSVG();
             }
             node.save();
+          } else {
+            node.moveTo({ x: node.x + GRID.x, y: node.y });
+            if (node.list.children?.size) {
+              node.list.setPositionForChildren();
+              node.vNode?.renderSVG();
+            }
           }
         }
       });
@@ -258,13 +273,29 @@ export const nodeActionCommands: UICommand[] = [
       beginMoveHistoryTransaction(selected);
       selected.forEach((node) => {
         const parent = node.list.parentNode;
-        if (!parent) return;
+        if (!parent) {
+          node.moveTo({ x: node.x - GRID.x, y: node.y });
+          if (node.list.children?.size) {
+            node.list.setPositionForChildren();
+            node.vNode?.renderSVG();
+          }
+          return;
+        }
         if (parent.list.parentNode) {
           const grandParent = parent.list.parentNode;
           const parentIdx = grandParent.list.getSortedChildren().indexOf(parent);
           node.x = parent.x;
           node.list.setParent(grandParent, parentIdx + 1);
           const root = node.list.mainParent || grandParent;
+          if (root) {
+            root.list.setPositionForChildren();
+            root.vNode?.renderSVG();
+          }
+          node.save();
+        } else if (node.list.tab > 0) {
+          node.list.tab = node.list.tab - 1;
+          node.x = parent.x + GRID.x * node.list.tab;
+          const root = node.list.mainParent || parent;
           if (root) {
             root.list.setPositionForChildren();
             root.vNode?.renderSVG();
