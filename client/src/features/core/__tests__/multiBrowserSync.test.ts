@@ -5,9 +5,11 @@ vi.mock("@services/auth.service", () => ({
   getUser: () => ({ id: "user-1", email: "user@test.local" }),
 }));
 
-vi.mock("@services/storage", () => {
+vi.mock("@services/storage", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
   const store = new Map<string, any>();
   return {
+    ...actual,
     deskSnapshotStore: {
       getSnapshot: vi.fn().mockImplementation(async (id: string) => store.get(id) ?? null),
       setSnapshot: vi.fn().mockImplementation(async (id: string, val: any) => {

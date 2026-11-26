@@ -2,7 +2,7 @@ import html from "./loading.html?raw";
 import "./loading.scss";
 
 import { DisposableComponent } from "@/components/base/DisposableComponent";
-import { syncStatus } from "@/features/core/syncStatus";
+import { syncStatus, type SyncStatus } from "@/features/core/syncStatus";
 
 export class CLoading extends DisposableComponent {
   private canvas!: HTMLCanvasElement;
@@ -11,11 +11,13 @@ export class CLoading extends DisposableComponent {
   private nodes!: { x: number; y: number; vx: number; vy: number }[];
 
   private isMini = false;
-  private static isMiniActive = false;
   private W = 200;
   private H = 200;
   private R = 10;
   private stopTimer: ReturnType<typeof setTimeout> | null = null;
+  private showTimer: ReturnType<typeof setTimeout> | null = null;
+  private unsubSyncStatus: (() => void) | null = null;
+  private readonly MINI_SHOW_DELAY_MS = 180;
 
   init() {
     this.isMini = this.hasAttribute("mini");
@@ -50,42 +52,47 @@ export class CLoading extends DisposableComponent {
     }));
 
     if (this.isMini) {
-      this.listen(window, "sync:status", (e: Event) => {
-        const detail = (e as CustomEvent).detail;
-        if (detail) {
-          if (detail.state === "saving" || detail.state === "syncing") {
-            CLoading.isMiniActive = true;
-            this.show();
-          } else if (detail.state === "synced") {
-            CLoading.isMiniActive = false;
-            this.hide();
-          }
-        }
-      });
-      this.listen(window, "loader:mini:show", () => {
-        CLoading.isMiniActive = true;
-        this.show();
-      });
-      this.listen(window, "loader:mini:hide", () => {
-        CLoading.isMiniActive = false;
-        this.hide();
+      this.unsubSyncStatus?.();
+      this.unsubSyncStatus = syncStatus.subscribe((status) => {
+        this.applyMiniSyncStatus(status);
       });
       this.listen(window, "loader:reset", () => {
-        CLoading.isMiniActive = false;
+        this.cancelMiniShow();
         this.hide();
       });
       this.listen(window, "auth:logout", () => {
-        CLoading.isMiniActive = false;
+        this.cancelMiniShow();
         this.hide();
       });
+    }
+  }
+
+  private applyMiniSyncStatus(status: SyncStatus): void {
+    this.dataset.syncState = status.state;
+    this.dataset.pendingCount = String(status.pendingCount ?? 0);
+    if (status.state === "saving" || status.state === "syncing") {
+      this.scheduleMiniShow();
+    } else {
+      this.cancelMiniShow();
+      this.hide();
+    }
+  }
+
+  private scheduleMiniShow(): void {
+    if (this.classList.contains("show") || this.showTimer !== null) return;
+    this.showTimer = setTimeout(() => {
+      this.showTimer = null;
       const current = syncStatus.getStatus();
-      if (
-        current.state === "saving" ||
-        current.state === "syncing" ||
-        CLoading.isMiniActive
-      ) {
+      if (current.state === "saving" || current.state === "syncing") {
         this.show();
       }
+    }, this.MINI_SHOW_DELAY_MS);
+  }
+
+  private cancelMiniShow(): void {
+    if (this.showTimer !== null) {
+      clearTimeout(this.showTimer);
+      this.showTimer = null;
     }
   }
 
@@ -157,6 +164,9 @@ export class CLoading extends DisposableComponent {
   }
 
   destroy() {
+    this.cancelMiniShow();
+    this.unsubSyncStatus?.();
+    this.unsubSyncStatus = null;
     if (this.stopTimer) {
       clearTimeout(this.stopTimer);
       this.stopTimer = null;

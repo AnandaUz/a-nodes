@@ -61,6 +61,10 @@ export function diffDeskSnapshot(
   snapshot: DeskSnapshot,
   options?: DiffSnapshotOptions,
 ): void {
+  const prevHydrating = Boolean(manager.isHydrating);
+  manager.isHydrating = true;
+  let hasNormalizedChanges = false;
+  try {
   const isDelta = options?.isDelta ?? false;
   const dirtyNodes = options?.dirtyNodes;
   const dirtyNodeIds = options?.dirtyNodeIds;
@@ -120,7 +124,7 @@ export function diffDeskSnapshot(
           child.list.parentLID = 0;
           child.list.tab = 0;
           child.list.index = 0;
-          child.save();
+          hasNormalizedChanges = true;
         }
       }
       node.list.children.clear();
@@ -136,7 +140,7 @@ export function diffDeskSnapshot(
       for (const child of node.frame.children) {
         if (child.frame && Array.isArray(child.frame.parentsLID) && removedLID) {
           child.frame.parentsLID = child.frame.parentsLID.filter((p) => p !== removedLID);
-          child.save();
+          hasNormalizedChanges = true;
         }
       }
       node.frame.children.clear();
@@ -157,7 +161,7 @@ export function diffDeskSnapshot(
         if (clone.clones) {
           clone.clones.mainNodeLID = 0;
           (clone.clones as any)._mainNode = undefined;
-          clone.save();
+          hasNormalizedChanges = true;
         }
       }
       node.clones.nodes.clear();
@@ -215,7 +219,7 @@ export function diffDeskSnapshot(
       fromDB(nodeData, newNode);
       if (isFrameAdaptation) {
         (newNode as LNode_TextEdit).frame.isFrame = true;
-        newNode.save();
+        hasNormalizedChanges = true;
       }
       manager.registerNode(newNode);
       addedNodes.push(newNode);
@@ -268,14 +272,17 @@ export function diffDeskSnapshot(
     }
 
     const newLID = manager.generateLID();
-    manager.reassignNodeLID(targetToReassign, newLID);
+    manager.reassignNodeLID(targetToReassign, newLID, true);
     manager.nodesByLID.set(sharedLID, survivor);
     seenLIDs.set(newLID, targetToReassign);
+    hasNormalizedChanges = true;
   }
 
   // Обновляем визуализацию изменившихся
   for (const node of updatedNodes) {
-    processNodeLinksAndCompatibility(node, manager);
+    if (processNodeLinksAndCompatibility(node, manager, true)) {
+      hasNormalizedChanges = true;
+    }
     node.vNode?.applyPosition();
     node.vNode?.render();
     node.repeatMode.refreshIndicator();
@@ -288,7 +295,9 @@ export function diffDeskSnapshot(
   }
 
   for (const node of addedNodes) {
-    processNodeLinksAndCompatibility(node, manager);
+    if (processNodeLinksAndCompatibility(node, manager, true)) {
+      hasNormalizedChanges = true;
+    }
   }
 
   // 3. Обновляем pageNode только при реальных изменениях
@@ -384,5 +393,12 @@ export function diffDeskSnapshot(
   }
   for (const node of addedNodes) {
     node.vNode?.renderSVG();
+  }
+  } finally {
+    manager.isHydrating = prevHydrating;
+  }
+
+  if (hasNormalizedChanges) {
+    core.serverPersistence?.syncLocalCacheOnly?.();
   }
 }

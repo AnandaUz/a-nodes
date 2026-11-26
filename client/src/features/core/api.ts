@@ -54,7 +54,11 @@ class API {
           if (!getToken()) {
             router.navigate("/welcome");
           }
-          throw new Error("Сессия истекла");
+          const authErr = new Error("Сессия истекла (HTTP 401)") as Error & {
+            status?: number;
+          };
+          authErr.status = 401;
+          throw authErr;
         }
         headers.set("Authorization", `Bearer ${newToken}`);
         const retryResponse = await fetch(`${this.API_URL}${path}`, {
@@ -74,7 +78,8 @@ class API {
     } catch (err: any) {
       if (
         typeof window !== "undefined" &&
-        err?.message !== "Сессия истекла"
+        err?.status !== 401 &&
+        !String(err?.message || "").includes("Сессия истекла")
       ) {
         window.dispatchEvent(new CustomEvent("connection:offline"));
       }
@@ -130,13 +135,22 @@ class API {
       try {
         const errJson = await response.json();
         if (errJson?.message || errJson?.error) {
-          errMsg = errJson.message || errJson.error;
+          errMsg = `HTTP ${response.status}: ${errJson.message || errJson.error}`;
         }
       } catch {}
-      throw new Error(`Ошибка сохранения нод: ${errMsg}`);
+      const err = new Error(`Ошибка сохранения нод: ${errMsg}`) as Error & {
+        status?: number;
+      };
+      err.status = response.status;
+      throw err;
     }
     const result = (await response.json()) as
-      | { ids?: string[]; serverTime?: string }
+      | {
+          ids?: string[];
+          versions?: Record<string, number>;
+          serverTime?: string;
+          rejectedDeletedIds?: string[];
+        }
       | string[];
     return result;
   }

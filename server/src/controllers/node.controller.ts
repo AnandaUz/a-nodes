@@ -196,8 +196,11 @@ export const saveNodesController = async (req: Request, res: Response) => {
 
     const rejectedDeletedIds =
       (!Array.isArray(saveResult) && saveResult.rejectedDeletedIds) || [];
+    const versions =
+      (!Array.isArray(saveResult) && saveResult.versions) || {};
     res.json({
       ids,
+      versions,
       serverTime,
       updatedAt: serverTime,
       rejectedDeletedIds,

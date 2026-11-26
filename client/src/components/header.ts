@@ -3,6 +3,36 @@ import "@components/c-user-menu/c-user-menu";
 import "@components/c-breadcrumbs";
 import "@components/c-main-menu";
 import "@/components/loading/loading";
+import { syncStatus, type SyncStatus } from "@/features/core/syncStatus";
+
+let unsubHeaderSyncStatus: (() => void) | null = null;
+
+function updateHeaderSyncBadge(header: Element, status: SyncStatus): void {
+  const badge = header.querySelector(".sync-status-badge") as HTMLElement | null;
+  if (!badge) return;
+
+  badge.dataset.state = status.state;
+  badge.dataset.pendingCount = String(status.pendingCount ?? 0);
+
+  if (status.state === "offline") {
+    badge.hidden = false;
+    badge.textContent =
+      status.pendingCount > 0 ? `Офлайн (${status.pendingCount})` : "Офлайн";
+    badge.title =
+      status.pendingCount > 0
+        ? `Нет соединения. Несохранённых правок: ${status.pendingCount}`
+        : "Нет соединения с сервером";
+  } else if (status.state === "error") {
+    badge.hidden = false;
+    badge.textContent =
+      status.pendingCount > 0 ? `Ошибка (${status.pendingCount})` : "Ошибка";
+    badge.title = status.errorMessage || "Ошибка синхронизации";
+  } else {
+    badge.hidden = true;
+    badge.textContent = "";
+    badge.title = "";
+  }
+}
 
 export function renderHeader(): void {
   const header = document.querySelector("#header");
@@ -50,6 +80,7 @@ export function renderHeader(): void {
         isAuth
           ? `            
           <div class="right-bl">
+            <span class="sync-status-badge" data-state="synced" hidden></span>
             <c-loading mini></c-loading>
             <c-user-menu>
               <a href="/">доска</a>
@@ -69,6 +100,10 @@ export function renderHeader(): void {
     e.stopPropagation();
     logout();
   });
+  unsubHeaderSyncStatus?.();
+  unsubHeaderSyncStatus = isAuth
+    ? syncStatus.subscribe((status) => updateHeaderSyncBadge(header, status))
+    : null;
   // подсвечивает текущую страницу
   const links = header.querySelectorAll("a");
   links.forEach((link) => {

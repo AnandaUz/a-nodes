@@ -186,8 +186,10 @@ export function instantiateSubgraph(
 export function processNodeLinksAndCompatibility(
   node: LNode,
   manager: NodeManager,
-): void {
-  node.forCompatibility();
+  silent = false,
+): boolean {
+  const isSilent = silent || Boolean(manager.isHydrating);
+  let normalized = node.forCompatibility(isSilent);
 
   // конвертация старой версии clones
   if (node.exData?.ownerNodesIds) {
@@ -195,10 +197,11 @@ export function processNodeLinksAndCompatibility(
     if (sourceNodeId) {
       const mainNode = manager.getNodeById(sourceNodeId);
       if (mainNode) {
-        manager.ensureLID(mainNode);
+        manager.ensureLID(mainNode, isSilent);
         node.clones.mainNode = mainNode;
         node.exData.ownerNodesIds = undefined;
-        node.save();
+        normalized = true;
+        if (!isSilent) node.save();
       }
     }
   }
@@ -221,13 +224,14 @@ export function processNodeLinksAndCompatibility(
         changed = true;
       }
       if (changed) {
-        node.save();
+        normalized = true;
+        if (!isSilent) node.save();
       }
     }
   }
   // показываем кому быть видимым кому нет
   node.hidden = node.hiddenBD;
-  if (node.isLockedInOutFrame) return;
+  if (node.isLockedInOutFrame) return normalized;
   if (node.list.parentLID && node.list.parentLID !== node.lID) {
     const parentNode = manager.getNodeByLID(node.list.parentLID);
     let hasCycle = false;
@@ -294,4 +298,5 @@ export function processNodeLinksAndCompatibility(
       );
     });
   }
+  return normalized;
 }

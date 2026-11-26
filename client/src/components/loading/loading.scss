@@ -61,3 +61,33 @@ c-loading {
     }
   }
 }
+
+.sync-status-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  user-select: none;
+  cursor: default;
+
+  &[hidden] {
+    display: none;
+  }
+
+  &[data-state="offline"] {
+    background: rgba(255, 164, 107, 0.2);
+    color: #d97706;
+    border: 1px solid rgba(217, 119, 6, 0.35);
+  }
+
+  &[data-state="error"] {
+    background: rgba(239, 68, 68, 0.16);
+    color: #dc2626;
+    border: 1px solid rgba(220, 38, 38, 0.35);
+  }
+}

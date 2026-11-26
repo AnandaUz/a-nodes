@@ -131,4 +131,110 @@ describe("Конкурентная синхронизация и версион�
     expect(res.rejectedDeletedIds).toContain(nodeId);
     expect(Node.bulkWrite).not.toHaveBeenCalled();
   });
+
+  it("честный полевой merge через dirtyFields: полный объект с устаревшим текстом не затирает правку Браузера A и возвращает актуальный v", async () => {
+    const nodeId = new mongoose.Types.ObjectId().toString();
+
+    // В БД Браузер A уже обновил текст и стили, ревизия выросла до v = 2
+    (Node.find as any).mockImplementation((filter: any) => {
+      if (filter._id && filter._id.$in) {
+        return createChainableQuery([
+          {
+            _id: new mongoose.Types.ObjectId(nodeId),
+            pI: null,
+            UI: new mongoose.Types.ObjectId(userId),
+            T: 1,
+            v: 2,
+            t: "Обновлённый текст из Браузера A",
+            x: 50,
+            y: 50,
+            exData: { bgColor: "#ffe4b5" },
+          },
+        ]);
+      }
+      return createChainableQuery([]);
+    });
+
+    // Браузер B двигает ноду (baseV = 1) и отправляет полный снимок, где t и exData ещё старые,
+    // но dirtyFields содержит только ["pos"]
+    const res = await bulkSaveNodes(
+      [
+        {
+          _id: nodeId,
+          pI: "root",
+          T: 1,
+          t: "Старый текст из Браузера B",
+          x: 420,
+          y: 310,
+          exData: { bgColor: "#ffffff" },
+          baseV: 1,
+          dirtyFields: ["pos"],
+        },
+      ],
+      userId,
+    );
+
+    expect(Node.bulkWrite).toHaveBeenCalledTimes(1);
+    const ops = (Node.bulkWrite as any).mock.calls[0][0];
+    const updateOp = ops[0].updateOne;
+
+    // Текст и стили Браузера A сохранены, новые координаты Браузера B применены
+    expect(updateOp.update.$set.t).toBe("Обновлённый текст из Браузера A");
+    expect(updateOp.update.$set.exData).toEqual({ bgColor: "#ffe4b5" });
+    expect(updateOp.update.$set.x).toBe(420);
+    expect(updateOp.update.$set.y).toBe(310);
+    expect(updateOp.update.$inc.v).toBe(1);
+    expect(updateOp.update.$set.dirtyFields).toBeUndefined();
+
+    // Сервер возвращает новую версию v = 3 для актуализации клиента
+    expect(res.versions).toEqual({ [nodeId]: 3 });
+  });
+
+  it("честный полевой merge через dirtyFields: правка текста в Браузере B не затирает координаты Браузера A", async () => {
+    const nodeId = new mongoose.Types.ObjectId().toString();
+
+    // В БД Браузер A уже сдвинул ноду в (600, 700), ревизия v = 5
+    (Node.find as any).mockImplementation((filter: any) => {
+      if (filter._id && filter._id.$in) {
+        return createChainableQuery([
+          {
+            _id: new mongoose.Types.ObjectId(nodeId),
+            pI: null,
+            UI: new mongoose.Types.ObjectId(userId),
+            T: 1,
+            v: 5,
+            t: "Исходный текст",
+            x: 600,
+            y: 700,
+          },
+        ]);
+      }
+      return createChainableQuery([]);
+    });
+
+    // Браузер B меняет только текст (dirtyFields: ["text"]), при этом его x/y ещё старые
+    const res = await bulkSaveNodes(
+      [
+        {
+          _id: nodeId,
+          pI: "root",
+          T: 1,
+          t: "Новый текст от Браузера B",
+          x: 10,
+          y: 20,
+          baseV: 4,
+          dirtyFields: ["text"],
+        },
+      ],
+      userId,
+    );
+
+    const ops = (Node.bulkWrite as any).mock.calls[0][0];
+    const updateOp = ops[0].updateOne;
+
+    expect(updateOp.update.$set.t).toBe("Новый текст от Браузера B");
+    expect(updateOp.update.$set.x).toBe(600);
+    expect(updateOp.update.$set.y).toBe(700);
+    expect(res.versions).toEqual({ [nodeId]: 6 });
+  });
 });

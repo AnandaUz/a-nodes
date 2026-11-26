@@ -67,7 +67,8 @@ export function deduplicateLIDs(
   nodesByLID: Map<number, LNode>,
   reassignFn: (node: LNode, newLID: number) => void,
   generateLIDFn: () => number,
-): void {
+): boolean {
+  let hasReassigned = false;
   const seenLIDs = new Set<number>();
   for (const node of nodes) {
     if (node.isLockedInOutFrame || !node.lID) continue;
@@ -75,11 +76,13 @@ export function deduplicateLIDs(
       const newLID = generateLIDFn();
       reassignFn(node, newLID);
       seenLIDs.add(newLID);
+      hasReassigned = true;
     } else {
       seenLIDs.add(node.lID);
       nodesByLID.set(node.lID, node);
     }
   }
+  return hasReassigned;
 }
 
 /**
@@ -95,6 +98,7 @@ export function reassignNodeLID(
   node: LNode,
   newLID: number,
   getMaxLID: () => number,
+  silent = false,
 ): void {
   const oldLID = node.lID;
   if (oldLID === newLID) return;
@@ -126,7 +130,7 @@ export function reassignNodeLID(
   node.list.children?.forEach((child) => {
     if (child.list && !child.isLockedInOutFrame) {
       child.list.parentLID = newLID;
-      child.save();
+      if (!silent) child.save();
     }
   });
 
@@ -142,7 +146,7 @@ export function reassignNodeLID(
         chFrame.frame.parentsLID = chFrame.frame.parentsLID.map((id: number) =>
           id === oldLID ? newLID : id,
         );
-        chFrame.save();
+        if (!silent) chFrame.save();
       }
     });
 
@@ -153,7 +157,7 @@ export function reassignNodeLID(
         clone.clones.mainNode === node
       ) {
         clone.clones.mainNodeLID = newLID;
-        clone.save();
+        if (!silent) clone.save();
       }
     });
   }
@@ -186,12 +190,14 @@ export function reassignNodeLID(
         changed = true;
       }
 
-      if (changed) {
+      if (changed && !silent) {
         other.save();
       }
     }
   }
 
-  node.save();
+  if (!silent) {
+    node.save();
+  }
 }
 

@@ -8,6 +8,17 @@ export interface PendingMutations {
   updatedAt?: number;
 }
 
+export interface QuarantinedNodeEntry {
+  deskId: string;
+  node: INodeDB;
+  error: string;
+  quarantinedAt: number;
+}
+
+const SYNC_BACKUP_PREFIX = "anodes_pending_backup_";
+const QUARANTINE_PREFIX = "anodes_quarantine_";
+const MAX_QUARANTINE_ITEMS = 50;
+
 interface StoredSnapshotRecord {
   deskId: string;
   snapshot: DeskSnapshot;
@@ -458,5 +469,124 @@ export const savePendingMutations = (
 export const getPendingMutations = (
   deskId: string,
 ): Promise<PendingMutations | null> => deskSnapshotStore.getPendingMutations(deskId);
+
+const quarantineMemoryFallback = new Map<string, QuarantinedNodeEntry[]>();
+
+export function savePendingMutationsSyncBackup(
+  deskId: string,
+  nodes: INodeDB[],
+  deletedIds: string[],
+): void {
+  if (typeof localStorage === "undefined") return;
+  const key = `${SYNC_BACKUP_PREFIX}${getScopedDeskId(deskId)}`;
+  try {
+    if (nodes.length === 0 && deletedIds.length === 0) {
+      localStorage.removeItem(key);
+      const rawKey = `${SYNC_BACKUP_PREFIX}${deskId}`;
+      if (rawKey !== key) localStorage.removeItem(rawKey);
+      return;
+    }
+    const payload: PendingMutations = {
+      nodes,
+      deletedIds,
+      updatedAt: Date.now(),
+    };
+    localStorage.setItem(key, JSON.stringify(payload));
+  } catch (err) {
+    console.warn("[DeskSnapshotStore] Ошибка записи sync-бэкапа в localStorage:", err);
+  }
+}
+
+export function getPendingMutationsSyncBackup(
+  deskId: string,
+): PendingMutations | null {
+  if (typeof localStorage === "undefined") return null;
+  const scopedKey = `${SYNC_BACKUP_PREFIX}${getScopedDeskId(deskId)}`;
+  const rawKey = `${SYNC_BACKUP_PREFIX}${deskId}`;
+  try {
+    const raw =
+      localStorage.getItem(scopedKey) ??
+      (rawKey !== scopedKey ? localStorage.getItem(rawKey) : null);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PendingMutations;
+    if (
+      parsed &&
+      ((Array.isArray(parsed.nodes) && parsed.nodes.length > 0) ||
+        (Array.isArray(parsed.deletedIds) && parsed.deletedIds.length > 0))
+    ) {
+      return {
+        nodes: Array.isArray(parsed.nodes) ? parsed.nodes : [],
+        deletedIds: Array.isArray(parsed.deletedIds) ? parsed.deletedIds : [],
+        ...(typeof parsed.updatedAt === "number" ? { updatedAt: parsed.updatedAt } : {}),
+      };
+    }
+  } catch {}
+  return null;
+}
+
+export function clearPendingMutationsSyncBackup(deskId: string): void {
+  if (typeof localStorage === "undefined") return;
+  const scopedKey = `${SYNC_BACKUP_PREFIX}${getScopedDeskId(deskId)}`;
+  const rawKey = `${SYNC_BACKUP_PREFIX}${deskId}`;
+  try {
+    localStorage.removeItem(scopedKey);
+    if (rawKey !== scopedKey) localStorage.removeItem(rawKey);
+  } catch {}
+}
+
+export function addQuarantinedNode(
+  deskId: string,
+  node: INodeDB,
+  error: string,
+): void {
+  const scopedId = getScopedDeskId(deskId);
+  const existing = getQuarantinedNodes(deskId);
+  const filtered = node._id
+    ? existing.filter((entry) => entry.node._id !== node._id)
+    : existing;
+  const next: QuarantinedNodeEntry[] = [
+    ...filtered,
+    {
+      deskId,
+      node,
+      error,
+      quarantinedAt: Date.now(),
+    },
+  ].slice(-MAX_QUARANTINE_ITEMS);
+
+  quarantineMemoryFallback.set(scopedId, next);
+  if (typeof localStorage !== "undefined") {
+    try {
+      localStorage.setItem(`${QUARANTINE_PREFIX}${scopedId}`, JSON.stringify(next));
+    } catch {}
+  }
+}
+
+export function getQuarantinedNodes(deskId: string): QuarantinedNodeEntry[] {
+  const scopedId = getScopedDeskId(deskId);
+  if (typeof localStorage !== "undefined") {
+    try {
+      const raw = localStorage.getItem(`${QUARANTINE_PREFIX}${scopedId}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          quarantineMemoryFallback.set(scopedId, parsed);
+          return parsed;
+        }
+      }
+    } catch {}
+  }
+  return quarantineMemoryFallback.get(scopedId) ?? [];
+}
+
+export function clearQuarantinedNodes(deskId: string): void {
+  const scopedId = getScopedDeskId(deskId);
+  quarantineMemoryFallback.delete(scopedId);
+  if (typeof localStorage !== "undefined") {
+    try {
+      localStorage.removeItem(`${QUARANTINE_PREFIX}${scopedId}`);
+    } catch {}
+  }
+}
 
 

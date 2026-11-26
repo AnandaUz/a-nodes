@@ -191,6 +191,8 @@ export interface IOutFrameData {
   totalItems?: number | undefined;
 }
 
+export type DirtyFieldGroup = "text" | "pos" | "structure" | "flags" | "styles";
+
 export interface INodeDB {
   _id?: string | undefined;
   UI?: string | undefined;
@@ -215,6 +217,7 @@ export interface INodeDB {
   o?: boolean | null | undefined;
   v?: number | undefined;
   baseV?: number | undefined;
+  dirtyFields?: DirtyFieldGroup[] | undefined;
   restore?: boolean | undefined;
 }
 
@@ -532,6 +535,69 @@ export function toDB(node: ILNode): INodeSnapshot {
   }
   return res;
 }
+export function computeDirtyFieldGroups(
+  baseline: INodeDB,
+  current: INodeDB,
+): DirtyFieldGroup[] {
+  const dirty: DirtyFieldGroup[] = [];
+
+  if ((baseline.t ?? "") !== (current.t ?? "")) {
+    dirty.push("text");
+  }
+
+  if (
+    (baseline.x ?? null) !== (current.x ?? null) ||
+    (baseline.y ?? null) !== (current.y ?? null)
+  ) {
+    dirty.push("pos");
+  }
+
+  const sameFrames =
+    JSON.stringify(baseline.f ?? null) === JSON.stringify(current.f ?? null);
+  if (
+    (baseline.L ?? null) !== (current.L ?? null) ||
+    (baseline.A ?? null) !== (current.A ?? null) ||
+    (baseline.c ?? null) !== (current.c ?? null) ||
+    (baseline.pI ?? null) !== (current.pI ?? null) ||
+    (baseline.T ?? 0) !== (current.T ?? 0) ||
+    !sameFrames
+  ) {
+    dirty.push("structure");
+  }
+
+  if (
+    (baseline.s ?? null) !== (current.s ?? null) ||
+    (baseline.D ?? null) !== (current.D ?? null) ||
+    (baseline.P ?? null) !== (current.P ?? null) ||
+    Boolean(baseline.i) !== Boolean(current.i) ||
+    Boolean(baseline.o) !== Boolean(current.o) ||
+    Boolean(baseline.ok) !== Boolean(current.ok) ||
+    Boolean(baseline.inTrash) !== Boolean(current.inTrash)
+  ) {
+    dirty.push("flags");
+  }
+
+  if (
+    JSON.stringify(baseline.exData ?? null) !==
+    JSON.stringify(current.exData ?? null)
+  ) {
+    dirty.push("styles");
+  }
+
+  return dirty;
+}
+
+export function toDBWithDirtyFields(node: ILNode): INodeSnapshot {
+  const snap = toDB(node);
+  if (node.lastSyncedSnapshot) {
+    const dirtyFields = computeDirtyFieldGroups(node.lastSyncedSnapshot, snap);
+    if (dirtyFields.length > 0) {
+      snap.dirtyFields = dirtyFields;
+    }
+  }
+  return snap;
+}
+
 export function fromDB(db: INodeSnapshot | INodeDB, node: ILNode) {
   node._id = db._id ?? "";
   node.userId = db.UI ?? (db as any).userId;
@@ -629,6 +695,9 @@ export function fromDB(db: INodeSnapshot | INodeDB, node: ILNode) {
   } else {
     node.isLockedInOutFrame = false;
     node.outFrameLID = undefined;
+  }
+  if (db._id) {
+    node.lastSyncedSnapshot = toDB(node);
   }
   return node;
 }

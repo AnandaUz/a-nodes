@@ -18,7 +18,7 @@ export class LNode_TEClone extends LNode_TextEdit {
   }
   init(): void {
     super.init();
-    this.forCompatibility();
+    this.forCompatibility(Boolean(core.nodeManager?.isHydrating));
   }
   setRating(v: number) {
     const vNode = this.vNode;

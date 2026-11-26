@@ -7,6 +7,7 @@ import { routes, notFoundRoute } from "@/routes.config";
 import { CLoading } from "./components/loading/loading";
 import { CNetworkStatus } from "./components/c-network-status/c-network-status";
 import { CErrorIndicator } from "./components/c-error-indicator/c-error-indicator";
+import { syncStatus } from "@features/core/syncStatus";
 import { registerNodeTypeDescriptor, NODE_TYPES } from "@features/nodes/node-registry";
 import { LNode_TextEdit } from "@features/nodes/LNode/LNode_TextEdit";
 import { LNode_TEClone } from "@features/nodes/LNode/LNode_TEClone";
@@ -66,9 +67,7 @@ class App {
       this.loaderTimer = undefined;
     }
     this.loading.hide();
-    if (typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent("loader:mini:hide"));
-    }
+    syncStatus.reset();
   }
   showLoader(): void {
     this.loaderCount++;

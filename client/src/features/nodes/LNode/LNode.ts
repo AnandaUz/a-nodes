@@ -43,6 +43,7 @@ export class LNode implements ILNode {
   v?: number | undefined;
   baseV?: number | undefined;
   pendingRemoteUpdate?: import("@shared/types/INodeDB").INodeSnapshot | undefined;
+  lastSyncedSnapshot?: import("@shared/types/INodeDB").INodeSnapshot | undefined;
 
   private _x: number = 0;
   private _y: number = 0;
@@ -116,7 +117,8 @@ export class LNode implements ILNode {
   out?: IOutFrameData[] | null | undefined;
 
   constructor() {}
-  forCompatibility() {
+  forCompatibility(silent = false): boolean {
+    let changed = false;
     // конвертация старой версии repeatMode
     if (this.exData) {
       if (this.exData.repeatMode || this.exData.repeatDay) {
@@ -124,16 +126,20 @@ export class LNode implements ILNode {
           this.repeatMode.date = new Date(this.exData.repeatDay);
           this.exData.repeatDay = undefined;
           if (this.inTrash) this.inTrash = false;
-          this.save();
+          changed = true;
         }
         if (this.exData.repeatMode) {
           this.repeatMode.mode = Number(this.exData.repeatMode);
           this.exData.repeatMode = undefined;
           if (this.inTrash) this.inTrash = false;
+          changed = true;
+        }
+        if (changed && !silent) {
           this.save();
         }
       }
     }
+    return changed;
   }
   /** всё что необходимо чтобы обновить ноду */
   refresh() {}
@@ -298,6 +304,7 @@ export class LNode implements ILNode {
   }
 
   save() {
+    if (core.nodeManager?.isHydrating) return;
     core.store?.emit(EVENTS.node.updated, this);
   }
 }

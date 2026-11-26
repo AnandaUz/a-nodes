@@ -8,7 +8,10 @@ export function reInitAllNodes(manager: NodeManager): void {
   core.nodeRenderer.renderAll();
   core.desk.connectNodesEl();
 
-  manager.deduplicateLIDs();
+  const hadLIDCollisions = manager.deduplicateLIDs(true);
+  if (hadLIDCollisions) {
+    core.serverPersistence?.syncLocalCacheOnly?.();
+  }
 
   manager.nodes.forEach((node) => {
     node.repeatMode.refreshIndicator();

@@ -62,8 +62,18 @@ const ALLOWED_NODE_FIELDS = new Set([
   "restore",
 ]);
 
+const DIRTY_GROUP_FIELDS: Record<string, readonly string[]> = {
+  text: ["t"],
+  pos: ["x", "y"],
+  structure: ["L", "f", "A", "c", "pI", "T"],
+  flags: ["s", "D", "P", "i", "o", "ok", "inTrash"],
+  styles: ["exData"],
+};
+
 export async function bulkSaveNodes(nodes: any[], userId?: string) {
-  if (!nodes || nodes.length === 0) return { ids: [], serverTime: new Date() };
+  if (!nodes || nodes.length === 0) {
+    return { ids: [], versions: {} as Record<string, number>, serverTime: new Date() };
+  }
   if (!userId || !isValidObjectId(userId)) {
     throw new Error("Не указан авторизованный пользователь");
   }
@@ -80,7 +90,7 @@ export async function bulkSaveNodes(nodes: any[], userId?: string) {
   const existingDocs =
     incomingIds.length > 0
       ? await Node.find({ _id: { $in: incomingIds } })
-          .select("_id pI UI T inTrash v t x y L f s A P D exData")
+          .select("_id pI UI T inTrash v t x y L f s A P D c i o ok exData")
           .lean()
       : [];
   const existingMap = new Map(existingDocs.map((d) => [String(d._id), d]));
@@ -129,6 +139,7 @@ export async function bulkSaveNodes(nodes: any[], userId?: string) {
 
   let hasPageChanges = false;
   const validNodeIndexes: number[] = [];
+  const expectedVersionByOrigIdx = new Map<number, number>();
   const operations: any[] = [];
   const rejectedDeletedIds: string[] = [];
 
@@ -228,18 +239,43 @@ export async function bulkSaveNodes(nodes: any[], userId?: string) {
     const baseV = node.baseV ?? (node as any).v;
     const existingV = (existingDoc as any)?.v ?? 1;
     if (existingDoc && typeof baseV === "number" && baseV < existingV) {
-      if (
-        node.t === undefined &&
-        (node as any).title === undefined &&
-        (existingDoc as any).t !== undefined
-      ) {
-        setFields.t = (existingDoc as any).t;
-      }
-      if (node.x === undefined && (existingDoc as any).x !== undefined) {
-        setFields.x = (existingDoc as any).x;
-      }
-      if (node.y === undefined && (existingDoc as any).y !== undefined) {
-        setFields.y = (existingDoc as any).y;
+      const dirtyGroups = Array.isArray(node.dirtyFields)
+        ? new Set<string>(
+            node.dirtyFields.filter((g: unknown): g is string => typeof g === "string"),
+          )
+        : null;
+
+      if (dirtyGroups && dirtyGroups.size > 0) {
+        for (const [groupName, fields] of Object.entries(DIRTY_GROUP_FIELDS)) {
+          if (dirtyGroups.has(groupName)) continue;
+          for (const field of fields) {
+            delete unsetFields[field];
+            const serverVal = (existingDoc as any)[field];
+            if (serverVal !== undefined && serverVal !== null) {
+              setFields[field] = serverVal;
+            } else {
+              delete setFields[field];
+            }
+          }
+        }
+        if (!dirtyGroups.has("structure")) {
+          delete setFields.UI;
+          delete unsetFields.UI;
+        }
+      } else {
+        if (
+          node.t === undefined &&
+          (node as any).title === undefined &&
+          (existingDoc as any).t !== undefined
+        ) {
+          setFields.t = (existingDoc as any).t;
+        }
+        if (node.x === undefined && (existingDoc as any).x !== undefined) {
+          setFields.x = (existingDoc as any).x;
+        }
+        if (node.y === undefined && (existingDoc as any).y !== undefined) {
+          setFields.y = (existingDoc as any).y;
+        }
       }
     }
 
@@ -263,6 +299,9 @@ export async function bulkSaveNodes(nodes: any[], userId?: string) {
         : new mongoose.Types.ObjectId(),
     };
 
+    const nextV = existingDoc ? (((existingDoc as any).v ?? 0) + 1) : 1;
+    expectedVersionByOrigIdx.set(index, nextV);
+
     validNodeIndexes.push(index);
     operations.push({
       updateOne: {
@@ -276,6 +315,7 @@ export async function bulkSaveNodes(nodes: any[], userId?: string) {
   if (operations.length === 0) {
     return {
       ids: [],
+      versions: {} as Record<string, number>,
       serverTime: now,
       affectedPageIds: [],
       rejectedDeletedIds: Array.from(new Set(rejectedDeletedIds)),
@@ -289,10 +329,15 @@ export async function bulkSaveNodes(nodes: any[], userId?: string) {
   }
 
   const upsertedByOriginalIndex = new Map<number, string>();
+  const versions: Record<string, number> = {};
   validNodeIndexes.forEach((origIdx, opIdx) => {
     const upsertedId = (result.upsertedIds as any)?.[opIdx];
     const resolvedId = upsertedId ? upsertedId.toString() : nodes[origIdx]._id;
     upsertedByOriginalIndex.set(origIdx, resolvedId);
+    const nextV = expectedVersionByOrigIdx.get(origIdx);
+    if (resolvedId && nextV !== undefined) {
+      versions[String(resolvedId)] = nextV;
+    }
   });
 
   const ids = nodes.map(
@@ -351,6 +396,7 @@ export async function bulkSaveNodes(nodes: any[], userId?: string) {
 
   return {
     ids,
+    versions,
     serverTime: now,
     affectedPageIds: Array.from(affectedPageIds),
     movedOutIdsByDesk,

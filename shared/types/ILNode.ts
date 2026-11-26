@@ -56,4 +56,5 @@ export interface ILNode {
   v?: number | undefined;
   baseV?: number | undefined;
   pendingRemoteUpdate?: import("./INodeDB").INodeSnapshot | undefined;
+  lastSyncedSnapshot?: import("./INodeDB").INodeSnapshot | undefined;
 }

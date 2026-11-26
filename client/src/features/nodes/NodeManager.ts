@@ -44,6 +44,7 @@ export class NodeManager {
   private isFlushScheduled = false;
   spatialIndex = new SpatialIndex<LNode>();
   pageNode: LNode_Page | undefined;
+  isHydrating = false;
   private unsubscribers: (() => void)[] = [];
 
   registerVirtualNode(node: LNode): void {
@@ -404,23 +405,26 @@ export class NodeManager {
     return nextLID;
   }
 
-  deduplicateLIDs(): void {
-    deduplicateLIDs(
+  deduplicateLIDs(silent = false): boolean {
+    const isSilent = silent || this.isHydrating;
+    return deduplicateLIDs(
       this.nodes,
       this.nodesByLID,
-      (node, newLID) => this.reassignNodeLID(node, newLID),
+      (node, newLID) => this.reassignNodeLID(node, newLID, isSilent),
       () => this.generateLID(),
     );
   }
 
-  ensureLID(node: LNode): number {
+  ensureLID(node: LNode, silent = false): number {
     if (node.isLockedInOutFrame) {
       return node.lID || 0;
     }
     if (!node.lID) {
       node.lID = this.generateLID();
       this.nodesByLID.set(node.lID, node);
-      node.save();
+      if (!silent && !this.isHydrating) {
+        node.save();
+      }
     } else {
       if (node.lID > this.maxLID) {
         this.maxLID = node.lID;
@@ -435,8 +439,15 @@ export class NodeManager {
    *   Предусловия: node существует в менеджере.
    *   Постусловия: каскадно переназначает lID узла, обновляет ссылки в дочерних узлах, фреймах и клонах.
    */
-  reassignNodeLID(node: LNode, newLID: number): void {
-    reassignNodeLID(this.nodes, this.nodesByLID, node, newLID, () => this.getMaxLID());
+  reassignNodeLID(node: LNode, newLID: number, silent = false): void {
+    reassignNodeLID(
+      this.nodes,
+      this.nodesByLID,
+      node,
+      newLID,
+      () => this.getMaxLID(),
+      silent || this.isHydrating,
+    );
   }
 
   async addTextEditNode_byEnter(e: KeyboardEvent) {

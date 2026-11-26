@@ -10,6 +10,7 @@ export interface DeskSnapshot {
   pageNode: INodeSnapshot | null;
   breadcrumbs?: BreadcrumbItem[] | undefined;
   removedIds?: string[] | undefined;
+  serverTime?: string | undefined;
 }
 export interface Command {
   execute: () => void;
