@@ -18,14 +18,10 @@ export function newsPage() {
         m.push(Math.round(Math.random() * 100));
       }
 
-      let questionsAsked = 0;
-
       // Реальное сравнение через попап: показываем пару чисел как вопрос
       // и "замораживаем" промис до тех пор, пока пользователь не нажмёт
       // один из двух вариантов внутри core.popupAsk.
       const popupCompareAsync: CompareAsync<number> = (a, b) => {
-        questionsAsked++;
-
         return new Promise((resolve) => {
           //
           core.popupSort.setQuestion(String(a), String(b));
@@ -43,13 +39,7 @@ export function newsPage() {
       but?.addEventListener("click", async () => {
         // Сортировка стартует по клику, а не сразу при init()
         core.popupSort.toggle();
-        const sorted = await mergeSortAsync(m, popupCompareAsync);
-        console.log(
-          "Отсортировано:",
-          sorted,
-          "вопросов задано:",
-          questionsAsked,
-        );
+        await mergeSortAsync(m, popupCompareAsync);
       });
     },
   };

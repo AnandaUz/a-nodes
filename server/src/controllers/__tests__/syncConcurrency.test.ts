@@ -28,6 +28,12 @@ vi.mock("../../models/Node", () => {
   };
 });
 
+vi.mock("../../models/User", () => ({
+  User: {
+    findById: vi.fn().mockImplementation(() => createChainableQuery(null)),
+  },
+}));
+
 vi.mock("../../services/nodeAccess.service", async (importOriginal) => {
   const actual: any = await importOriginal();
   return {
@@ -39,7 +45,7 @@ vi.mock("../../services/nodeAccess.service", async (importOriginal) => {
 
 import { Node } from "../../models/Node";
 import { getUserOwnedPageIds } from "../../services/nodeAccess.service";
-import { bulkSaveNodes } from "../../services/node.service";
+import { bulkSaveNodes, toggleNodeOk } from "../../services/node.service";
 
 describe("Конкурентная синхронизация и версионирование (Два браузера)", () => {
   const userId = new mongoose.Types.ObjectId().toString();
@@ -236,5 +242,59 @@ describe("Конкурентная синхронизация и версион�
     expect(updateOp.update.$set.x).toBe(600);
     expect(updateOp.update.$set.y).toBe(700);
     expect(res.versions).toEqual({ [nodeId]: 6 });
+  });
+
+  it("частичный апдейт ноды без pI не помещает её в movedOutIdsByDesk и не затрагивает root", async () => {
+    const nodeId = new mongoose.Types.ObjectId().toString();
+    const pageId = new mongoose.Types.ObjectId().toString();
+    vi.mocked(getUserOwnedPageIds).mockResolvedValue(new Set([pageId]));
+
+    (Node.find as any).mockImplementation((filter: any) => {
+      if (filter._id && filter._id.$in) {
+        return createChainableQuery([
+          {
+            _id: new mongoose.Types.ObjectId(nodeId),
+            pI: new mongoose.Types.ObjectId(pageId),
+            T: 1,
+            v: 1,
+            t: "Старый текст",
+          },
+        ]);
+      }
+      return createChainableQuery([]);
+    });
+
+    const res = await bulkSaveNodes(
+      [{ _id: nodeId, t: "Обновлённый текст" }],
+      userId,
+    );
+
+    expect(res.affectedPageIds).toEqual([pageId]);
+    expect(res.movedOutIdsByDesk?.size ?? 0).toBe(0);
+  });
+
+  it("toggleNodeOk переключает статус ok и инкрементирует ревизию v", async () => {
+    const nodeId = new mongoose.Types.ObjectId().toString();
+    const pageId = new mongoose.Types.ObjectId().toString();
+
+    (Node.find as any).mockReturnValue(
+      createChainableQuery([{ _id: new mongoose.Types.ObjectId(pageId) }]),
+    );
+    (Node.findById as any).mockReturnValue(
+      createChainableQuery({
+        _id: new mongoose.Types.ObjectId(nodeId),
+        pI: new mongoose.Types.ObjectId(pageId),
+        T: 1,
+        ok: false,
+      }),
+    );
+
+    const res = await toggleNodeOk(nodeId, userId);
+
+    expect(res.ok).toBe(true);
+    expect(Node.updateOne).toHaveBeenCalledWith(
+      { _id: new mongoose.Types.ObjectId(nodeId) },
+      { $set: { ok: true, lU: expect.any(Date) }, $inc: { v: 1 } },
+    );
   });
 });

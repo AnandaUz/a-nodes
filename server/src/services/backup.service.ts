@@ -107,6 +107,8 @@ export async function runDailyBackup(options: BackupOptions = {}): Promise<boole
           delete u.token;
           delete u.refreshToken;
           delete u.refreshTokenHash;
+          delete u.refreshTokenHashes;
+          delete u.refreshSessions;
           delete u.tokenHash;
           delete u.password;
         });

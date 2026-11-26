@@ -17,6 +17,69 @@ import {
 } from "../services/node.service";
 import { sseService, type SSEClient } from "../services/sse.service";
 
+export interface BroadcastAffectedDesksOptions {
+  deskIds: Iterable<string>;
+  nodeIds?: (string | mongoose.Types.ObjectId)[] | undefined;
+  userId?: string | undefined;
+  senderId?: string | undefined;
+  serverTime?: Date | string | undefined;
+  extraPayload?: Record<string, unknown> | undefined;
+  removedOutIdsByDesk?: Map<string, string[]> | undefined;
+}
+
+export async function broadcastAffectedDesks({
+  deskIds,
+  nodeIds = [],
+  userId,
+  senderId,
+  serverTime = new Date(),
+  extraPayload,
+  removedOutIdsByDesk,
+}: BroadcastAffectedDesksOptions): Promise<void> {
+  const affectedDesks = new Set<string>(deskIds);
+
+  const validObjIds = nodeIds
+    .map((id) => (typeof id === "string" ? (isValidObjectId(id) ? new mongoose.Types.ObjectId(id) : null) : id))
+    .filter((id): id is mongoose.Types.ObjectId => Boolean(id));
+
+  if (validObjIds.length > 0) {
+    const clones = await Node.find({
+      c: { $in: validObjIds },
+      inTrash: { $ne: true },
+    })
+      .select("pI")
+      .lean();
+
+    for (const cl of clones) {
+      affectedDesks.add(cl.pI ? String(cl.pI) : "root");
+    }
+  }
+
+  const parentDesks = await resolveParentDeskIds(Array.from(affectedDesks));
+  for (const pd of parentDesks) {
+    affectedDesks.add(pd);
+  }
+
+  const serverTimeIso = typeof serverTime === "string" ? serverTime : serverTime.toISOString();
+
+  for (const deskId of affectedDesks) {
+    const channelId = deskId === "root" && userId ? `root:${userId}` : deskId;
+    const removedForThisDesk = removedOutIdsByDesk?.get(deskId);
+
+    sseService.broadcastToDesk(
+      channelId,
+      {
+        type: "nodes_updated",
+        senderId,
+        serverTime: serverTimeIso,
+        ...(removedForThisDesk && removedForThisDesk.length > 0 ? { removedIds: removedForThisDesk } : {}),
+        ...extraPayload,
+      },
+      senderId,
+    );
+  }
+}
+
 export const getNodesByParentNodeId = async (req: Request, res: Response) => {
   try {
     const nodeId = req.params["nodeId"] as string;
@@ -36,14 +99,13 @@ export const getNodesByParentNodeId = async (req: Request, res: Response) => {
       since,
     );
     res.json({ nodes, pageNode, serverTime, breadcrumbs });
-  } catch (err: any) {
-    const status = err?.status || 500;
+  } catch (err: unknown) {
+    const status = (err as { status?: number })?.status || 500;
     if (status >= 500) {
       console.error("[getNodesByParentNodeId Error]:", err);
     }
-    res
-      .status(status)
-      .json({ message: err?.message || "Ошибка загрузки desk" });
+    const message = err instanceof Error ? err.message : "Ошибка загрузки desk";
+    res.status(status).json({ message });
   }
 };
 
@@ -64,7 +126,7 @@ export const deskEventsController = async (req: Request, res: Response) => {
     undefined;
   const userId = (req as AuthRequest).user?.id;
 
-  if (res.writableEnded || (res as any).destroyed) return;
+  if (res.writableEnded || Boolean((res as unknown as { destroyed?: boolean }).destroyed)) return;
 
   let closed = false;
   let cleanup = () => {};
@@ -151,54 +213,27 @@ export const saveNodesController = async (req: Request, res: Response) => {
 
     for (const n of nodes) {
       const pid = n.pI ?? n.pageId;
-      if (!pid || pid === "root") {
+      if (pid === "root" || pid === null || pid === "" || (pid === undefined && !n._id)) {
         affectedDesks.add("root");
         break;
       }
     }
 
-    const validSavedIds = ids
-      .filter((id): id is string => typeof id === "string" && isValidObjectId(id))
-      .map((id) => new mongoose.Types.ObjectId(id));
-
-    if (validSavedIds.length > 0) {
-      const clones = await Node.find({
-        c: { $in: validSavedIds },
-        inTrash: { $ne: true },
-      })
-        .select("pI")
-        .lean();
-
-      for (const cl of clones) {
-        affectedDesks.add(cl.pI ? String(cl.pI) : "root");
-      }
-    }
-
-    // Добавляем родительские дески затронутых страниц, чтобы паджНоты обновили свои OUT-превью
-    const parentDesks = await resolveParentDeskIds(Array.from(affectedDesks));
-    for (const pd of parentDesks) {
-      affectedDesks.add(pd);
-    }
-
     const movedOutMap =
       !Array.isArray(saveResult) ? saveResult.movedOutIdsByDesk : undefined;
 
-    for (const deskId of affectedDesks) {
-      const channelId = deskId === "root" && userId ? `root:${userId}` : deskId;
-      const removedForThisDesk = movedOutMap?.get(deskId);
-      sseService.broadcastToDesk(
-        channelId,
-        {
-          type: "nodes_updated",
-          senderId,
-          serverTime: serverTime.toISOString(),
-          ...(removedForThisDesk && removedForThisDesk.length > 0
-            ? { removedIds: removedForThisDesk }
-            : {}),
-        },
-        senderId,
-      );
-    }
+    const savedIds = (Array.isArray(saveResult) ? saveResult : saveResult.ids).filter(
+      (id): id is string => typeof id === "string",
+    );
+
+    await broadcastAffectedDesks({
+      deskIds: affectedDesks,
+      nodeIds: savedIds,
+      userId,
+      senderId,
+      serverTime,
+      removedOutIdsByDesk: movedOutMap,
+    });
 
     const rejectedDeletedIds =
       (!Array.isArray(saveResult) && saveResult.rejectedDeletedIds) || [];
@@ -211,7 +246,7 @@ export const saveNodesController = async (req: Request, res: Response) => {
       updatedAt: serverTime,
       rejectedDeletedIds,
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error("[saveNodes Error]:", err);
     res
       .status(500)
@@ -233,48 +268,14 @@ export const deleteNodeController = async (req: Request, res: Response) => {
         return res.status(400).json({ message: "Невалидный список ids" });
       }
       const deleteResult = await deleteNodesByIds(validIds, userId);
-      const affectedDesks = new Set<string>(deleteResult.affectedPageIds || []);
-
-      const deletedObjIds = (deleteResult.allowedIds || []).map(
-        (id) => new mongoose.Types.ObjectId(id),
-      );
-
-      if (deletedObjIds.length > 0) {
-        const clones = await Node.find({
-          c: { $in: deletedObjIds },
-          inTrash: { $ne: true },
-        })
-          .select("pI")
-          .lean();
-
-        for (const cl of clones) {
-          affectedDesks.add(cl.pI ? String(cl.pI) : "root");
-        }
-      }
-
-      // Добавляем родительские дески затронутых страниц
-      const parentDesks = await resolveParentDeskIds(Array.from(affectedDesks));
-      for (const pd of parentDesks) {
-        affectedDesks.add(pd);
-      }
-
-      const serverTime = (
-        deleteResult.serverTime || new Date()
-      ).toISOString();
-      for (const deskId of affectedDesks) {
-        const channelId =
-          deskId === "root" && userId ? `root:${userId}` : deskId;
-        sseService.broadcastToDesk(
-          channelId,
-          {
-            type: "nodes_updated",
-            senderId,
-            serverTime,
-            deletedIds: deleteResult.allowedIds,
-          },
-          senderId,
-        );
-      }
+      await broadcastAffectedDesks({
+        deskIds: deleteResult.affectedPageIds || [],
+        nodeIds: deleteResult.allowedIds || [],
+        userId,
+        senderId,
+        serverTime: deleteResult.serverTime,
+        extraPayload: { deletedIds: deleteResult.allowedIds },
+      });
       return res.json({ success: true, ids: deleteResult.allowedIds || [] });
     }
 
@@ -287,43 +288,18 @@ export const deleteNodeController = async (req: Request, res: Response) => {
       return res.status(404).json({ error: "Нода не найдена или нет прав для удаления" });
     }
 
-    const targetDesks = new Set<string>();
     const deskId = deletedNode.pI ? String(deletedNode.pI) : "root";
-    targetDesks.add(deskId);
-
-    // Клоны удалённой ноды
-    const clones = await Node.find({
-      c: new mongoose.Types.ObjectId(id),
-      inTrash: { $ne: true },
-    })
-      .select("pI")
-      .lean();
-    for (const cl of clones) {
-      targetDesks.add(cl.pI ? String(cl.pI) : "root");
-    }
-
-    // Добавляем родительские дески
-    const parentDesks = await resolveParentDeskIds(Array.from(targetDesks));
-    for (const pd of parentDesks) {
-      targetDesks.add(pd);
-    }
-
-    const nowIso = ((deletedNode as any)?.lU || new Date()).toISOString();
-    for (const dId of targetDesks) {
-      const channelId = dId === "root" && userId ? `root:${userId}` : dId;
-      sseService.broadcastToDesk(
-        channelId,
-        {
-          type: "nodes_updated",
-          senderId,
-          serverTime: nowIso,
-          deletedIds: [id],
-        },
-        senderId,
-      );
-    }
+    const serverTime = (deletedNode as { lU?: Date | string | null })?.lU || new Date();
+    await broadcastAffectedDesks({
+      deskIds: [deskId],
+      nodeIds: [id],
+      userId,
+      senderId,
+      serverTime,
+      extraPayload: { deletedIds: [id] },
+    });
     res.json({ success: true, id });
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error("[deleteNode Error]:", err);
     res
       .status(500)
@@ -373,7 +349,7 @@ export const getQuickTargetsController = async (
 
     const targets = await findQuickTargets(marker, pageId, userId);
     res.json({ success: true, targets });
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error("[getQuickTargets Error]:", err);
     res
       .status(500)
@@ -393,8 +369,9 @@ export const quickAddNodeController = async (req: Request, res: Response) => {
     let customParentLID: number | undefined;
     let customTab: number | undefined;
     let customIndex: number | undefined;
-    let customUserId: any =
-      (req as AuthRequest).user?.id || req.headers["x-user-id"];
+    let customUserId: string | undefined =
+      (req as AuthRequest).user?.id ||
+      (typeof req.headers["x-user-id"] === "string" ? req.headers["x-user-id"] : undefined);
     let customS: number | undefined;
 
     if (typeof req.body === "string") {
@@ -477,19 +454,16 @@ export const quickAddNodeController = async (req: Request, res: Response) => {
       success: true,
       node,
     });
-  } catch (err: any) {
-    const status = typeof err?.status === "number" ? err.status : 500;
+  } catch (err: unknown) {
+    const status = typeof (err as { status?: number })?.status === "number" ? (err as { status: number }).status : 500;
     if (status >= 500) {
       console.error("[quickAddNode Error]:", err);
     }
-    res
-      .status(status)
-      .json({
-        message:
-          status < 500
-            ? err?.message || "Ошибка быстрого добавления ноды"
-            : "Ошибка быстрого добавления ноды",
-      });
+    const message =
+      status < 500
+        ? (err instanceof Error ? err.message : "Ошибка быстрого добавления ноды")
+        : "Ошибка быстрого добавления ноды";
+    res.status(status).json({ message });
   }
 };
 
@@ -501,48 +475,23 @@ export const toggleOkController = async (req: Request, res: Response) => {
 
     const result = await toggleNodeOk(id, userId);
 
-    const targetDesks = new Set<string>();
     const deskId = result.node.pI ? String(result.node.pI) : "root";
-    targetDesks.add(deskId);
-
-    // Клоны ноды
-    const clones = await Node.find({
-      c: new mongoose.Types.ObjectId(id),
-      inTrash: { $ne: true },
-    })
-      .select("pI")
-      .lean();
-    for (const cl of clones) {
-      targetDesks.add(cl.pI ? String(cl.pI) : "root");
-    }
-
-    // Родительские дески
-    const parentDesks = await resolveParentDeskIds(Array.from(targetDesks));
-    for (const pd of parentDesks) {
-      targetDesks.add(pd);
-    }
-
-    const nowIso = (result.serverTime || new Date()).toISOString();
-    for (const dId of targetDesks) {
-      const channelId = dId === "root" && userId ? `root:${userId}` : dId;
-      sseService.broadcastToDesk(
-        channelId,
-        {
-          type: "nodes_updated",
-          senderId,
-          serverTime: nowIso,
-        },
-        senderId,
-      );
-    }
+    await broadcastAffectedDesks({
+      deskIds: [deskId],
+      nodeIds: [id],
+      userId,
+      senderId,
+      serverTime: result.serverTime,
+    });
 
     res.json({ success: true, id, ok: result.ok });
-  } catch (err: any) {
-    const status = err.status || 500;
+  } catch (err: unknown) {
+    const status = (err as { status?: number })?.status || 500;
     if (status >= 500) {
       console.error("[toggleOk Error]:", err);
     }
-    res.status(status).json({ message: err.message || "Ошибка переключения статуса ноды" });
+    const message = err instanceof Error ? err.message : "Ошибка переключения статуса ноды";
+    res.status(status).json({ message });
   }
 };
 

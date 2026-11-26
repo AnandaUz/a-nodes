@@ -22,6 +22,10 @@ c-loading {
     color: #ffbe74;
   }
 
+  .sync-success-icon {
+    display: none;
+  }
+
   canvas {
     width: 200px;
     height: 200px;
@@ -58,6 +62,27 @@ c-loading {
       width: 28px;
       height: 28px;
       flex-shrink: 0;
+    }
+
+    .sync-success-icon {
+      width: 20px;
+      height: 20px;
+      color: #22c55e;
+      flex-shrink: 0;
+      display: none;
+      transform: scale(0.85);
+      transition: transform 0.15s ease;
+    }
+
+    &.success {
+      canvas {
+        display: none;
+      }
+
+      .sync-success-icon {
+        display: block;
+        transform: scale(1);
+      }
     }
   }
 }

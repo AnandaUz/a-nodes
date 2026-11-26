@@ -22,9 +22,7 @@
     "server"
   ],
   "devDependencies": {
-    "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^25.5.2",
-    "concurrently": "^9.2.1",
     "tsx": "^4.20.5",
     "typescript": "^6.0.2"
   },

@@ -23,7 +23,7 @@ A logical clone node (`LNode_TEClone`) synchronized with its original main node 
 - **Managers & Sync**:
   - `nodes/NodeManager.ts` — `create_TextEditCloneNode()`, `initCloneLinks()`.
   - `nodes/nodeHierarchy.ts` — `initCloneLinks()` resolves by `sourceNodeId` (`c`) first, then `mainNodeLID`.
-  - `server/src/services/node.service.ts` — Hydrates missing clone sources on page load.
+  - `server/src/services/nodeRead.service.ts` — Hydrates missing clone sources on page load.
   - `server/src/controllers/node.controller.ts` — SSE multi-desk dispatch via `c`.
 
 ### Lifecycle

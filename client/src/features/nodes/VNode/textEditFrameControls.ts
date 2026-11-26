@@ -125,7 +125,7 @@ export function removeFramePowerBtnFor(view: VTextEdit, subFrameLID: number): vo
 }
 
 export function turnOn_frameMode(view: VTextEdit): void {
-  if (view.isFrameMode) return;
+  if (view.isFrameMode || view.node.isLockedInOutFrame) return;
   view.isFrameMode = true;
   view.body.classList.add("frame");
   const frameBlock = document.createElement("div");

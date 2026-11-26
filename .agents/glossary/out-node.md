@@ -17,8 +17,8 @@
   - `nodes/LNode/LNode_Page.ts` — Метод `checkOutNodesMode()`, развёртывание виртуальных нод из проекции `out`, срез `outLimit` с целостностью дерева.
   - `nodes/LNode/LNode_OutProxy.ts` — Изолированный виртуальный узел, чекбокс `ok` и навигация к оригиналу.
 - **Server**:
-  - `server/src/services/nodeOutProjection.service.ts` — Вычисление динамической проекции `getPageOutProjection()`, кэш в памяти и каскадная инвалидация.
-  - `server/src/services/node.service.ts` — `touchPagesForOutDelta()`, каскадный поиск десков клонов, `toggleNodeOk()`.
+  - `server/src/services/nodeOutProjection.service.ts` — Вычисление динамической проекции `buildPagesOutProjections()`, `touchPagesForOutDelta()`, кэш в памяти и каскадная инвалидация.
+  - `server/src/services/node.service.ts` — Каскадный поиск десков клонов, `toggleNodeOk()`.
   - `server/src/controllers/node.controller.ts` — Контроллеры мутаций и `toggleOkController`, рассылка SSE `nodes_updated` на родительские дески через `resolveParentDeskIds`.
 - **View / CSS**:
   - `nodes/VNode/styles/_frame.scss` — Стили и фон аут-фрейма `.frame-out`.

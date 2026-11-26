@@ -2,6 +2,7 @@ import "./config";
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
+import mongoose from "mongoose";
 import { connectDB, isDbReady, waitForDb } from "./db";
 import userRoutes from "./routes/user.routes";
 import authRoutes from "./routes/auth.routes";
@@ -99,9 +100,20 @@ const start = async () => {
   });
 
   const shutdown = () => {
+    const forceTimer = setTimeout(() => {
+      process.exit(1);
+    }, 10_000);
+    forceTimer.unref();
+
     sseService.closeAll();
-    server.close(() => {
-      process.exit(0);
+    server.close(async () => {
+      try {
+        await mongoose.connection.close();
+      } catch (err) {
+        console.error("Error closing mongoose connection:", err);
+      } finally {
+        process.exit(0);
+      }
     });
   };
 

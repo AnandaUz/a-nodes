@@ -7,8 +7,6 @@ export function settingsPage() {
         <h1>Settings</h1>      
       </section>
     `,
-    init() {
-      console.log('settings page ready');
-    }
+    init() {}
   };
 }

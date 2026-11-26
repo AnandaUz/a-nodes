@@ -2,8 +2,9 @@ import { rmSync, cpSync, copyFileSync, readFileSync, writeFileSync, existsSync }
 import { execSync } from "child_process";
 import { join } from "path";
 
-const projectName = "a-nodes";
-const CONFIG_FILE = "A:/pProd/projects.json";
+const projectName = process.env.PROJECT_NAME || "a-nodes";
+const PROD_BASE_DIR = (process.env.PPROD_DIR || "A:/pProd").replace(/\\/g, "/");
+const CONFIG_FILE = process.env.PROJECTS_CONFIG_FILE || `${PROD_BASE_DIR}/projects.json`;
 
 if (!existsSync(CONFIG_FILE)) {
   throw new Error(`Central config not found: ${CONFIG_FILE}`);
@@ -17,13 +18,13 @@ if (!projectConfig) {
 const SERVER_PORT = String(projectConfig.serverPort);
 const CLIENT_PORT = String(projectConfig.clientPort);
 
-const DEPLOY = process.env.DEPLOY_TARGET_DIR || `A:/pProd/${projectName}`;
+const DEPLOY = process.env.DEPLOY_TARGET_DIR || `${PROD_BASE_DIR}/${projectName}`;
 const SOURCE = __dirname.replace(/\\/g, "/");
+const PPROD_RUNNER = process.env.PPROD_START_RUNNER || `${PROD_BASE_DIR}/pProd_start.js`;
 
 function stopCurrentProject() {
-  const runner = "A:/pProd/pProd_start.js";
-  if (existsSync(runner)) {
-    execSync(`node "${runner}" --stop ${projectName}`, { stdio: "inherit" });
+  if (existsSync(PPROD_RUNNER)) {
+    execSync(`node "${PPROD_RUNNER}" --stop ${projectName}`, { stdio: "inherit" });
   } else {
     for (const port of [CLIENT_PORT, SERVER_PORT]) {
       try {
@@ -37,9 +38,8 @@ function stopCurrentProject() {
 }
 
 function startCurrentProject() {
-  const runner = "A:/pProd/pProd_start.js";
-  if (existsSync(runner)) {
-    execSync(`node "${runner}" --start ${projectName}`, { stdio: "inherit" });
+  if (existsSync(PPROD_RUNNER)) {
+    execSync(`node "${PPROD_RUNNER}" --start ${projectName}`, { stdio: "inherit" });
   }
 }
 
@@ -105,10 +105,20 @@ async function waitForBackend(port: string, maxWaitMs = 15000): Promise<boolean>
   return false;
 }
 
-await waitForBackend(SERVER_PORT);
+async function run() {
+  const ready = await waitForBackend(SERVER_PORT);
+  if (!ready) {
+    console.warn(`[deploy] Warning: Backend on port ${SERVER_PORT} did not report healthy status within timeout.`);
+  }
 
-console.log(`
+  console.log(`
 
 !!! Deployment finished successfully on http://localhost:${CLIENT_PORT} !!!
 
 `);
+}
+
+run().catch((err) => {
+  console.error("[deploy] Execution failed:", err);
+  process.exit(1);
+});

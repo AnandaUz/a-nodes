@@ -17,7 +17,7 @@
 ```
 a-nodes/
 ├── client/          # Frontend: Vite + TypeScript + SCSS (Vanilla TS UI, SVG Canvas, router/event-emitter в lib/)
-├── server/          # Backend: Node.js, Express 5, MongoDB (Mongoose), Telegraf
+├── server/          # Backend: Node.js, Express 5, MongoDB (Mongoose)
 ├── shared/          # Общие типы данных и упаковщики битовых масок (INodeDB, ILNode)
 ├── docs/            # Аналитика, архитектурный контекст и отчёты
 └── .tasks/          # Трекер текущих проектных задач (..task)
@@ -89,7 +89,7 @@ graph TD
 | **`D`** (Dates)  | Повторы и даты                  | `repeatMode` (3 бита), `daysFromStartDay` (13 бит от `2026-10-13`)                                                                                                                                |
 | **`P`** (Page)   | Настройки страницы (OUT)        | `selectedOutLID` (17 бит), `outLimit` (8 бит: `0..254`, кодируется как `limit + 1`, `0` = дефолт `10`) — управление превью OUT-фреймов на `LNode_Page` |
 | **`f`**          | Массив родителей                | `number[]` (`parentsLID` для фреймов)                                                                                                                                                             |
-| **`inTrash` / `out`** | Корзина и слепок OUT       | `inTrash: boolean` (мягкое удаление, индекс `{ pI: 1, inTrash: 1 }`), `out: IOutFrameData[]` (слепок OUT-фреймов)                                                                                 |
+| **`inTrash`**    | Корзина                         | `inTrash: boolean` (мягкое удаление, индекс `{ pI: 1, inTrash: 1 }`). Поле `out` удалено из документов БД; слепки OUT-фреймов формируются динамически в памяти/на клиенте на основе фреймов страницы |
 
 ---
 
@@ -97,14 +97,20 @@ graph TD
 
 - **Архитектура**: REST API на Express 5 с Mongoose.
 - **Маршруты (`routes/`)**:
-  - `/api/auth`: Google OAuth 2.0 верификация токенов, генерация сессионных JWT и Refresh-токенов.
+  - `/api/auth`: Google OAuth 2.0 верификация токенов (`POST /api/auth/google`), регистрация (`POST /api/auth/register`), проверка сессии (`GET /api/auth/verify`), ротация токенов (`POST /api/auth/refresh`), выход и отзыв сессий (`POST /api/auth/logout`).
   - `/api/users`: управление профилем и настройками пользователя.
   - `/nodes`:
-    - `GET /nodes/:nodeId` — выборка нод текущей доски (страницы) с исключением удаленных.
-    - `PUT /nodes/saveNodes` — пакетный upsert через `Node.bulkWrite()`.
-    - `DELETE /nodes/:id` — удаление узла.
-- **Фоновые сервисы**:
-  - `bot.ts` — Telegram бот на базе `telegraf` (интеграция уведомлений и напоминаний).
+    - `GET /nodes/quick-targets`: получение списков быстрого добавления (с авторизацией по API-ключу `x-api-key` или Bearer).
+    - `POST /nodes/quick-add`: быстрое добавление ноды в список через API/расширения.
+    - `POST /nodes/sse-ticket`, `POST /nodes/:nodeId/events-ticket`: выпуск одноразового билета для безопасного SSE.
+    - `GET /nodes/:nodeId/events`: Server-Sent Events (SSE) поток синхронизации событий деска в реальном времени.
+    - `GET /nodes/:nodeId`: выборка нод текущей доски (страницы) с исключением удаленных.
+    - `PUT /nodes/saveNodes`: пакетный upsert через `Node.bulkWrite()`.
+    - `PATCH /nodes/:id/toggle-ok`: атомарное переключение чекбокса `ok`.
+    - `DELETE /nodes/` и `DELETE /nodes/:id`: пакетное и одиночное удаление узлов.
+- **Фоновые сервисы и безопасность**:
+  - Авторизация JWT (`Authorization: Bearer`) + ротация refresh-токенов (хранение в `localStorage`, 30s grace-окно, серверный отзыв `tokensRevokedBefore`).
+  - Rate limiting (`authLimiter`, `apiLimiter`, `quickApiLimiter`).
 
 ---
 

@@ -60,7 +60,6 @@ export class NodeRenderer {
       if (node.hidden) return;
       this.createVNode(node, false);
     });
-    console.log("количество нод", core.nodeManager.nodes.size);
 
     core.store.emit(EVENTS.renderer.refreshAllVNodes, undefined);
   }

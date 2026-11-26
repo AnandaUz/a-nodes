@@ -2,10 +2,13 @@ import mongoose from "mongoose";
 import { Node } from "../models/Node";
 import {
   isValidObjectId,
-  invalidateUserPagesCache,
   getUserPageIds,
   getUserOwnedPageIds,
   canUserAccessPage,
+  isNodeOwnedByUser,
+  assertNodeOwned,
+  PUBLIC_READONLY_PAGE_IDS,
+  type NodeOwnershipFields,
 } from "./nodeAccess.service";
 import {
   syncPageOutSnapshot,
@@ -27,10 +30,12 @@ export {
   touchPagesForOutDelta,
   buildPagesOutProjections,
   isValidObjectId,
-  invalidateUserPagesCache,
   getUserPageIds,
   getUserOwnedPageIds,
   canUserAccessPage,
+  isNodeOwnedByUser,
+  assertNodeOwned,
+  type NodeOwnershipFields,
   getNodesAndPageByNodeId,
   findQuickTargets,
   createQuickNode,
@@ -70,7 +75,31 @@ const DIRTY_GROUP_FIELDS: Record<string, readonly string[]> = {
   styles: ["exData"],
 };
 
-export async function bulkSaveNodes(nodes: any[], userId?: string) {
+interface LeanExistingNode {
+  _id: mongoose.Types.ObjectId;
+  pI?: mongoose.Types.ObjectId | null;
+  UI?: mongoose.Types.ObjectId | null;
+  T?: number;
+  inTrash?: boolean;
+  v?: number;
+  t?: string;
+  x?: number;
+  y?: number;
+  L?: number;
+  f?: number;
+  s?: number;
+  A?: number;
+  P?: number;
+  D?: number;
+  c?: mongoose.Types.ObjectId | null;
+  i?: unknown;
+  o?: unknown;
+  ok?: boolean;
+  exData?: unknown;
+  [key: string]: unknown;
+}
+
+export async function bulkSaveNodes(nodes: Array<Record<string, unknown>>, userId?: string) {
   if (!nodes || nodes.length === 0) {
     return { ids: [], versions: {} as Record<string, number>, serverTime: new Date() };
   }
@@ -87,15 +116,21 @@ export async function bulkSaveNodes(nodes: any[], userId?: string) {
     .filter((id): id is string => typeof id === "string" && isValidObjectId(id))
     .map((id) => new mongoose.Types.ObjectId(id));
 
-  const existingDocs =
+  const existingDocs: LeanExistingNode[] =
     incomingIds.length > 0
       ? await Node.find({ _id: { $in: incomingIds } })
           .select("_id pI UI T inTrash v t x y L f s A P D c i o ok exData")
-          .lean()
+          .lean<LeanExistingNode[]>()
       : [];
-  const existingMap = new Map(existingDocs.map((d) => [String(d._id), d]));
+  const existingMap = new Map<string, LeanExistingNode>(
+    existingDocs.map((d) => [String(d._id), d]),
+  );
 
-  const isExistingDocOwned = async (doc: { _id: any; pI?: any; UI?: any }) => {
+  const isExistingDocOwned = async (doc: {
+    _id: mongoose.Types.ObjectId | string;
+    pI?: mongoose.Types.ObjectId | string | null;
+    UI?: mongoose.Types.ObjectId | string | null;
+  }) => {
     if (doc.pI) {
       if (allowedPageIds.has(String(doc.pI))) return true;
       const canAccess = await canUserAccessPage(String(doc.pI), userId, "write");
@@ -137,10 +172,57 @@ export async function bulkSaveNodes(nodes: any[], userId?: string) {
     }
   }
 
-  let hasPageChanges = false;
+  const batchOwnedIds = new Set<string>();
+  const incomingCloneIds = new Set<string>();
+  for (const node of nodes) {
+    if (!node || typeof node !== "object") continue;
+    const idStr = node._id && isValidObjectId(String(node._id)) ? String(node._id) : undefined;
+    const existingDoc = idStr ? existingMap.get(idStr) : undefined;
+    const targetPageId = node.pI ?? node.pageId;
+    let targetAllowed =
+      !targetPageId ||
+      targetPageId === "root" ||
+      allowedPageIds.has(String(targetPageId));
+    if (
+      !targetAllowed &&
+      targetPageId &&
+      isValidObjectId(String(targetPageId)) &&
+      (await canUserAccessPage(String(targetPageId), userId, "write"))
+    ) {
+      allowedPageIds.add(String(targetPageId));
+      targetAllowed = true;
+    }
+    if (idStr && targetAllowed && (!existingDoc || (await isExistingDocOwned(existingDoc)))) {
+      batchOwnedIds.add(idStr);
+    }
+    if (node.c && isValidObjectId(String(node.c))) {
+      incomingCloneIds.add(String(node.c));
+    }
+  }
+
+  const cloneSourceDocsMap = new Map<string, NodeOwnershipFields>();
+  const missingCloneObjIds: mongoose.Types.ObjectId[] = [];
+  for (const cId of incomingCloneIds) {
+    const existing = existingMap.get(cId);
+    if (existing) {
+      cloneSourceDocsMap.set(cId, existing);
+    } else if (!batchOwnedIds.has(cId)) {
+      missingCloneObjIds.push(new mongoose.Types.ObjectId(cId));
+    }
+  }
+  if (missingCloneObjIds.length > 0) {
+    const missingCloneDocs = await Node.find({ _id: { $in: missingCloneObjIds } })
+      .select("_id pI UI")
+      .lean<NodeOwnershipFields[]>();
+    for (const doc of missingCloneDocs) {
+      cloneSourceDocsMap.set(String(doc._id), doc);
+    }
+  }
+
   const validNodeIndexes: number[] = [];
   const expectedVersionByOrigIdx = new Map<number, number>();
-  const operations: any[] = [];
+  const effectiveDeskByOrigIdx = new Map<number, string>();
+  const operations: mongoose.AnyBulkWriteOperation<LeanExistingNode>[] = [];
   const rejectedDeletedIds: string[] = [];
 
   for (let index = 0; index < nodes.length; index++) {
@@ -151,7 +233,7 @@ export async function bulkSaveNodes(nodes: any[], userId?: string) {
     const existingDoc = idStr ? existingMap.get(idStr) : undefined;
 
     // Защита от воскрешения удалённых нод
-    if (existingDoc && (existingDoc as any).inTrash === true) {
+    if (existingDoc && existingDoc.inTrash === true) {
       const isRestoring = Boolean(
         node.restore || updateData.restore || updateData.inTrash === false,
       );
@@ -171,7 +253,14 @@ export async function bulkSaveNodes(nodes: any[], userId?: string) {
       targetPageId !== "root" &&
       !allowedPageIds.has(String(targetPageId))
     ) {
-      continue;
+      if (
+        isValidObjectId(String(targetPageId)) &&
+        (await canUserAccessPage(String(targetPageId), userId, "write"))
+      ) {
+        allowedPageIds.add(String(targetPageId));
+      } else {
+        continue;
+      }
     }
 
     const setFields: Record<string, any> = {};
@@ -211,11 +300,15 @@ export async function bulkSaveNodes(nodes: any[], userId?: string) {
           ? undefined
           : existingDoc?.pI;
     const isRootNode = !effectivePageId;
+    const resolvedDesk =
+      effectivePageId && isValidObjectId(String(effectivePageId))
+        ? String(effectivePageId)
+        : "root";
+    effectiveDeskByOrigIdx.set(index, resolvedDesk);
 
     if (isRootNode || effectiveType === 4) {
       setFields.UI = userObjectId;
       delete unsetFields.UI;
-      hasPageChanges = true;
     } else {
       if (existingDoc?.UI) {
         unsetFields.UI = "";
@@ -225,7 +318,20 @@ export async function bulkSaveNodes(nodes: any[], userId?: string) {
 
     if (setFields.c !== undefined) {
       if (setFields.c && isValidObjectId(String(setFields.c))) {
-        setFields.c = new mongoose.Types.ObjectId(String(setFields.c));
+        const cStr = String(setFields.c);
+        const srcDoc = cloneSourceDocsMap.get(cStr);
+        const canUseCloneSource =
+          batchOwnedIds.has(cStr) ||
+          Boolean(
+            srcDoc &&
+              ((await isExistingDocOwned(srcDoc)) ||
+                (srcDoc.pI && PUBLIC_READONLY_PAGE_IDS.has(String(srcDoc.pI)))),
+          );
+        if (canUseCloneSource) {
+          setFields.c = new mongoose.Types.ObjectId(cStr);
+        } else {
+          delete setFields.c;
+        }
       } else {
         delete setFields.c;
         unsetFields.c = "";
@@ -236,8 +342,8 @@ export async function bulkSaveNodes(nodes: any[], userId?: string) {
     setFields.lU = now;
 
     // Полевой merge при конкурентном обновлении (baseV < existingDoc.v)
-    const baseV = node.baseV ?? (node as any).v;
-    const existingV = (existingDoc as any)?.v ?? 1;
+    const baseV = (node.baseV as number | undefined) ?? (node.v as number | undefined);
+    const existingV = existingDoc?.v ?? 1;
     if (existingDoc && typeof baseV === "number" && baseV < existingV) {
       const dirtyGroups = Array.isArray(node.dirtyFields)
         ? new Set<string>(
@@ -250,7 +356,7 @@ export async function bulkSaveNodes(nodes: any[], userId?: string) {
           if (dirtyGroups.has(groupName)) continue;
           for (const field of fields) {
             delete unsetFields[field];
-            const serverVal = (existingDoc as any)[field];
+            const serverVal = existingDoc[field];
             if (serverVal !== undefined && serverVal !== null) {
               setFields[field] = serverVal;
             } else {
@@ -264,17 +370,17 @@ export async function bulkSaveNodes(nodes: any[], userId?: string) {
         }
       } else {
         if (
-          node.t === undefined &&
-          (node as any).title === undefined &&
-          (existingDoc as any).t !== undefined
+          node?.t === undefined &&
+          (node?.title as string | undefined) === undefined &&
+          existingDoc.t !== undefined
         ) {
-          setFields.t = (existingDoc as any).t;
+          setFields.t = existingDoc.t;
         }
-        if (node.x === undefined && (existingDoc as any).x !== undefined) {
-          setFields.x = (existingDoc as any).x;
+        if (node?.x === undefined && existingDoc.x !== undefined) {
+          setFields.x = existingDoc.x;
         }
-        if (node.y === undefined && (existingDoc as any).y !== undefined) {
-          setFields.y = (existingDoc as any).y;
+        if (node?.y === undefined && existingDoc.y !== undefined) {
+          setFields.y = existingDoc.y;
         }
       }
     }
@@ -287,19 +393,19 @@ export async function bulkSaveNodes(nodes: any[], userId?: string) {
       delete unsetFields[key];
     }
 
-    const update: Record<string, any> = {
+    const update: Record<string, unknown> = {
       $inc: { v: 1 },
     };
     if (Object.keys(setFields).length > 0) update.$set = setFields;
     if (Object.keys(unsetFields).length > 0) update.$unset = unsetFields;
 
-    const filter: any = {
+    const filter: Record<string, unknown> = {
       _id: idStr
         ? new mongoose.Types.ObjectId(idStr)
         : new mongoose.Types.ObjectId(),
     };
 
-    const nextV = existingDoc ? (((existingDoc as any).v ?? 0) + 1) : 1;
+    const nextV = existingDoc ? ((existingDoc.v ?? 0) + 1) : 1;
     expectedVersionByOrigIdx.set(index, nextV);
 
     validNodeIndexes.push(index);
@@ -324,16 +430,12 @@ export async function bulkSaveNodes(nodes: any[], userId?: string) {
 
   const result = await Node.bulkWrite(operations, { ordered: false });
 
-  if (hasPageChanges) {
-    invalidateUserPagesCache(userId);
-  }
-
   const upsertedByOriginalIndex = new Map<number, string>();
   const versions: Record<string, number> = {};
   validNodeIndexes.forEach((origIdx, opIdx) => {
-    const upsertedId = (result.upsertedIds as any)?.[opIdx];
-    const resolvedId = upsertedId ? upsertedId.toString() : nodes[origIdx]._id;
-    upsertedByOriginalIndex.set(origIdx, resolvedId);
+    const upsertedId = (result.upsertedIds as Record<number, mongoose.Types.ObjectId>)?.[opIdx];
+    const resolvedId = upsertedId ? upsertedId.toString() : (nodes[origIdx]?._id as string | undefined);
+    upsertedByOriginalIndex.set(origIdx, String(resolvedId));
     const nextV = expectedVersionByOrigIdx.get(origIdx);
     if (resolvedId && nextV !== undefined) {
       versions[String(resolvedId)] = nextV;
@@ -341,7 +443,7 @@ export async function bulkSaveNodes(nodes: any[], userId?: string) {
   });
 
   const ids = nodes.map(
-    (node: any, idx: number) => upsertedByOriginalIndex.get(idx) ?? node._id,
+    (node: Record<string, unknown>, idx: number) => upsertedByOriginalIndex.get(idx) ?? (node._id as string | undefined),
   );
 
   const allSavedIds = ids
@@ -354,8 +456,8 @@ export async function bulkSaveNodes(nodes: any[], userId?: string) {
 
   for (const idx of validNodeIndexes) {
     const node = nodes[idx];
-    const pid = node.pI ?? node.pageId;
-    const newDesk = pid && isValidObjectId(String(pid)) ? String(pid) : "root";
+    if (!node) continue;
+    const newDesk = effectiveDeskByOrigIdx.get(idx) ?? "root";
     affectedPageIds.add(newDesk);
 
     const idStr = node._id ? String(node._id) : undefined;
@@ -404,21 +506,40 @@ export async function bulkSaveNodes(nodes: any[], userId?: string) {
   };
 }
 
+export async function cascadeTouchAffectedPages(
+  initialPageIds: Iterable<string>,
+  nodeIds: (string | mongoose.Types.ObjectId)[],
+  now: Date = new Date(),
+): Promise<Set<string>> {
+  const affectedPages = new Set<string>(initialPageIds);
+  const validObjIds = nodeIds
+    .map((id) => (typeof id === "string" ? (isValidObjectId(id) ? new mongoose.Types.ObjectId(id) : null) : id))
+    .filter((id): id is mongoose.Types.ObjectId => Boolean(id));
+
+  if (validObjIds.length > 0) {
+    const clonePageIds = await Node.distinct("pI", {
+      c: { $in: validObjIds },
+      inTrash: { $ne: true },
+    });
+    for (const cPid of clonePageIds) {
+      if (cPid && isValidObjectId(String(cPid))) {
+        affectedPages.add(String(cPid));
+      }
+    }
+  }
+
+  if (affectedPages.size > 0) {
+    await touchPagesForOutDelta(Array.from(affectedPages), now);
+  }
+  return affectedPages;
+}
+
 export async function deleteNodeById(id: string, userId?: string) {
   if (!userId || !isValidObjectId(userId) || !isValidObjectId(id)) return null;
-  const ownedPages = await getUserOwnedPageIds(userId);
   const existing = await Node.findById(id).select("_id pI UI T").lean();
   if (!existing) return null;
 
-  let isOwned = existing.pI
-    ? ownedPages.has(String(existing.pI))
-    : (existing.UI && String(existing.UI) === userId) ||
-      ownedPages.has(String(existing._id));
-
-  if (!isOwned && existing.pI && isValidObjectId(String(existing.pI))) {
-    isOwned = await canUserAccessPage(String(existing.pI), userId, "write");
-    if (isOwned) ownedPages.add(String(existing.pI));
-  }
+  const isOwned = await isNodeOwnedByUser(existing, userId);
   if (!isOwned) return null;
 
   const now = new Date();
@@ -427,32 +548,9 @@ export async function deleteNodeById(id: string, userId?: string) {
     { $set: { inTrash: true, lU: now } },
     { returnDocument: "after" },
   ).lean();
-  if (deleted?.T === 4) {
-    invalidateUserPagesCache(userId);
-  }
 
-  const affectedPages = new Set<string>();
-  if (deleted?.pI && isValidObjectId(String(deleted.pI))) {
-    affectedPages.add(String(deleted.pI));
-  } else {
-    affectedPages.add("root");
-  }
-
-  // Каскад для клонов удалённой ноды
-  const clonePageIds = await Node.distinct("pI", {
-    c: new mongoose.Types.ObjectId(id),
-    inTrash: { $ne: true },
-  });
-
-  for (const cPid of clonePageIds) {
-    if (cPid && isValidObjectId(String(cPid))) {
-      affectedPages.add(String(cPid));
-    }
-  }
-
-  if (affectedPages.size > 0) {
-    await touchPagesForOutDelta(Array.from(affectedPages), now);
-  }
+  const deskId = deleted?.pI && isValidObjectId(String(deleted.pI)) ? String(deleted.pI) : "root";
+  await cascadeTouchAffectedPages([deskId], [id], now);
 
   return deleted;
 }
@@ -474,27 +572,16 @@ export async function deleteNodesByIds(ids: string[], userId?: string) {
     .lean();
 
   const allowedIds: mongoose.Types.ObjectId[] = [];
-  const affectedPages = new Set<string>();
-  let hasDeletedPage = false;
+  const initialDeskIds = new Set<string>();
 
   for (const doc of docs) {
-    let isOwned = doc.pI
-      ? ownedPages.has(String(doc.pI))
-      : (doc.UI && String(doc.UI) === userId) ||
-        ownedPages.has(String(doc._id));
-
-    if (!isOwned && doc.pI && isValidObjectId(String(doc.pI))) {
-      isOwned = await canUserAccessPage(String(doc.pI), userId, "write");
-      if (isOwned) ownedPages.add(String(doc.pI));
-    }
-
+    const isOwned = await isNodeOwnedByUser(doc, userId, ownedPages);
     if (isOwned) {
       allowedIds.push(doc._id);
-      if (doc.T === 4) hasDeletedPage = true;
       if (doc.pI && isValidObjectId(String(doc.pI))) {
-        affectedPages.add(String(doc.pI));
+        initialDeskIds.add(String(doc.pI));
       } else {
-        affectedPages.add("root");
+        initialDeskIds.add("root");
       }
     }
   }
@@ -508,25 +595,8 @@ export async function deleteNodesByIds(ids: string[], userId?: string) {
     { _id: { $in: allowedIds } },
     { $set: { inTrash: true, lU: now } },
   );
-  if (hasDeletedPage) {
-    invalidateUserPagesCache(userId);
-  }
 
-  // Каскад для клонов удалённых нод
-  const clonePageIds = await Node.distinct("pI", {
-    c: { $in: allowedIds },
-    inTrash: { $ne: true },
-  });
-
-  for (const cPid of clonePageIds) {
-    if (cPid && isValidObjectId(String(cPid))) {
-      affectedPages.add(String(cPid));
-    }
-  }
-
-  if (affectedPages.size > 0) {
-    await touchPagesForOutDelta(Array.from(affectedPages), now);
-  }
+  const affectedPages = await cascadeTouchAffectedPages(initialDeskIds, allowedIds, now);
 
   return {
     deletedCount: res.modifiedCount,
@@ -568,132 +638,37 @@ export async function resolveParentDeskIds(
 export async function toggleNodeOk(
   nodeId: string,
   userId?: string,
-): Promise<{ node: any; ok: boolean; affectedPageIds: string[]; serverTime?: Date }> {
+): Promise<{ node: Record<string, unknown>; ok: boolean; affectedPageIds: string[]; serverTime?: Date }> {
   if (!userId || !isValidObjectId(userId) || !isValidObjectId(nodeId)) {
-    const err: any = new Error("Невалидный запрос или нет авторизации");
+    const err = new Error("Невалидный запрос или нет авторизации") as Error & { status?: number };
     err.status = 401;
     throw err;
   }
 
   const existing = await Node.findById(nodeId).select("_id pI UI ok T").lean();
   if (!existing) {
-    const err: any = new Error("Нода не найдена");
+    const err = new Error("Нода не найдена") as Error & { status?: number };
     err.status = 404;
     throw err;
   }
 
-  const ownedPages = await getUserOwnedPageIds(userId);
-  let isOwned = existing.pI
-    ? ownedPages.has(String(existing.pI))
-    : (existing.UI && String(existing.UI) === userId) ||
-      ownedPages.has(String(existing._id));
-
-  if (!isOwned && existing.pI && isValidObjectId(String(existing.pI))) {
-    isOwned = await canUserAccessPage(String(existing.pI), userId, "write");
-    if (isOwned) ownedPages.add(String(existing.pI));
-  }
-
-  if (!isOwned) {
-    const err: any = new Error("Нет прав на редактирование ноды");
-    err.status = 403;
-    throw err;
-  }
+  await assertNodeOwned(existing, userId);
 
   const nextOk = !existing.ok;
   const now = new Date();
 
   await Node.updateOne(
     { _id: new mongoose.Types.ObjectId(nodeId) },
-    { $set: { ok: nextOk, lU: now } },
+    { $set: { ok: nextOk, lU: now }, $inc: { v: 1 } },
   );
 
-  const affectedPages = new Set<string>();
-  if (existing.pI && isValidObjectId(String(existing.pI))) {
-    affectedPages.add(String(existing.pI));
-  } else {
-    affectedPages.add("root");
-  }
-
-  // Каскад для клонов ноды:
-  const clonePageIds = await Node.distinct("pI", {
-    c: new mongoose.Types.ObjectId(nodeId),
-    inTrash: { $ne: true },
-  });
-
-  for (const cPid of clonePageIds) {
-    if (cPid && isValidObjectId(String(cPid))) {
-      affectedPages.add(String(cPid));
-    }
-  }
-
-  if (affectedPages.size > 0) {
-    await touchPagesForOutDelta(Array.from(affectedPages), now);
-  }
+  const deskId = existing.pI && isValidObjectId(String(existing.pI)) ? String(existing.pI) : "root";
+  const affectedPages = await cascadeTouchAffectedPages([deskId], [nodeId], now);
 
   return {
-    node: existing,
+    node: existing as unknown as Record<string, unknown>,
     ok: nextOk,
     affectedPageIds: Array.from(affectedPages),
     serverTime: now,
   };
-}
-
-/**
- * Миграция владения страниц: гарантирует наличие UI у всех T===4 страниц,
- * наследуя его от родителя (или root), и удаляет UI у всех дочерних нод (T !== 4).
- */
-export async function migratePagesUI(): Promise<{ updatedPagesCount: number; cleanedNodesCount: number }> {
-  // 1. Очистить UI у обычных нод (T !== 4), у которых есть pI
-  const cleanRes = await Node.updateMany(
-    { pI: { $ne: null }, T: { $ne: 4 }, UI: { $exists: true, $ne: null } },
-    { $unset: { UI: "" } }
-  );
-
-  // 2. Найти все страницы T === 4 без UI
-  const missingUiPages = await Node.find({
-    T: 4,
-    $or: [{ UI: { $exists: false } }, { UI: null }],
-  }).select("_id pI").lean();
-
-  let updatedPagesCount = 0;
-  for (const page of missingUiPages) {
-    let curr: any = page;
-    let foundUserId: any = null;
-    const visited = new Set<string>();
-
-    while (curr && curr.pI) {
-      const pidStr = String(curr.pI);
-      if (visited.has(pidStr)) break;
-      visited.add(pidStr);
-
-      const parent: any = await Node.findOne({ _id: curr.pI }).select("UI pI").lean();
-      if (!parent) break;
-      if (parent.UI) {
-        foundUserId = parent.UI;
-        break;
-      }
-      curr = parent;
-    }
-
-    if (foundUserId) {
-      await Node.updateOne({ _id: page._id }, { $set: { UI: foundUserId } });
-      updatedPagesCount++;
-    }
-  }
-
-  return {
-    updatedPagesCount,
-    cleanedNodesCount: cleanRes.modifiedCount ?? 0,
-  };
-}
-
-/**
- * Одноразовая очистка устаревшего поля `out` в существующих документах Node.
- */
-export async function cleanupLegacyOutField(): Promise<{ cleanedCount: number }> {
-  const res = await Node.collection.updateMany(
-    { out: { $exists: true } },
-    { $unset: { out: "" } },
-  );
-  return { cleanedCount: res.modifiedCount ?? 0 };
 }

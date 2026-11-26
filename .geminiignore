@@ -23,7 +23,9 @@ tsconfig.tsbuildinfo
 .env
 .env.local
 .env.*
+!.env.example
 *.pem
+projects.json
 
 # Логи и временные файлы
 *.log

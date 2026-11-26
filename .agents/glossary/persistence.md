@@ -5,6 +5,9 @@
 ### Term Mapping
 
 - **ServerPersistence**: Клиентский координатор жизненного цикла синхронизации, дебаунса, backoff-повторов и дельт.
+- **PersistenceQueue**: Очередь исходящих мутаций с поддержкой дебаунса, батчинга и повторных попыток.
+- **PersistenceHydrator**: Модуль первоначальной и фоновой гидратации деска из IndexedDB и сетевого API.
+- **PersistenceDeltaSync**: Компонент расчёта и точечного применения дельт состояния графа.
 - **SyncStatus / syncStatus**: Единый конечный автомат статуса (`synced`, `saving`, `syncing`, `offline`, `error`).
 - **deskSnapshotStore**: Хранилище снимков досок и `pending_mutations` в IndexedDB с взаимным исключением через `Web Locks API` и `enqueueWrite`.
 - **TabSyncChannel**: Широковещательный межвкладочный канал `BroadcastChannel` для координации вкладок одного браузера.
@@ -15,6 +18,9 @@
 
 - **Client**:
   - [serverPersistence.ts](file:///a:/a-node_2.0/client/src/features/core/serverPersistence.ts) — Дебаунс-сохранение, `applyDelta`, обработка ошибок и keepalive.
+  - [PersistenceQueue.ts](file:///a:/a-node_2.0/client/src/features/core/persistence/PersistenceQueue.ts) — Очередь исходящих мутаций, батчинг и повторные попытки с backoff.
+  - [PersistenceHydrator.ts](file:///a:/a-node_2.0/client/src/features/core/persistence/PersistenceHydrator.ts) — Гидратация графа узлов из кэша IndexedDB и сервера.
+  - [PersistenceDeltaSync.ts](file:///a:/a-node_2.0/client/src/features/core/persistence/PersistenceDeltaSync.ts) — Точечная синхронизация дельт и слияние изменений.
   - [syncStatus.ts](file:///a:/a-node_2.0/client/src/features/core/syncStatus.ts) — Менеджер состояний синхронизации.
   - [tabSyncChannel.ts](file:///a:/a-node_2.0/client/src/services/storage/tabSyncChannel.ts) — Межвкладочный обмен событиями мутаций.
   - [deskSnapshotStore.ts](file:///a:/a-node_2.0/client/src/services/storage/deskSnapshotStore.ts) — IndexedDB-снапшоты с `withStorageLock`.

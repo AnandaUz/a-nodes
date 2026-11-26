@@ -1,9 +1,13 @@
 node_modules
-client
+client/**
+!client/package.json
+!client/package-lock.json
 **/dist
 **/*.local
 .git
 .env
 .env.*
+!.env.example
+projects.json
 db_backups
 db_backups/**

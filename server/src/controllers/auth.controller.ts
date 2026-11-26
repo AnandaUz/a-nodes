@@ -10,9 +10,10 @@ import {
   verifyRefreshToken,
 } from "../utils/jwt";
 import {
+  extractBearerToken,
   invalidateUserTokenCache,
+  setUserTokenCache,
 } from "../middleware/auth.middleware";
-import { invalidateUserPagesCache } from "../services/node.service";
 
 const client = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
 
@@ -67,7 +68,6 @@ export const googleAuth = async (req: Request, res: Response) => {
         });
         await homeNode.save();
         user.settings = { ...(user.settings || {}), homeId: homeNode._id.toString() };
-        invalidateUserPagesCache(user._id.toString());
       }
       if (payload.picture) {
         user.picture = payload.picture;
@@ -141,10 +141,9 @@ export const registerUser = async (req: Request, res: Response) => {
     }
 
     // Берём пользователя из токена
-    const authHeader = req.headers.authorization;
-    if (!authHeader) return res.status(401).json({ error: "Нет токена" });
+    const token = extractBearerToken(req);
+    if (!token) return res.status(401).json({ error: "Нет токена" });
 
-    const token = authHeader.split(" ")[1] as string;
     const payload = verifyToken(token);
     if (!payload) return res.status(401).json({ error: "Невалидный токен" });
 
@@ -203,10 +202,9 @@ export const registerUser = async (req: Request, res: Response) => {
 };
 export const verifySession = async (req: Request, res: Response) => {
   try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader) return res.status(401).json({ error: "Нет токена" });
+    const token = extractBearerToken(req);
+    if (!token) return res.status(401).json({ error: "Нет токена" });
 
-    const token = authHeader.split(" ")[1] as string;
     const payload = verifyToken(token);
     if (!payload)
       return res.status(401).json({ error: "Токен недействителен" });
@@ -249,14 +247,11 @@ export const verifySession = async (req: Request, res: Response) => {
 };
 export const logout = async (req: Request, res: Response) => {
   try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader) return res.status(401).json({ error: "Нет токена" });
+    const token = extractBearerToken(req);
+    if (!token) return res.status(401).json({ error: "Нет токена" });
 
-    const token = authHeader.split(" ")[1] as string;
     const payload = verifyToken(token);
     if (!payload) return res.status(401).json({ error: "Невалидный токен" });
-
-    invalidateUserTokenCache(payload.id);
 
     const refreshToken = typeof req.body?.refreshToken === "string" ? req.body.refreshToken : undefined;
     const incomingHash = refreshToken ? hashRefreshToken(refreshToken) : null;
@@ -265,11 +260,14 @@ export const logout = async (req: Request, res: Response) => {
       await User.findByIdAndUpdate(payload.id, {
         $pull: { refreshSessions: { hash: incomingHash } },
       });
+      invalidateUserTokenCache(payload.id);
     } else {
+      const revokedAt = new Date();
       await User.findByIdAndUpdate(payload.id, {
-        $set: { refreshSessions: [], tokensRevokedBefore: new Date() },
+        $set: { refreshSessions: [], tokensRevokedBefore: revokedAt },
         $unset: { token: "", refreshTokenHash: "", refreshTokenHashes: "" },
       });
+      setUserTokenCache(payload.id, revokedAt.getTime());
     }
 
     return res.json({ success: true });

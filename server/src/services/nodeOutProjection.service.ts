@@ -9,7 +9,11 @@ import {
   extractFlagsFromS,
   unpackL,
 } from "../../../shared/types/INodeDB";
-import { isValidObjectId } from "./nodeAccess.service";
+import {
+  isValidObjectId,
+  getUserOwnedPageIds,
+  PUBLIC_READONLY_PAGE_IDS,
+} from "./nodeAccess.service";
 
 interface CacheEntry {
   data: IOutFrameData[];
@@ -27,7 +31,13 @@ export function invalidatePageOutCache(
     return;
   }
   for (const id of pageIds) {
-    outProjectionCache.delete(String(id));
+    const idStr = String(id);
+    outProjectionCache.delete(idStr);
+    for (const key of outProjectionCache.keys()) {
+      if (key.startsWith(`${idStr}:`)) {
+        outProjectionCache.delete(key);
+      }
+    }
   }
 }
 
@@ -48,10 +58,12 @@ export async function touchPagesForOutDelta(
 
 export async function buildPagesOutProjections(
   pageIds: string[],
+  userId?: string,
 ): Promise<Map<string, IOutFrameData[]>> {
   const result = new Map<string, IOutFrameData[]>();
   if (!pageIds || pageIds.length === 0) return result;
 
+  const getCacheKey = (id: string) => (userId ? `${id}:${userId}` : id);
   const nowMs = Date.now();
   const missingPageIds: string[] = [];
   const seenRequestedIds = new Set<string>();
@@ -66,7 +78,7 @@ export async function buildPagesOutProjections(
       continue;
     }
 
-    const cached = outProjectionCache.get(id);
+    const cached = outProjectionCache.get(getCacheKey(id));
     if (cached && cached.expiresAt > nowMs) {
       result.set(id, cached.data);
     } else {
@@ -150,10 +162,35 @@ export async function buildPagesOutProjections(
     const cloneSourceObjIds = [...cloneSourceIds].map(
       (id) => new mongoose.Types.ObjectId(id),
     );
-    const originalDocs = await Node.find({
+    const originalFilter: Record<string, unknown> = {
       _id: { $in: cloneSourceObjIds },
       inTrash: { $ne: true },
-    })
+    };
+    if (userId && isValidObjectId(userId)) {
+      const ownedPages = await getUserOwnedPageIds(userId);
+      const allowedPageIds = new Set<string>([
+        ...ownedPages,
+        ...PUBLIC_READONLY_PAGE_IDS,
+        ...missingPageIds,
+      ]);
+      const allowedPageObjIds = [...allowedPageIds]
+        .filter((id) => isValidObjectId(id))
+        .map((id) => new mongoose.Types.ObjectId(id));
+      originalFilter.$or = [
+        { pI: { $in: allowedPageObjIds } },
+        { pI: null, UI: new mongoose.Types.ObjectId(userId) },
+      ];
+    } else {
+      const allowedPageIds = new Set<string>([
+        ...PUBLIC_READONLY_PAGE_IDS,
+        ...missingPageIds,
+      ]);
+      const allowedPageObjIds = [...allowedPageIds]
+        .filter((id) => isValidObjectId(id))
+        .map((id) => new mongoose.Types.ObjectId(id));
+      originalFilter.pI = { $in: allowedPageObjIds };
+    }
+    const originalDocs = await Node.find(originalFilter)
       .select("_id t title")
       .lean();
 
@@ -177,7 +214,7 @@ export async function buildPagesOutProjections(
     const frames = framesByPageId.get(pageId);
     if (!frames || frames.length === 0) {
       result.set(pageId, []);
-      outProjectionCache.set(pageId, {
+      outProjectionCache.set(getCacheKey(pageId), {
         data: [],
         expiresAt: nowMs + CACHE_TTL_MS,
       });
@@ -299,7 +336,7 @@ export async function buildPagesOutProjections(
     }
 
     result.set(pageId, pageOut);
-    outProjectionCache.set(pageId, {
+    outProjectionCache.set(getCacheKey(pageId), {
       data: pageOut,
       expiresAt: nowMs + CACHE_TTL_MS,
     });

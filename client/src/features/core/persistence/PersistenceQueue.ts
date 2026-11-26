@@ -1,0 +1,419 @@
+import type { LNode } from "@/features/nodes/LNode/LNode";
+import { toDBWithDirtyFields, type INodeDB } from "@shared/types/INodeDB";
+import Tools from "../Tools";
+import { core } from "../core";
+import {
+  savePendingMutations,
+  clearPendingMutationsSyncBackup,
+} from "@services/storage";
+import { flushPendingViaKeepalive } from "../persistenceKeepalive";
+
+export interface BatchItem {
+  node?: LNode;
+  db: INodeDB;
+}
+
+export class PersistenceQueue {
+  dirtyNodes: Set<LNode> = new Set();
+  restoredDirtyNodes: Map<string, INodeDB> = new Map();
+  pendingDeleteIds: Set<string> = new Set();
+
+  inFlightDirtyNodes: Map<LNode, INodeDB> = new Map();
+  inFlightRestoredNodes: Map<string, INodeDB> = new Map();
+  inFlightDeleteIds: Set<string> = new Set();
+  pendingCreateCallbacks: Map<LNode, (id: string) => void> = new Map();
+
+  retryCount = 0;
+  lastError: string | null = null;
+  readonly INITIAL_RETRY_DELAY_MS = 1000;
+  readonly MAX_RETRY_DELAY_MS = 30000;
+
+  hasQueuedMutations(): boolean {
+    return (
+      this.dirtyNodes.size > 0 ||
+      this.restoredDirtyNodes.size > 0 ||
+      this.pendingDeleteIds.size > 0
+    );
+  }
+
+  hasInFlightMutations(): boolean {
+    return (
+      this.inFlightDirtyNodes.size > 0 ||
+      this.inFlightRestoredNodes.size > 0 ||
+      this.inFlightDeleteIds.size > 0
+    );
+  }
+
+  hasPendingMutations(): boolean {
+    return this.hasQueuedMutations() || this.hasInFlightMutations();
+  }
+
+  getPendingCount(): number {
+    return (
+      this.dirtyNodes.size +
+      this.restoredDirtyNodes.size +
+      this.pendingDeleteIds.size +
+      this.inFlightDirtyNodes.size +
+      this.inFlightRestoredNodes.size +
+      this.inFlightDeleteIds.size
+    );
+  }
+
+  isPendingOrInFlightDelete(id?: string): boolean {
+    return Boolean(
+      id && (this.pendingDeleteIds.has(id) || this.inFlightDeleteIds.has(id)),
+    );
+  }
+
+  getProtectedDirtySet(): { nodes: Set<LNode>; ids: Set<string> } {
+    const nodes = new Set<LNode>();
+    const ids = new Set<string>();
+    for (const node of this.dirtyNodes) {
+      nodes.add(node);
+      if (node._id) ids.add(node._id);
+    }
+    for (const [node, db] of this.inFlightDirtyNodes) {
+      nodes.add(node);
+      if (node._id) ids.add(node._id);
+      if (db._id) ids.add(db._id);
+    }
+    for (const db of this.restoredDirtyNodes.values()) {
+      if (db._id) ids.add(db._id);
+    }
+    for (const db of this.inFlightRestoredNodes.values()) {
+      if (db._id) ids.add(db._id);
+    }
+    return { nodes, ids };
+  }
+
+  collectAllPendingSnapshot(): {
+    nodes: INodeDB[];
+    deleteIds: string[];
+  } {
+    const deleteIds = new Set<string>([
+      ...this.inFlightDeleteIds,
+      ...this.pendingDeleteIds,
+    ]);
+    const nodesMap = new Map<string, INodeDB>();
+    const put = (db: INodeDB, fallbackKey = "") => {
+      if (db._id && deleteIds.has(db._id)) return;
+      const key = db._id || fallbackKey || String(db.s ?? "");
+      if (key) nodesMap.set(key, db);
+    };
+
+    for (const [key, db] of this.inFlightRestoredNodes) {
+      put(db, key);
+    }
+    for (const [, db] of this.inFlightDirtyNodes) {
+      put(db);
+    }
+    for (const [key, db] of this.restoredDirtyNodes) {
+      put(db, key);
+    }
+    for (const node of this.dirtyNodes) {
+      if (node._id !== "") {
+        const db = toDBWithDirtyFields(node);
+        if (db._id) deleteIds.delete(db._id);
+        put(db, String(node.lID || ""));
+      }
+    }
+
+    return {
+      nodes: Array.from(nodesMap.values()),
+      deleteIds: Array.from(deleteIds),
+    };
+  }
+
+  persistPendingMutations(deskId: string): void {
+    try {
+      const { nodes, deleteIds } = this.collectAllPendingSnapshot();
+      void savePendingMutations(deskId, nodes, deleteIds);
+      if (
+        nodes.length === 0 &&
+        deleteIds.length === 0 &&
+        typeof clearPendingMutationsSyncBackup === "function"
+      ) {
+        clearPendingMutationsSyncBackup(deskId);
+      }
+    } catch {}
+  }
+
+  flushSync(token?: string): void {
+    const { nodes: snapshot, deleteIds } = this.collectAllPendingSnapshot();
+    flushPendingViaKeepalive(snapshot, deleteIds, token);
+  }
+
+  enqueueCreate(
+    node: LNode,
+    deskId: string,
+    onCreated?: (id: string) => void,
+  ): void {
+    if (node.isLockedInOutFrame) return;
+    if (deskId !== "root") {
+      node.pageId = deskId;
+    }
+    if (!node._id) {
+      node._id = Tools.generateObjectId();
+    }
+    if (onCreated) {
+      this.pendingCreateCallbacks.set(node, onCreated);
+    }
+    this.enqueueUpdate(node);
+  }
+
+  enqueueUpdate(node: LNode): void {
+    if (node.isLockedInOutFrame) return;
+    if (node.inTrash) {
+      this.enqueueDelete(node);
+      return;
+    }
+    node.lastUpdate = new Date();
+    if (node._id) {
+      this.pendingDeleteIds.delete(node._id);
+      this.restoredDirtyNodes.delete(node._id);
+      for (const [k, v] of this.restoredDirtyNodes) {
+        if (v._id === node._id) this.restoredDirtyNodes.delete(k);
+      }
+    }
+    if (node.lID) {
+      this.restoredDirtyNodes.delete(String(node.lID));
+    }
+    if (!this.dirtyNodes.has(node)) this.dirtyNodes.add(node);
+  }
+
+  enqueueDelete(node: LNode): void {
+    if (node.isLockedInOutFrame) return;
+    this.dirtyNodes.delete(node);
+    this.pendingCreateCallbacks.delete(node);
+    if (node._id) {
+      this.restoredDirtyNodes.delete(node._id);
+      for (const [k, v] of this.restoredDirtyNodes) {
+        if (v._id === node._id) this.restoredDirtyNodes.delete(k);
+      }
+      this.pendingDeleteIds.add(node._id);
+    }
+    if (node.lID) {
+      this.restoredDirtyNodes.delete(String(node.lID));
+    }
+  }
+
+  prepareBatch(): {
+    snapshot: INodeDB[];
+    deleteIds: string[];
+    itemsToSend: BatchItem[];
+    dirtySnapshots: Array<{ node: LNode; db: INodeDB }>;
+    restoredList: INodeDB[];
+  } {
+    const dirtyList = Array.from(this.dirtyNodes).filter((n) => n._id !== "");
+    const liveDirtyIds = new Set(
+      dirtyList.map((n) => n._id).filter((id): id is string => Boolean(id)),
+    );
+    const restoredEntries = Array.from(this.restoredDirtyNodes.entries()).filter(
+      ([, db]) => !db._id || !liveDirtyIds.has(db._id),
+    );
+    const restoredList = restoredEntries.map(([, db]) => db);
+    const dirtySnapshots = dirtyList.map((node) => ({
+      node,
+      db: toDBWithDirtyFields(node),
+    }));
+
+    const itemsToSend: BatchItem[] = [];
+    const keyToIndex = new Map<string, number>();
+
+    for (const [, db] of restoredEntries) {
+      if (
+        db._id &&
+        (this.pendingDeleteIds.has(db._id) || this.inFlightDeleteIds.has(db._id))
+      )
+        continue;
+      const key = db._id || String(db.s ?? "");
+      if (key && !keyToIndex.has(key)) {
+        keyToIndex.set(key, itemsToSend.length);
+        itemsToSend.push({ db });
+      }
+    }
+
+    for (const { node, db } of dirtySnapshots) {
+      if (
+        node.inTrash ||
+        (db._id &&
+          (this.pendingDeleteIds.has(db._id) ||
+            this.inFlightDeleteIds.has(db._id)))
+      )
+        continue;
+      const key =
+        db._id || (node.lID ? String(node.lID) : "") || String(db.s ?? "");
+      if (key) {
+        if (keyToIndex.has(key)) {
+          const idx = keyToIndex.get(key)!;
+          itemsToSend[idx] = { node, db };
+        } else {
+          keyToIndex.set(key, itemsToSend.length);
+          itemsToSend.push({ node, db });
+        }
+      }
+    }
+
+    const snapshot = itemsToSend.map((item) => item.db);
+    const deleteIds = Array.from(this.pendingDeleteIds);
+
+    this.inFlightRestoredNodes.clear();
+    for (const [key, db] of restoredEntries) {
+      this.inFlightRestoredNodes.set(key, db);
+    }
+    this.inFlightDirtyNodes.clear();
+    for (const { node, db } of dirtySnapshots) {
+      this.inFlightDirtyNodes.set(node, db);
+    }
+    this.inFlightDeleteIds.clear();
+    for (const id of deleteIds) {
+      this.inFlightDeleteIds.add(id);
+    }
+
+    this.restoredDirtyNodes.clear();
+    this.dirtyNodes.clear();
+    this.pendingDeleteIds.clear();
+
+    return { snapshot, deleteIds, itemsToSend, dirtySnapshots, restoredList };
+  }
+
+  restoreItemsToQueue(
+    items: BatchItem[],
+    isUnmounted: boolean,
+  ): void {
+    const currentLiveIds = new Set(
+      Array.from(this.dirtyNodes)
+        .map((n) => n._id)
+        .filter((id): id is string => Boolean(id)),
+    );
+    for (const { node, db } of items) {
+      const id = db._id || node?._id;
+      if (node?.inTrash || db.inTrash || (id && this.isPendingOrInFlightDelete(id))) {
+        continue;
+      }
+      if (node && !isUnmounted) {
+        this.dirtyNodes.add(node);
+        if (id) currentLiveIds.add(id);
+      } else {
+        if (id && currentLiveIds.has(id)) continue;
+        const key = id || String(db.s ?? "");
+        if (key && !this.restoredDirtyNodes.has(key)) {
+          this.restoredDirtyNodes.set(key, db);
+        }
+      }
+    }
+  }
+
+  clearInFlight(): void {
+    this.inFlightRestoredNodes.clear();
+    this.inFlightDirtyNodes.clear();
+    this.inFlightDeleteIds.clear();
+  }
+
+  applyBatchSaveSuccess(
+    sentItems: BatchItem[],
+    saveRes:
+      | {
+          ids?: string[];
+          versions?: Record<string, number>;
+          serverTime?: string;
+          rejectedDeletedIds?: string[];
+        }
+      | string[]
+      | undefined,
+    isUnmounted: boolean,
+  ): string | undefined {
+    const ids = Array.isArray(saveRes) ? saveRes : saveRes?.ids;
+    const versions = Array.isArray(saveRes) ? undefined : saveRes?.versions;
+    const returnedServerTime = Array.isArray(saveRes)
+      ? undefined
+      : saveRes?.serverTime;
+
+    if (Array.isArray(ids) && !isUnmounted) {
+      const updateDate = returnedServerTime
+        ? new Date(returnedServerTime)
+        : null;
+      sentItems.forEach((item, index) => {
+        const savedId = ids[index];
+        if (item.node && savedId) {
+          const cb = this.pendingCreateCallbacks.get(item.node);
+          if (cb) {
+            this.pendingCreateCallbacks.delete(item.node);
+            cb(savedId);
+          }
+          item.node._id = savedId;
+          if (updateDate) {
+            item.node.lastUpdate = updateDate;
+          }
+          const nextV = versions?.[savedId];
+          if (typeof nextV === "number") {
+            item.node.v = nextV;
+            item.node.baseV = nextV;
+          }
+          const { dirtyFields: _ignoredDirty, ...cleanSynced } = item.db;
+          item.node.lastSyncedSnapshot = {
+            ...cleanSynced,
+            _id: savedId,
+            ...(typeof item.node.v === "number"
+              ? { v: item.node.v, baseV: item.node.v }
+              : {}),
+          };
+        }
+      });
+
+      const rejectedDeletedIds: string[] = Array.isArray(saveRes)
+        ? []
+        : (saveRes as any)?.rejectedDeletedIds || [];
+      if (rejectedDeletedIds.length > 0 && core.nodeManager) {
+        for (const rejId of rejectedDeletedIds) {
+          this.pendingDeleteIds.delete(rejId);
+          const localNode = Array.from(core.nodeManager.nodes).find(
+            (n) => n._id === rejId,
+          );
+          if (localNode && !localNode.inTrash) {
+            localNode.inTrash = true;
+            core.nodeManager.unregisterNode(localNode);
+            core.nodeManager.spatialIndex.remove(localNode);
+            localNode.remove();
+          }
+        }
+      }
+    }
+
+    return returnedServerTime;
+  }
+
+  classifySaveError(err: unknown): {
+    isAuth: boolean;
+    isBadRequest: boolean;
+    isOtherTerminal: boolean;
+    msg: string;
+  } {
+    const status =
+      typeof (err as any)?.status === "number" ? (err as any).status : undefined;
+    const msg = err instanceof Error ? err.message : String(err ?? "");
+    const isAuth =
+      status === 401 || msg.includes("401") || msg.includes("Сессия истекла");
+    const isBadRequest = status === 400 || msg.includes("400");
+    const isOtherTerminal =
+      status === 403 ||
+      status === 404 ||
+      msg.includes("403") ||
+      msg.includes("404");
+    return { isAuth, isBadRequest, isOtherTerminal, msg };
+  }
+
+  resetRetry(): void {
+    this.retryCount = 0;
+  }
+
+  handleRetryBackoff(): number {
+    const backoff = Math.min(
+      this.MAX_RETRY_DELAY_MS,
+      this.INITIAL_RETRY_DELAY_MS * Math.pow(2, Math.min(this.retryCount, 5)),
+    );
+    const jitter = Math.floor(Math.random() * 50);
+    this.retryCount++;
+    return backoff + jitter;
+  }
+}

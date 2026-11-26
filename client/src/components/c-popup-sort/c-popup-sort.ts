@@ -35,7 +35,6 @@ export class CPopupSort extends CPopup {
   async start(ss: { value: string; index: number }[]) {
     super.open();
 
-    let questionsAsked = 0;
     let cancelSort: ((err?: any) => void) | null = null;
     this.onClose = () => {
       cancelSort?.(new Error("Сортировка прервана"));
@@ -48,8 +47,6 @@ export class CPopupSort extends CPopup {
       a,
       b,
     ) => {
-      questionsAsked++;
-
       return new Promise((resolve, reject) => {
         cancelSort = reject;
         this.setQuestion(String(a.value), String(b.value));
@@ -66,7 +63,6 @@ export class CPopupSort extends CPopup {
     };
     try {
       const sorted = await mergeSortAsync(ss, popupCompareAsync);
-      console.log("Отсортировано:", sorted, "вопросов задано:", questionsAsked);
       this.close();
       return sorted;
     } catch {

@@ -16,8 +16,10 @@ export class CLoading extends DisposableComponent {
   private R = 10;
   private stopTimer: ReturnType<typeof setTimeout> | null = null;
   private showTimer: ReturnType<typeof setTimeout> | null = null;
+  private successTimer: ReturnType<typeof setTimeout> | null = null;
   private unsubSyncStatus: (() => void) | null = null;
   private readonly MINI_SHOW_DELAY_MS = 180;
+  private readonly SUCCESS_HOLD_MS = 1000;
 
   init() {
     this.isMini = this.hasAttribute("mini");
@@ -25,7 +27,7 @@ export class CLoading extends DisposableComponent {
       this.W = 28;
       this.H = 28;
       this.R = 2.5;
-      this.innerHTML = `<canvas class="ani-canvas"></canvas>`;
+      this.innerHTML = `<canvas class="ani-canvas"></canvas><svg class="sync-success-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
     } else {
       this.innerHTML = html;
     }
@@ -58,22 +60,63 @@ export class CLoading extends DisposableComponent {
       });
       this.listen(window, "loader:reset", () => {
         this.cancelMiniShow();
+        this.cancelSuccess();
+        this.classList.remove("success");
         this.hide();
       });
       this.listen(window, "auth:logout", () => {
         this.cancelMiniShow();
+        this.cancelSuccess();
+        this.classList.remove("success");
         this.hide();
       });
     }
   }
 
+  private cancelSuccess(): void {
+    if (this.successTimer !== null) {
+      clearTimeout(this.successTimer);
+      this.successTimer = null;
+    }
+  }
+
+  private showSuccessIndicator(): void {
+    this.cancelSuccess();
+    this.stop();
+    this.classList.add("show", "success");
+
+    this.successTimer = setTimeout(() => {
+      this.successTimer = null;
+      this.classList.remove("success");
+      this.hide();
+    }, this.SUCCESS_HOLD_MS);
+  }
+
   private applyMiniSyncStatus(status: SyncStatus): void {
     this.dataset.syncState = status.state;
     this.dataset.pendingCount = String(status.pendingCount ?? 0);
+
     if (status.state === "saving" || status.state === "syncing") {
-      this.scheduleMiniShow();
+      this.cancelSuccess();
+      this.classList.remove("success");
+      if (this.classList.contains("show")) {
+        this.start();
+      } else {
+        this.scheduleMiniShow();
+      }
+    } else if (status.state === "synced") {
+      const isVisible = this.classList.contains("show");
+      this.cancelMiniShow();
+
+      if (isVisible) {
+        this.showSuccessIndicator();
+      } else {
+        this.hide();
+      }
     } else {
       this.cancelMiniShow();
+      this.cancelSuccess();
+      this.classList.remove("success");
       this.hide();
     }
   }
@@ -165,6 +208,8 @@ export class CLoading extends DisposableComponent {
 
   destroy() {
     this.cancelMiniShow();
+    this.cancelSuccess();
+    this.classList.remove("success");
     this.unsubSyncStatus?.();
     this.unsubSyncStatus = null;
     if (this.stopTimer) {
@@ -181,11 +226,14 @@ export class CLoading extends DisposableComponent {
       this.stopTimer = null;
     }
     this.classList.add("show");
-    this.start();
+    if (!this.classList.contains("success")) {
+      this.start();
+    }
   }
 
   hide() {
-    this.classList.remove("show");
+    this.cancelSuccess();
+    this.classList.remove("show", "success");
     if (this.stopTimer) {
       clearTimeout(this.stopTimer);
     }

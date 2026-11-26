@@ -19,7 +19,7 @@
   - `client/src/features/desk/desk.html` — Размещение `.page-title-content` (`<c-breadcrumbs>` над `<h1>`) рядом с логотипом.
   - `client/src/features/desk/desk.scss` — Колоночная верстка `.page-title-content` и выравнивание с логотипом.
 - **DB / Manager / Server**:
-  - `server/src/services/node.service.ts` — Рекурсивное восстановление цепочки предков с исключением корневой главной страницы.
+  - `server/src/services/nodeRead.service.ts` — Рекурсивное восстановление цепочки предков с исключением корневой главной страницы.
   - `server/src/controllers/node.controller.ts` — Передача `breadcrumbs` в ответе API деска.
   - `client/src/features/core/serverPersistence.ts` — Сохранение и считывание `breadcrumbs` в `DeskSnapshot` и IndexedDB кэше.
 

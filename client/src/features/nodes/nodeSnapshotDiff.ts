@@ -77,11 +77,11 @@ export function diffDeskSnapshot(
     const id = rawData._id;
     if (!id) continue;
     const nodeData = { ...rawData };
-    const rawType = rawData.T ?? (rawData as any).type;
+    const rawType = rawData.T ?? (rawData as { type?: number }).type;
     const isLegacyFrame = rawType === NODE_TYPES.FRAME.main || rawType === 21;
     if (isLegacyFrame) {
       nodeData.T = NODE_TYPES.TEXT_EDIT.id;
-      (nodeData as any)._isLegacyFrame = true;
+      (nodeData as { _isLegacyFrame?: boolean })._isLegacyFrame = true;
     }
     snapshotMap.set(id, nodeData);
   }
@@ -148,7 +148,7 @@ export function diffDeskSnapshot(
     if (node.frame && Array.isArray(node.frame.parentsLID)) {
       for (const pLID of node.frame.parentsLID) {
         const parentFrame = manager.getNodeByLID(pLID);
-        parentFrame?.frame?.children?.delete(node as any);
+        parentFrame?.frame?.children?.delete(node as unknown as LNode_TextEdit);
       }
     }
 
@@ -160,7 +160,7 @@ export function diffDeskSnapshot(
       for (const clone of node.clones.nodes) {
         if (clone.clones) {
           clone.clones.mainNodeLID = 0;
-          (clone.clones as any)._mainNode = undefined;
+          (clone.clones as unknown as { _mainNode?: LNode | undefined })._mainNode = undefined;
           hasNormalizedChanges = true;
         }
       }
@@ -210,8 +210,8 @@ export function diffDeskSnapshot(
       if (dirtyNodeIds?.has(id)) {
         continue;
       }
-      const rawType = nodeData.T ?? (nodeData as any).type;
-      const isFrameAdaptation = Boolean((nodeData as any)._isLegacyFrame);
+      const rawType = nodeData.T ?? (nodeData as { type?: number }).type;
+      const isFrameAdaptation = Boolean((nodeData as { _isLegacyFrame?: boolean })._isLegacyFrame);
       const newNode = manager.addNode(
         isFrameAdaptation ? NODE_TYPES.TEXT_EDIT.id : rawType || 0,
       );
@@ -362,13 +362,13 @@ export function diffDeskSnapshot(
   const hasFrameChanges =
     !isDelta ||
     toRemove.some(
-      (n) => (n as any).frame?.isFrame || ((n as any).frame?.parentsLID?.length ?? 0) > 0,
+      (n) => n.frame?.isFrame || ((n.frame?.parentsLID?.length ?? 0) > 0),
     ) ||
     addedNodes.some(
-      (n) => (n as any).frame?.isFrame || ((n as any).frame?.parentsLID?.length ?? 0) > 0,
+      (n) => n.frame?.isFrame || ((n.frame?.parentsLID?.length ?? 0) > 0),
     ) ||
     updatedNodes.some(
-      (n) => (n as any).frame?.isFrame || ((n as any).frame?.parentsLID?.length ?? 0) > 0,
+      (n) => n.frame?.isFrame || ((n.frame?.parentsLID?.length ?? 0) > 0),
     );
 
   if (hasFrameChanges) {

@@ -7,11 +7,12 @@ COPY package*.json ./
 COPY tsconfig*.json ./
 
 # workspace configs
+COPY client/package*.json ./client/
 COPY server/package*.json ./server/
 COPY server/tsconfig*.json ./server/
 
 # install (npm увидит workspaces)
-RUN npm install
+RUN npm ci
 
 # sources
 COPY server ./server
@@ -31,6 +32,7 @@ ENV PORT=8080
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/server/dist ./server/dist
 COPY --from=builder /app/package*.json ./
+COPY --from=builder /app/server/package*.json ./server/
 
 USER node
 

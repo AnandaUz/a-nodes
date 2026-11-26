@@ -361,5 +361,47 @@ describe("Проверка доступа к страницам и владен�
         expect(op.updateOne.update.$unset?.out).toBeUndefined();
       }
     });
+
+    it("не сохраняет поле c (клон), если оригинал принадлежит другому пользователю (IDOR-защита)", async () => {
+      const ownNodeId = new mongoose.Types.ObjectId().toString();
+      const foreignOrigId = new mongoose.Types.ObjectId().toString();
+      const foreignPageId = new mongoose.Types.ObjectId().toString();
+
+      vi.mocked(Node.find).mockImplementation((filter: any) => {
+        const ids = (filter?._id?.$in || []).map((id: any) => String(id));
+        if (ids.includes(foreignOrigId)) {
+          return createChainableQuery([
+            {
+              _id: new mongoose.Types.ObjectId(foreignOrigId),
+              pI: new mongoose.Types.ObjectId(foreignPageId),
+              UI: new mongoose.Types.ObjectId(otherUserId),
+            },
+          ]);
+        }
+        return createChainableQuery([]);
+      });
+      vi.mocked(Node.findOne).mockReturnValue(
+        createChainableQuery({
+          _id: new mongoose.Types.ObjectId(foreignPageId),
+          UI: new mongoose.Types.ObjectId(otherUserId),
+          T: 4,
+        }),
+      );
+      vi.mocked(User.findById).mockReturnValue({
+        select: vi.fn().mockReturnValue({
+          lean: vi.fn().mockResolvedValue(null),
+        }),
+      } as any);
+      vi.mocked(Node.bulkWrite).mockResolvedValue({} as any);
+
+      await bulkSaveNodes(
+        [{ _id: ownNodeId, T: 1, pI: "root", t: "Клон", c: foreignOrigId }],
+        userId,
+      );
+
+      expect(Node.bulkWrite).toHaveBeenCalledTimes(1);
+      const ops = vi.mocked(Node.bulkWrite).mock.calls[0][0] as any[];
+      expect(ops[0].updateOne.update.$set?.c).toBeUndefined();
+    });
   });
 });

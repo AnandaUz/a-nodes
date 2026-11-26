@@ -308,6 +308,7 @@ export default class TFrame {
     newNode.frame.redrawPaths();
   }
   turnOn_frameMode() {
+    if (this.owner.isLockedInOutFrame) return;
     this.isFrame = true;
     this.owner.vNode?.turnOn_frameMode();
     this.updateIoClasses();

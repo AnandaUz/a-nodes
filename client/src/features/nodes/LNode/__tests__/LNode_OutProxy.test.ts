@@ -10,6 +10,7 @@ import { LNode_TextEdit } from "../LNode_TextEdit";
 import { NODE_TYPES } from "../../node-registry";
 import { CNodeContextMenu } from "@/components/c-node-context-menu";
 import api from "@/features/core/api";
+import { ServerPersistence } from "@/features/core/serverPersistence";
 
 describe("LNode_OutProxy: изоляция прокси-нод (Этап 5)", () => {
   let env: NodeTestEnv;
@@ -201,5 +202,101 @@ describe("LNode_OutProxy: изоляция прокси-нод (Этап 5)", ()
     expect(menu.querySelector(".action-copy-id")).not.toBeNull();
 
     menu.remove();
+  });
+
+  it("клоны в LNode_OutProxy не ищут оригинал на родительском холсте и берут title из item.t", () => {
+    // Создаем на холсте ноду с id = "canvas-node-orig", но другим title
+    const canvasNode = new LNode_TextEdit();
+    canvasNode._id = "canvas-node-orig";
+    canvasNode.title = "Оригинал на холсте";
+    core.nodeManager.nodes.add(canvasNode);
+
+    const proxyClone = new LNode_OutProxy();
+    proxyClone._id = "proxy-clone-1";
+    proxyClone.remoteNodeId = "proxy-clone-1";
+    proxyClone.cloneSourceId = "canvas-node-orig";
+    proxyClone.type = NODE_TYPES.TEXT_EDIT_CLONE.id;
+    proxyClone.title = "Заголовок из item.t";
+    proxyClone.outAncestors = ["Проект", "Этап"];
+
+    core.nodeRenderer.createVNode(proxyClone);
+    proxyClone.vNode?.render();
+
+    // sourceNode возвращает undefined (не ищет оригинал на холсте)
+    expect(proxyClone.clones.sourceNode).toBeUndefined();
+
+    // Рендер отображает именно title из item.t, а не из canvasNode
+    expect(proxyClone.vNode?.titleEl.textContent).toBe("Заголовок из item.t");
+
+    // Рендер отображает outAncestors
+    expect(proxyClone.vNode?.body.querySelector(".el-lineOfParentsTitle")?.textContent).toContain("Проект");
+  });
+
+  it("defense-in-depth: serverPersistence игнорирует узлы с isLockedInOutFrame", async () => {
+    const sp = new ServerPersistence({ apiUrl: "/api/desks", deskId: "root" });
+    const proxy = new LNode_OutProxy();
+    proxy._id = "virtual-proxy-save-test";
+
+    // Прямой вызов updateNode / deleteNode / createNode
+    await sp.updateNode(proxy);
+    expect((sp as any).dirtyNodes.has(proxy)).toBe(false);
+
+    sp.createNode(proxy);
+    expect((sp as any).dirtyNodes.has(proxy)).toBe(false);
+
+    sp.deleteNode(proxy);
+    expect((sp as any).pendingDeleteIds.has(proxy._id)).toBe(false);
+  });
+
+  it("defense-in-depth: запрет включения режима фрейма для LNode_OutProxy", () => {
+    const proxy = new LNode_OutProxy();
+    core.nodeRenderer.createVNode(proxy);
+
+    proxy.frame.turnOn_frameMode();
+    expect(proxy.frame.isFrame).toBe(false);
+    expect(proxy.vNode?.isFrameMode).toBe(false);
+  });
+
+  it("checkOutNodesMode сохраняет isHiddenOpen при повторном вызове и не допускает коллизий lID", () => {
+    // На основном холсте создаем ноду с lID = 10
+    const localNode = new LNode_TextEdit();
+    localNode.lID = 10;
+    localNode.title = "Локальная нода 10";
+    core.nodeManager.nodes.add(localNode);
+    core.nodeManager.nodesByLID.set(10, localNode);
+
+    const pageNode = new LNode_Page();
+    pageNode._id = "page-test-coll";
+    pageNode.type = NODE_TYPES.PAGE.id;
+    core.nodeManager.nodes.add(pageNode);
+    core.nodeRenderer.createVNode(pageNode);
+
+    // Удаленная нода тоже имеет lID = 10
+    pageNode.out = [
+      {
+        lID: 1,
+        t: "Группа",
+        items: [
+          { _id: "remote-node-10", lID: 10, parentLID: 1, t: "Удалённая 10", tab: 0, index: 0, s: 0 },
+        ],
+      },
+    ];
+
+    pageNode.checkOutNodesMode();
+
+    // Проверяем, что локальная нода с lID = 10 в nodesByLID НЕ перезаписана
+    expect(core.nodeManager.nodesByLID.get(10)).toBe(localNode);
+
+    const proxyChild = [...pageNode.list.children!].find((ch) => ch._id === "remote-node-10");
+    expect(proxyChild).toBeDefined();
+
+    // Задаем isHiddenOpen = true
+    proxyChild!.list.isHiddenOpen = true;
+
+    // Повторный вызов checkOutNodesMode (симуляция дельты с сервера)
+    pageNode.checkOutNodesMode();
+
+    const refreshedChild = [...pageNode.list.children!].find((ch) => ch._id === "remote-node-10");
+    expect(refreshedChild!.list.isHiddenOpen).toBe(true);
   });
 });

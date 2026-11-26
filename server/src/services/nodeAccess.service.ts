@@ -6,10 +6,46 @@ export function isValidObjectId(id: string): boolean {
   return Boolean(id && mongoose.Types.ObjectId.isValid(id));
 }
 
-export const PUBLIC_READONLY_PAGE_IDS = new Set(["6a38c536ddc2e09f58fe390f"]);
+const envPublicPages = process.env.PUBLIC_READONLY_PAGE_IDS
+  ? process.env.PUBLIC_READONLY_PAGE_IDS.split(",").map((s) => s.trim()).filter(Boolean)
+  : ["6a38c536ddc2e09f58fe390f"];
 
-export function invalidateUserPagesCache(_userId?: string): void {
-  // В Варианте 3 in-memory кэш удален, так как все страницы имеют UI в БД
+export const PUBLIC_READONLY_PAGE_IDS = new Set(envPublicPages);
+
+export interface NodeOwnershipFields {
+  _id: string | mongoose.Types.ObjectId;
+  pI?: string | mongoose.Types.ObjectId | null;
+  UI?: string | mongoose.Types.ObjectId | null;
+}
+
+export async function isNodeOwnedByUser(
+  node: NodeOwnershipFields,
+  userId: string,
+  ownedPages?: Set<string>,
+): Promise<boolean> {
+  const pages = ownedPages ?? (await getUserOwnedPageIds(userId));
+  let isOwned = node.pI
+    ? pages.has(String(node.pI))
+    : (node.UI && String(node.UI) === userId) || pages.has(String(node._id));
+
+  if (!isOwned && node.pI && isValidObjectId(String(node.pI))) {
+    isOwned = await canUserAccessPage(String(node.pI), userId, "write");
+    if (isOwned) pages.add(String(node.pI));
+  }
+  return isOwned;
+}
+
+export async function assertNodeOwned(
+  node: NodeOwnershipFields,
+  userId: string,
+  ownedPages?: Set<string>,
+): Promise<void> {
+  const isOwned = await isNodeOwnedByUser(node, userId, ownedPages);
+  if (!isOwned) {
+    const err: any = new Error("Нет прав на редактирование ноды");
+    err.status = 403;
+    throw err;
+  }
 }
 
 export async function getUserPageIds(userId: string): Promise<Set<string>> {

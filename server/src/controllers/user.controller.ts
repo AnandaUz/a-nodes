@@ -5,7 +5,6 @@ import { Node } from "../models/Node";
 import { AuthRequest } from "../middleware/auth.middleware";
 import {
   canUserAccessPage,
-  invalidateUserPagesCache,
   isValidObjectId,
 } from "../services/node.service";
 export const getAllUsers = async (_req: Request, res: Response) => {
@@ -119,7 +118,6 @@ export const updateSettings = async (req: AuthRequest, res: Response) => {
       return res.status(404).json({ message: "Пользователь не найден" });
     }
 
-    invalidateUserPagesCache(userId);
     return res.json(updatedUser.settings);
   } catch (error) {
     console.error("Ошибка обновления настроек:", error);

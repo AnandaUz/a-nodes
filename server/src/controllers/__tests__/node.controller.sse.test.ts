@@ -29,17 +29,30 @@ vi.mock("../../models/Node", () => {
   };
 });
 
+vi.mock("../../models/User", () => ({
+  User: {
+    findById: vi.fn().mockReturnValue({
+      select: vi.fn().mockReturnThis(),
+      lean: vi.fn().mockResolvedValue(null),
+    }),
+  },
+}));
+
 vi.mock("../../services/nodeAccess.service", async (importOriginal) => {
   const actual: any = await importOriginal();
+  const mockGetPages = vi.fn().mockResolvedValue(new Set());
   return {
     ...actual,
     canUserAccessPage: vi.fn().mockResolvedValue(true),
-    getUserOwnedPageIds: vi.fn().mockResolvedValue(new Set()),
+    getUserPageIds: mockGetPages,
+    getUserOwnedPageIds: mockGetPages,
+    isNodeOwnedByUser: vi.fn().mockResolvedValue(true),
+    assertNodeOwned: vi.fn().mockResolvedValue(undefined),
   };
 });
 
 import { Node } from "../../models/Node";
-import { getUserOwnedPageIds } from "../../services/nodeAccess.service";
+import { getUserOwnedPageIds, getUserPageIds } from "../../services/nodeAccess.service";
 import {
   getNodesByParentNodeId,
   saveNodesController,
@@ -64,6 +77,7 @@ describe("node.controller: SSE-рассылка на родительские д
 
     const getUserOwnedPageIdsMock = vi.mocked(getUserOwnedPageIds);
     getUserOwnedPageIdsMock.mockResolvedValue(new Set([childPageId]));
+    vi.mocked(getUserPageIds).mockResolvedValue(new Set([childPageId]));
 
     (Node.find as any).mockImplementation((filter: any) => {
       // Поиск существующих документов перед bulkSave
@@ -112,6 +126,9 @@ describe("node.controller: SSE-рассылка на родительские д
     const childPageId = new mongoose.Types.ObjectId().toString();
     const deletedId = new mongoose.Types.ObjectId().toString();
     const userId = new mongoose.Types.ObjectId().toString();
+
+    vi.mocked(getUserPageIds).mockResolvedValue(new Set([childPageId]));
+    vi.mocked(getUserOwnedPageIds).mockResolvedValue(new Set([childPageId]));
 
     (Node.findById as any).mockReturnValue(
       createChainableQuery({
@@ -209,6 +226,7 @@ describe("node.controller: SSE-рассылка на родительские д
 
     const getUserOwnedPageIdsMock = vi.mocked(getUserOwnedPageIds);
     getUserOwnedPageIdsMock.mockResolvedValue(new Set([childPageId]));
+    vi.mocked(getUserPageIds).mockResolvedValue(new Set([childPageId]));
 
     (Node.findById as any).mockReturnValue(
       createChainableQuery({

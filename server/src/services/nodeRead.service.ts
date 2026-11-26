@@ -17,20 +17,20 @@ export async function getNodesAndPageByNodeId(
   const serverTime = new Date();
   const isRoot = nodeId === "root";
   if (!isRoot && !isValidObjectId(nodeId)) {
-    const err: any = new Error("Некорректный ID страницы");
+    const err = new Error("Некорректный ID страницы") as Error & { status?: number };
     err.status = 400;
     throw err;
   }
 
   if (!(await canUserAccessPage(nodeId, userId, "read"))) {
-    const err: any = new Error("Доступ к этой странице запрещён");
+    const err = new Error("Доступ к этой странице запрещён") as Error & { status?: number };
     err.status = 403;
     throw err;
   }
 
   const pageFilter = isRoot ? null : new mongoose.Types.ObjectId(nodeId);
 
-  const nodeQuery: any = {
+  const nodeQuery: Record<string, unknown> = {
     pI: pageFilter,
   };
   if (isRoot && userId && isValidObjectId(userId)) {
@@ -52,7 +52,7 @@ export async function getNodesAndPageByNodeId(
 
   const exStr = since ? "-__v -UI" : "-__v -inTrash -ok -UI";
 
-  const pageQuery: any = isRoot
+  const pageQuery: Record<string, unknown> | null = isRoot
     ? null
     : { _id: new mongoose.Types.ObjectId(nodeId) };
 
@@ -62,15 +62,15 @@ export async function getNodesAndPageByNodeId(
   ]);
 
   if (pageNode && PUBLIC_READONLY_PAGE_IDS.has(nodeId)) {
-    delete (pageNode as any).UI;
+    delete (pageNode as unknown as Record<string, unknown>).UI;
   }
 
   const isDelta = Boolean(since && !isNaN(since.getTime()));
 
   // Подгрузка оригиналов для клонов (поле `c`), если оригиналы находятся на других страницах
-  const loadedIds = new Set(nodes.map((n: any) => String(n._id)));
+  const loadedIds = new Set(nodes.map((n) => String(n._id)));
   const cloneSourceIds = new Set<string>();
-  for (const n of nodes as any[]) {
+  for (const n of nodes as unknown as Record<string, unknown>[]) {
     if (n.c && !loadedIds.has(String(n.c))) {
       cloneSourceIds.add(String(n.c));
     }
@@ -85,7 +85,7 @@ export async function getNodesAndPageByNodeId(
       .filter((id) => isValidObjectId(id))
       .map((id) => new mongoose.Types.ObjectId(id));
 
-    const sourcePageFilters: any[] = [{ pI: { $in: ownedPageObjIds } }];
+    const sourcePageFilters: Record<string, unknown>[] = [{ pI: { $in: ownedPageObjIds } }];
     if (isValidObjectId(userId)) {
       sourcePageFilters.push({
         pI: null,
@@ -116,19 +116,19 @@ export async function getNodesAndPageByNodeId(
   }
 
   // Прикрепление динамической проекции out к узлам страниц (T === 4)
-  const pageNodesToProject: any[] = [];
-  for (const n of nodes as any[]) {
+  const pageNodesToProject: Record<string, unknown>[] = [];
+  for (const n of nodes as unknown as Record<string, unknown>[]) {
     if (n.T === 4 && n._id) {
       pageNodesToProject.push(n);
     }
   }
-  if (pageNode && (pageNode as any).T === 4 && (pageNode as any)._id) {
-    pageNodesToProject.push(pageNode);
+  if (pageNode && (pageNode as unknown as Record<string, unknown>).T === 4 && (pageNode as unknown as Record<string, unknown>)._id) {
+    pageNodesToProject.push(pageNode as unknown as Record<string, unknown>);
   }
 
   if (pageNodesToProject.length > 0) {
     const pageIds = pageNodesToProject.map((p) => String(p._id));
-    const projections = await buildPagesOutProjections(pageIds);
+    const projections = await buildPagesOutProjections(pageIds, userId);
     for (const p of pageNodesToProject) {
       p.out = projections.get(String(p._id)) ?? [];
     }
@@ -151,25 +151,25 @@ export async function getNodesAndPageByNodeId(
     ? String(userDoc.settings.homeId)
     : null;
 
-  let targetPageNode: any = pageNode;
+  let targetPageNode: Record<string, unknown> | null = pageNode as unknown as (Record<string, unknown> | null);
   if (!targetPageNode && !isRoot && isValidObjectId(nodeId)) {
     const ownedPageObjIds = [...ownedPagesForBreadcrumbs]
       .filter((id) => isValidObjectId(id))
       .map((id) => new mongoose.Types.ObjectId(id));
-    targetPageNode = await Node.findOne({
+    targetPageNode = (await Node.findOne({
       pI: { $in: ownedPageObjIds },
       $or: [{ "exData.url": nodeId }, { "exData.url": `/desk/${nodeId}` }],
     })
       .select("_id t pI")
-      .lean();
+      .lean()) as unknown as (Record<string, unknown> | null);
   }
 
   if (targetPageNode && !isRoot) {
-    const targetIdStr = targetPageNode._id.toString();
+    const targetIdStr = String(targetPageNode._id);
     const isTargetHome =
       (userHomeId && targetIdStr === userHomeId) ||
       (() => {
-        const raw = targetPageNode.t || targetPageNode.title || "";
+        const raw = String(targetPageNode?.t || targetPageNode?.title || "");
         const clean = raw
           .replace(/^[^\p{L}\p{N}]+/u, "")
           .trim()
@@ -184,11 +184,11 @@ export async function getNodesAndPageByNodeId(
     if (!isTargetHome) {
       breadcrumbs.unshift({
         id: targetIdStr,
-        title: targetPageNode.t || targetPageNode.title || "",
+        title: String(targetPageNode.t || targetPageNode.title || ""),
       });
     }
 
-    const firstParentId = targetPageNode.pI;
+    const firstParentId = targetPageNode.pI as mongoose.Types.ObjectId | string | null;
     if (firstParentId && isValidObjectId(firstParentId.toString())) {
       const collectionName = Node.collection?.name || "nodes";
       const aggResult = await Node.aggregate([
@@ -221,14 +221,14 @@ export async function getNodesAndPageByNodeId(
 
       const firstDoc = aggResult[0];
       if (firstDoc) {
-        const ancestorsMap = new Map<string, any>();
+        const ancestorsMap = new Map<string, { _id: mongoose.Types.ObjectId; t?: string; title?: string; pI?: mongoose.Types.ObjectId | null; ancestors?: unknown[] }>();
         ancestorsMap.set(firstDoc._id.toString(), firstDoc);
         for (const anc of firstDoc.ancestors || []) {
           ancestorsMap.set(anc._id.toString(), anc);
         }
 
-        let currentParentId: any = firstParentId;
-        const visited = new Set<string>([targetPageNode._id.toString()]);
+        let currentParentId: mongoose.Types.ObjectId | string | null = firstParentId;
+        const visited = new Set<string>([String(targetPageNode._id)]);
         let depth = 0;
 
         while (
@@ -263,7 +263,7 @@ export async function getNodesAndPageByNodeId(
             });
           }
 
-          currentParentId = parentNode.pI;
+          currentParentId = parentNode.pI ?? null;
         }
       }
     }

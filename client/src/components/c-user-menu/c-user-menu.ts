@@ -4,6 +4,15 @@ import Tools from "@/features/core/Tools";
 import { escapeHtml } from "@/features/core/escapeHtml";
 import { DisposableComponent } from "@/components/base/DisposableComponent";
 
+const isHttpUrl = (url: string): boolean => {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+};
+
 class CUserMenu extends DisposableComponent {
   private isInitialized = false;
 
@@ -19,12 +28,13 @@ class CUserMenu extends DisposableComponent {
     const user = getUser();
     const content = this.innerHTML;
 
+    const hasSafePicture = Boolean(user?.picture && isHttpUrl(user.picture));
     const str = `
 <div class="avatar-wrap" id="avatarWrap" tabindex="0">
     <div class="avatar">
         ${
-          user?.picture
-            ? `<img class="header-avatar" src="${escapeHtml(user.picture)}" alt="${escapeHtml(user.name)}" referrerpolicy="no-referrer" />`
+          hasSafePicture
+            ? `<img class="header-avatar" src="${escapeHtml(user!.picture!)}" alt="${escapeHtml(user?.name || '')}" referrerpolicy="no-referrer" />`
             : `${user?.name ? escapeHtml(user.name.charAt(0).toUpperCase()) : ""}`
         }
     </div>

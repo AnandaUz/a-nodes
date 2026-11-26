@@ -20,6 +20,7 @@ vi.mock("../../models/Node", () => ({
 import { User } from "../../models/User";
 import { generateToken, verifyToken, generateRefreshToken, hashToken } from "../../utils/jwt";
 import { sseService } from "../../services/sse.service";
+import { authenticate } from "../../middleware/auth.middleware";
 import { logout, refresh } from "../auth.controller";
 
 describe("Модель сессий и авторизации (1.3)", () => {
@@ -96,27 +97,51 @@ describe("Модель сессий и авторизации (1.3)", () => {
       expect(updateArg.$set?.tokensRevokedBefore).toBeUndefined();
     });
 
-    it("logout без refreshToken очищает все сессии и выставляет глобальный tokensRevokedBefore", async () => {
-      const userId = new mongoose.Types.ObjectId().toString();
-      const accessToken = generateToken({ id: userId, googleId: "g-1" });
+    it("logout без refreshToken очищает все сессии, выставляет tokensRevokedBefore и блокирует токен в кэше", async () => {
+      vi.useFakeTimers();
+      try {
+        const baseTime = new Date("2026-11-26T10:00:00.000Z");
+        vi.setSystemTime(baseTime);
 
-      vi.mocked(User.findByIdAndUpdate).mockResolvedValue({} as any);
+        const userId = new mongoose.Types.ObjectId().toString();
+        const accessToken = generateToken({ id: userId, googleId: "g-1" });
 
-      const req: any = {
-        headers: { authorization: `Bearer ${accessToken}` },
-        body: {},
-      };
-      const res: any = {
-        status: vi.fn().mockReturnThis(),
-        json: vi.fn(),
-      };
+        vi.setSystemTime(new Date(baseTime.getTime() + 1000));
+        vi.mocked(User.findByIdAndUpdate).mockResolvedValue({} as any);
 
-      await logout(req, res);
+        const req: any = {
+          headers: { authorization: `Bearer ${accessToken}` },
+          body: {},
+        };
+        const res: any = {
+          status: vi.fn().mockReturnThis(),
+          json: vi.fn(),
+        };
 
-      expect(res.json).toHaveBeenCalledWith({ success: true });
-      const updateArg = vi.mocked(User.findByIdAndUpdate).mock.calls[0]?.[1] as any;
-      expect(updateArg.$set?.refreshSessions).toEqual([]);
-      expect(updateArg.$set?.tokensRevokedBefore).toBeInstanceOf(Date);
+        await logout(req, res);
+
+        expect(res.json).toHaveBeenCalledWith({ success: true });
+        const updateArg = vi.mocked(User.findByIdAndUpdate).mock.calls[0]?.[1] as any;
+        expect(updateArg.$set?.refreshSessions).toEqual([]);
+        expect(updateArg.$set?.tokensRevokedBefore).toBeInstanceOf(Date);
+
+        // Сразу после logout старый токен отклоняется через кэш без запроса к User.findById
+        const authRes: any = {
+          status: vi.fn().mockReturnThis(),
+          json: vi.fn(),
+        };
+        const next = vi.fn();
+        await authenticate(
+          { headers: { authorization: `Bearer ${accessToken}` }, method: "GET", path: "/nodes/root" } as any,
+          authRes,
+          next,
+        );
+        expect(authRes.status).toHaveBeenCalledWith(401);
+        expect(next).not.toHaveBeenCalled();
+        expect(User.findById).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("refresh в 30-секундном grace-окне возвращает новый accessToken без устаревающего refreshToken", async () => {

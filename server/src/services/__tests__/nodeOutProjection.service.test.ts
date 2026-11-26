@@ -490,4 +490,50 @@ describe("nodeOutProjection.service: динамическая серверная
       { $set: { lU: expect.any(Date) } },
     );
   });
+
+  it("передаёт tenant-фильтр при загрузке оригиналов клонов c в buildPagesOutProjections с userId", async () => {
+    const pageId = new mongoose.Types.ObjectId().toString();
+    const pageObjId = new mongoose.Types.ObjectId(pageId);
+    const userId = new mongoose.Types.ObjectId().toString();
+    const foreignOrigId = new mongoose.Types.ObjectId();
+
+    const outFrame = {
+      _id: new mongoose.Types.ObjectId(),
+      pI: pageObjId,
+      s: patchFlagInS(patchLIDInS(0, 10), "isFrame", true),
+      t: "Аут",
+      o: true,
+      y: 0,
+      x: 0,
+    };
+
+    const cloneNode = {
+      _id: new mongoose.Types.ObjectId(),
+      pI: pageObjId,
+      s: patchLIDInS(0, 20),
+      L: packL(1, 0, 10),
+      t: "",
+      c: foreignOrigId,
+    };
+
+    const capturedFilters: any[] = [];
+    (Node.find as any).mockImplementation((filter: any) => {
+      capturedFilters.push(filter);
+      if (filter.o === true) return createChainableQuery([outFrame]);
+      if (filter._id && filter._id.$in) return createChainableQuery([]);
+      return createChainableQuery([outFrame, cloneNode]);
+    });
+
+    const resultMap = await buildPagesOutProjections([pageId], userId);
+    const origFilter = capturedFilters.find((f) => f._id && f._id.$in);
+    expect(origFilter).toBeDefined();
+    expect(origFilter.$or).toBeDefined();
+    expect(origFilter.$or).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ pI: { $in: expect.any(Array) } }),
+        { pI: null, UI: new mongoose.Types.ObjectId(userId) },
+      ]),
+    );
+    expect(resultMap.get(pageId)?.[0]?.items[0]?.t).toBe("");
+  });
 });

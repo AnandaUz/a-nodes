@@ -7,14 +7,42 @@ export interface AuthRequest extends Request {
     user?: TokenPayload;
 }
 
+const MAX_REVOCATION_CACHE_SIZE = 10_000;
 const tokenRevocationCache = new Map<string, { revokedBefore: number; expiresAt: number }>();
+
+export const cleanExpiredRevocationCache = (): void => {
+    const now = Date.now();
+    for (const [key, val] of tokenRevocationCache.entries()) {
+        if (val.expiresAt <= now) {
+            tokenRevocationCache.delete(key);
+        }
+    }
+};
+
+const cleanupInterval = setInterval(cleanExpiredRevocationCache, 60_000);
+cleanupInterval.unref();
 
 export const invalidateUserTokenCache = (userId: string): void => {
     tokenRevocationCache.delete(userId);
 };
 
 export const setUserTokenCache = (userId: string, revokedBeforeTimestamp: number): void => {
+    if (tokenRevocationCache.size >= MAX_REVOCATION_CACHE_SIZE) {
+        cleanExpiredRevocationCache();
+        if (tokenRevocationCache.size >= MAX_REVOCATION_CACHE_SIZE) {
+            const firstKey = tokenRevocationCache.keys().next().value;
+            if (firstKey) tokenRevocationCache.delete(firstKey);
+        }
+    }
     tokenRevocationCache.set(userId, { revokedBefore: revokedBeforeTimestamp, expiresAt: Date.now() + 60_000 });
+};
+
+export const extractBearerToken = (req: Request): string | null => {
+    const authHeader = req.headers.authorization;
+    if (!authHeader || typeof authHeader !== 'string') return null;
+    if (!authHeader.startsWith('Bearer ')) return null;
+    const token = authHeader.slice(7).trim();
+    return token || null;
 };
 
 export const authenticate = async (req: AuthRequest, res: Response, next: NextFunction) => {
@@ -29,12 +57,7 @@ export const authenticate = async (req: AuthRequest, res: Response, next: NextFu
         return res.status(401).json({ error: 'Недействительный или просроченный SSE билет' });
     }
 
-    const authHeader = req.headers.authorization;
-    let token: string | undefined;
-
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-        token = authHeader.split(' ')[1];
-    }
+    const token = extractBearerToken(req);
 
     if (!token) {
         return res.status(401).json({ error: 'Не авторизован: отсутствует токен' });
@@ -61,7 +84,7 @@ export const authenticate = async (req: AuthRequest, res: Response, next: NextFu
             return res.status(401).json({ error: 'Пользователь не найден' });
         }
         const revokedBefore = user.tokensRevokedBefore ? user.tokensRevokedBefore.getTime() : 0;
-        tokenRevocationCache.set(decoded.id, { revokedBefore, expiresAt: Date.now() + 60_000 });
+        setUserTokenCache(decoded.id, revokedBefore);
         if (tokenIatMs < revokedBefore) {
             return res.status(401).json({ error: 'Сессия отозвана' });
         }

@@ -13,7 +13,8 @@
   - [nodeTrashManager.ts](file:///a:/a-node_2.0/client/src/features/nodes/nodeTrashManager.ts) — Логика удаления/восстановления узлов, детей, фреймов и клонов.
   - [NodeManager.ts](file:///a:/a-node_2.0/client/src/features/nodes/NodeManager.ts) — Фасад операций удаления и синхронизации.
 - **Server**:
-  - [node.service.ts](file:///a:/a-node_2.0/server/src/services/node.service.ts) — Фильтрация `inTrash` при выборках и обновление статуса.
+  - [nodeRead.service.ts](file:///a:/a-node_2.0/server/src/services/nodeRead.service.ts) — Фильтрация `inTrash` при выборках нод доски.
+  - [node.service.ts](file:///a:/a-node_2.0/server/src/services/node.service.ts) — Обновление статуса `inTrash` при пакетном сохранении.
   - [clearTrash.ts](file:///a:/a-node_2.0/server/src/scripts/clearTrash.ts) — Служебный скрипт физической очистки корзины.
 
 ### Lifecycle

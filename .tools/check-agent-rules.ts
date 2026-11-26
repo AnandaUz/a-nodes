@@ -46,12 +46,13 @@ function checkIgnoreSync(): void {
   }
 }
 
-// 2. Проверка ссылок file:/// в .agents/, GEMINI.md, ARCHITECTURE.md, docs/
+// 2. Проверка ссылок file:/// в .agents/, GEMINI.md, ARCHITECTURE.md, docs/, .tasks/
 function checkMarkdownLinks(): void {
   const mdFiles = [
     path.join(ROOT, "GEMINI.md"),
     path.join(ROOT, "ARCHITECTURE.md"),
     ...walkFiles(path.join(ROOT, ".agents"), [".md"]),
+    ...walkFiles(path.join(ROOT, ".tasks"), [".md"]),
     ...walkFiles(path.join(ROOT, "docs"), [".md"]),
   ].filter((p) => fs.existsSync(p));
 
@@ -66,7 +67,7 @@ function checkMarkdownLinks(): void {
       while ((match = fileUrlRegex.exec(line)) !== null) {
         const rawTarget = decodeURIComponent(match[1]);
         const normalizedTarget = path.normalize(rawTarget);
-        if (!fs.existsSync(normalizedTarget)) {
+        if (!path.isAbsolute(normalizedTarget) || !fs.existsSync(normalizedTarget)) {
           errors.push(`Битая ссылка в ${rel(file)}:${idx + 1} -> ${rawTarget}`);
         }
       }
