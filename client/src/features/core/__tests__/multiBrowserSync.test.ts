@@ -222,4 +222,61 @@ describe("multiBrowserSync: Комплексные сценарии синхро
 
     expect(syncStatus.getStatus().pendingCount).toBeGreaterThan(0);
   });
+
+  it("сценарий 7: Web Locks лидер-выборка держит ровно 1 EventSource на деск между вкладками", async () => {
+    let releaseLeader: (() => void) | null = null;
+    const mockLocks = {
+      request: vi.fn().mockImplementation(async (_name: string, _opts: any, callback: () => Promise<void>) => {
+        if (!releaseLeader) {
+          const lockPromise = new Promise<void>((resolve) => {
+            releaseLeader = resolve;
+          });
+          await callback();
+          await lockPromise;
+        }
+      }),
+    };
+    vi.stubGlobal("navigator", { locks: mockLocks });
+
+    await (sp as any).initSSE();
+    expect(FakeEventSource.instances.length).toBe(1);
+
+    const sp2 = new ServerPersistence({
+      apiUrl: "/nodes",
+      deskId: "desk-test-1",
+      token: "mock-token",
+    });
+    await (sp2 as any).initSSE();
+
+    // Второй клиент ждёт блокировку и не открывает сетевой сокет
+    expect(FakeEventSource.instances.length).toBe(1);
+
+    sp2.unmount();
+    if (releaseLeader) (releaseLeader as () => void)();
+    vi.unstubAllGlobals();
+    (globalThis as any).EventSource = FakeEventSource;
+  });
+
+  it("сценарий 8: при уходе вкладки в фон таймер сна закрывает EventSource для экономии сокетов", async () => {
+    vi.useFakeTimers();
+    try {
+      await (sp as any).initSSE();
+      const es = FakeEventSource.instances[FakeEventSource.instances.length - 1];
+      expect(es?.closed).toBe(false);
+
+      Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+
+      // До 15с сокет удерживается для быстрого переключения
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(es?.closed).toBe(false);
+
+      // Спустя 15с сокет освобождается для пула
+      await vi.advanceTimersByTimeAsync(11000);
+      expect(es?.closed).toBe(true);
+    } finally {
+      Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+      vi.useRealTimers();
+    }
+  });
 });

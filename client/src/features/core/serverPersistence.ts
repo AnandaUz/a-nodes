@@ -1255,7 +1255,7 @@ export class ServerPersistence {
   }
 
   private closeSSE(): void {
-    this.sseClient.close();
+    this.sseClient.destroy();
   }
 
   unmount() {

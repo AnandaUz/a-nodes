@@ -89,6 +89,24 @@ execSync("npm install --omit=dev --loglevel=error", {
 console.log(`Starting ${projectName} (Client: ${CLIENT_PORT}, Server: ${SERVER_PORT})...`);
 startCurrentProject();
 
+console.log("Waiting for backend server to become ready...");
+async function waitForBackend(port: string, maxWaitMs = 15000): Promise<boolean> {
+  const start = Date.now();
+  while (Date.now() - start < maxWaitMs) {
+    try {
+      const res = await fetch(`http://localhost:${port}/health`);
+      if (res.ok) {
+        const json = (await res.json()) as { status?: string; db?: string };
+        if (json.status === "ok" && json.db === "connected") return true;
+      }
+    } catch {}
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  return false;
+}
+
+await waitForBackend(SERVER_PORT);
+
 console.log(`
 
 !!! Deployment finished successfully on http://localhost:${CLIENT_PORT} !!!

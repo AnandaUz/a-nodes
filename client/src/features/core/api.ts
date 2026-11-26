@@ -76,8 +76,13 @@ class API {
       }
       return response;
     } catch (err: any) {
+      const isAbort =
+        err?.name === "AbortError" ||
+        (err instanceof Error && err.name === "AbortError") ||
+        Boolean(signal?.aborted);
       if (
         typeof window !== "undefined" &&
+        !isAbort &&
         err?.status !== 401 &&
         !String(err?.message || "").includes("Сессия истекла")
       ) {

@@ -1,4 +1,5 @@
 import api from "@/features/core/api";
+import { tabSyncChannel } from "@/services/storage/tabSyncChannel";
 
 export interface PersistenceSSECallbacks {
   deskId: string;
@@ -12,20 +13,70 @@ export class PersistenceSSEClient {
   private eventSource: EventSource | null = null;
   private reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
   private watchdogTimeout: ReturnType<typeof setTimeout> | null = null;
+  private visibilityTimeout: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempts = 0;
   private hasConnectedOnce = false;
   private readonly WATCHDOG_DELAY_MS = 40000;
+  private readonly BACKGROUND_SLEEP_DELAY_MS = 15000;
+
+  private lockAbortController: AbortController | null = null;
+  private releaseLockResolve: (() => void) | null = null;
+  private isLeader = false;
+  private isConnectingOrHolding = false;
+  private boundVisibilityHandler: (() => void) | null = null;
 
   constructor(callbacks: PersistenceSSECallbacks) {
     this.callbacks = callbacks;
+    this.bindVisibility();
+  }
+
+  private bindVisibility(): void {
+    if (typeof document === "undefined") return;
+    this.boundVisibilityHandler = () => {
+      if (document.visibilityState === "hidden") {
+        this.scheduleBackgroundSleep();
+      } else if (document.visibilityState === "visible") {
+        this.wakeFromBackground();
+      }
+    };
+    document.addEventListener("visibilitychange", this.boundVisibilityHandler);
+  }
+
+  private scheduleBackgroundSleep(): void {
+    if (this.visibilityTimeout !== null) return;
+    this.visibilityTimeout = setTimeout(() => {
+      this.visibilityTimeout = null;
+      if (
+        typeof document !== "undefined" &&
+        document.visibilityState === "hidden" &&
+        this.callbacks.isActive()
+      ) {
+        this.close();
+      }
+    }, this.BACKGROUND_SLEEP_DELAY_MS);
+    (this.visibilityTimeout as any)?.unref?.();
+  }
+
+  private wakeFromBackground(): void {
+    if (this.visibilityTimeout !== null) {
+      clearTimeout(this.visibilityTimeout);
+      this.visibilityTimeout = null;
+    }
+    if (this.isClosed() && this.callbacks.isActive()) {
+      void this.connect();
+    }
   }
 
   isClosed(): boolean {
-    return Boolean(
-      !this.eventSource ||
-        (typeof EventSource !== "undefined" &&
-          this.eventSource.readyState === EventSource.CLOSED),
-    );
+    if (!this.callbacks.isActive()) return true;
+    if (this.isLeader) {
+      return Boolean(
+        !this.eventSource ||
+          (typeof EventSource !== "undefined" &&
+            this.eventSource.readyState === EventSource.CLOSED),
+      );
+    }
+    return !this.isConnectingOrHolding;
   }
 
   private resetWatchdog(): void {
@@ -63,7 +114,47 @@ export class PersistenceSSEClient {
     if (typeof window === "undefined" || typeof EventSource === "undefined") {
       return;
     }
+    if (!this.callbacks.isActive()) return;
+
     this.close();
+    this.isConnectingOrHolding = true;
+
+    const hasWebLocks =
+      typeof navigator !== "undefined" &&
+      navigator?.locks &&
+      typeof navigator.locks.request === "function";
+
+    if (hasWebLocks) {
+      this.lockAbortController = new AbortController();
+      const signal = this.lockAbortController.signal;
+      const lockName = `anodes_sse_desk_${this.callbacks.deskId}`;
+
+      void navigator.locks
+        .request(lockName, { signal }, async () => {
+          if (signal.aborted || !this.callbacks.isActive()) return;
+          this.isLeader = true;
+          await this.openDirectConnection();
+
+          await new Promise<void>((resolve) => {
+            this.releaseLockResolve = resolve;
+            signal.addEventListener("abort", () => resolve(), { once: true });
+          });
+
+          this.isLeader = false;
+          this.closeDirectEventSource();
+        })
+        .catch(() => {
+          // AbortError штатен при смене лидера/unmount
+        });
+    } else {
+      this.isLeader = true;
+      await this.openDirectConnection();
+    }
+  }
+
+  private async openDirectConnection(): Promise<void> {
+    if (!this.callbacks.isActive()) return;
+    this.closeDirectEventSource();
 
     const clientIdParam = `clientId=${encodeURIComponent(api.clientId)}`;
     let sseUrl = `${import.meta.env.VITE_API_URL}/nodes/${this.callbacks.deskId}/events?${clientIdParam}`;
@@ -112,10 +203,18 @@ export class PersistenceSSEClient {
             ...(Array.isArray(data.deletedIds) ? data.deletedIds : []),
             ...(Array.isArray(data.removedIds) ? data.removedIds : []),
           ];
+          const serverTime = typeof data.serverTime === "string" ? data.serverTime : undefined;
           this.callbacks.onNodesUpdated(
-            data.serverTime,
-            removed.length > 0 ? removed : undefined,
+            serverTime,
+            removed.length > 0 ? (removed as string[]) : undefined,
           );
+          tabSyncChannel.postMessage({
+            type: "desk_mutation",
+            deskId: this.callbacks.deskId,
+            senderId: typeof data.senderId === "string" ? data.senderId : api.clientId,
+            ...(serverTime ? { serverTime } : {}),
+            ...(removed.length > 0 ? { removedIds: removed as string[] } : {}),
+          });
         }
       } catch {
         // Пропускаем служебные SSE-сообщения (например ": ping")
@@ -123,7 +222,7 @@ export class PersistenceSSEClient {
     };
 
     es.onerror = () => {
-      this.close();
+      this.closeDirectEventSource();
       if (
         typeof navigator !== "undefined" &&
         !navigator.onLine &&
@@ -135,18 +234,44 @@ export class PersistenceSSEClient {
     };
   }
 
+  private closeDirectEventSource(): void {
+    if (this.eventSource) {
+      this.eventSource.close();
+      this.eventSource = null;
+    }
+  }
+
   close(): void {
-    if (this.watchdogTimeout !== null) {
-      clearTimeout(this.watchdogTimeout);
-      this.watchdogTimeout = null;
+    this.isConnectingOrHolding = false;
+    this.isLeader = false;
+    if (this.visibilityTimeout !== null) {
+      clearTimeout(this.visibilityTimeout);
+      this.visibilityTimeout = null;
     }
     if (this.reconnectTimeout !== null) {
       clearTimeout(this.reconnectTimeout);
       this.reconnectTimeout = null;
     }
-    if (this.eventSource) {
-      this.eventSource.close();
-      this.eventSource = null;
+    if (this.watchdogTimeout !== null) {
+      clearTimeout(this.watchdogTimeout);
+      this.watchdogTimeout = null;
+    }
+    if (this.releaseLockResolve) {
+      this.releaseLockResolve();
+      this.releaseLockResolve = null;
+    }
+    if (this.lockAbortController) {
+      this.lockAbortController.abort();
+      this.lockAbortController = null;
+    }
+    this.closeDirectEventSource();
+  }
+
+  destroy(): void {
+    this.close();
+    if (this.boundVisibilityHandler && typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", this.boundVisibilityHandler);
+      this.boundVisibilityHandler = null;
     }
   }
 }
