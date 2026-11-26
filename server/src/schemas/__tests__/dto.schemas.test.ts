@@ -4,6 +4,7 @@ import {
   updateSettingsDtoSchema,
   registerUserDtoSchema,
   quickAddNodeDtoSchema,
+  deleteNodesDtoSchema,
 } from "../dto.schemas";
 
 describe("DTO Валидация (Zod)", () => {
@@ -73,11 +74,41 @@ describe("DTO Валидация (Zod)", () => {
             i: true,
             o: null,
             t: "New Frame Node",
+            v: null,
+            baseV: null,
+            restore: null,
           },
         ],
       };
       const result = saveNodesDtoSchema.safeParse(input);
       expect(result.success).toBe(true);
+    });
+
+    it("отклоняет отрицательные и превышающие uint32 значения упакованных полей s, L, A, P, D", () => {
+      expect(saveNodesDtoSchema.safeParse({ nodes: [{ s: -1 }] }).success).toBe(false);
+      expect(saveNodesDtoSchema.safeParse({ nodes: [{ L: 0x100000000 }] }).success).toBe(false);
+      expect(saveNodesDtoSchema.safeParse({ nodes: [{ A: -5 }] }).success).toBe(false);
+      expect(saveNodesDtoSchema.safeParse({ nodes: [{ P: 0x100000001 }] }).success).toBe(false);
+      expect(saveNodesDtoSchema.safeParse({ nodes: [{ D: -10 }] }).success).toBe(false);
+      expect(
+        saveNodesDtoSchema.safeParse({
+          nodes: [{ s: 0, L: 0xffffffff, A: 123, P: 456, D: 789 }],
+        }).success,
+      ).toBe(true);
+    });
+  });
+
+  describe("deleteNodesDtoSchema", () => {
+    it("валидирует список ObjectId и отклоняет пустой или > 1000 элементов", () => {
+      const validId = "654321654321654321654321";
+      expect(deleteNodesDtoSchema.safeParse({ ids: [validId] }).success).toBe(true);
+      expect(deleteNodesDtoSchema.safeParse({ ids: [] }).success).toBe(false);
+      expect(deleteNodesDtoSchema.safeParse({ ids: ["bad-id"] }).success).toBe(false);
+      expect(
+        deleteNodesDtoSchema.safeParse({
+          ids: Array.from({ length: 1001 }, () => validId),
+        }).success,
+      ).toBe(false);
     });
   });
 

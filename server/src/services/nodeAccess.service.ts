@@ -37,16 +37,22 @@ export async function getUserPageIds(userId: string): Promise<Set<string>> {
 
 export const getUserOwnedPageIds = getUserPageIds;
 
+const MAX_PAGE_ACCESS_DEPTH = 20;
+
 export async function canUserAccessPage(
   nodeId: string,
   userId?: string,
   mode: "read" | "write" = "read",
+  visited: Set<string> = new Set(),
+  depth: number = 0,
 ): Promise<boolean> {
   if (!userId || !isValidObjectId(userId)) return false;
   if (nodeId === "root") return true;
   if (mode === "read" && PUBLIC_READONLY_PAGE_IDS.has(nodeId)) return true;
 
   if (!isValidObjectId(nodeId)) return false;
+  if (depth > MAX_PAGE_ACCESS_DEPTH || visited.has(nodeId)) return false;
+  visited.add(nodeId);
 
   const pageObjId = new mongoose.Types.ObjectId(nodeId);
   const userObjId = new mongoose.Types.ObjectId(userId);
@@ -65,16 +71,28 @@ export async function canUserAccessPage(
 
   // Авто-миграция/проверка родителя, если UI на дочерней странице еще не проставлен
   if (!pageDoc.UI && pageDoc.pI && isValidObjectId(String(pageDoc.pI))) {
-    const parentAccess = await canUserAccessPage(
-      String(pageDoc.pI),
+    const parentId = String(pageDoc.pI);
+    const parentWriteAccess = await canUserAccessPage(
+      parentId,
       userId,
-      mode,
+      "write",
+      new Set(visited),
+      depth + 1,
     );
-    if (parentAccess) {
+    if (parentWriteAccess) {
       if (pageDoc.T === 4) {
         await Node.updateOne({ _id: pageObjId }, { $set: { UI: userObjId } });
       }
       return true;
+    }
+    if (mode === "read") {
+      return await canUserAccessPage(
+        parentId,
+        userId,
+        "read",
+        new Set(visited),
+        depth + 1,
+      );
     }
   }
 

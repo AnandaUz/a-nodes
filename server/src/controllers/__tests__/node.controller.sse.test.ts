@@ -41,6 +41,7 @@ vi.mock("../../services/nodeAccess.service", async (importOriginal) => {
 import { Node } from "../../models/Node";
 import { getUserOwnedPageIds } from "../../services/nodeAccess.service";
 import {
+  getNodesByParentNodeId,
   saveNodesController,
   deleteNodeController,
   quickAddNodeController,
@@ -340,5 +341,54 @@ describe("node.controller: SSE-рассылка на родительские д
       type: "nodes_updated",
       removedIds: [nodeId],
     });
+  });
+
+  it("getNodesByParentNodeId возвращает 400 при невалидном параметре since", async () => {
+    const req: any = {
+      params: { nodeId: "root" },
+      query: { since: "not-a-valid-date" },
+      user: { id: new mongoose.Types.ObjectId().toString() },
+    };
+    const res: any = {
+      json: vi.fn(),
+      status: vi.fn().mockReturnThis(),
+    };
+
+    await getNodesByParentNodeId(req, res);
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({ message: "Некорректный параметр since" }),
+    );
+  });
+
+  it("quickAddNodeController при добавлении на root шлёт SSE только в root:${userId}, без безадресного root", async () => {
+    process.env["API_SECRET_KEY"] = "test-secret";
+    const userId = new mongoose.Types.ObjectId().toString();
+
+    (Node.find as any).mockImplementation(() => createChainableQuery([]));
+
+    const req: any = {
+      body: {
+        text: "Корневая быстрая задача",
+        pI: "root",
+      },
+      headers: {
+        "x-api-key": "test-secret",
+        "x-user-id": userId,
+      },
+    };
+
+    const res: any = {
+      json: vi.fn(),
+      status: vi.fn().mockReturnThis(),
+    };
+
+    await quickAddNodeController(req, res);
+
+    expect(res.status).toHaveBeenCalledWith(201);
+    const broadcastChannels = broadcastSpy.mock.calls.map((c: any[]) => c[0]);
+    expect(broadcastChannels).toContain(`root:${userId}`);
+    expect(broadcastChannels).not.toContain("root");
   });
 });

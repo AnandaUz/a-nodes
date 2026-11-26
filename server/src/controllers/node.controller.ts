@@ -21,7 +21,13 @@ export const getNodesByParentNodeId = async (req: Request, res: Response) => {
   try {
     const nodeId = req.params["nodeId"] as string;
     const sinceParam = req.query["since"] as string | undefined;
-    const since = sinceParam ? new Date(sinceParam) : undefined;
+    let since: Date | undefined;
+    if (sinceParam !== undefined && sinceParam !== "") {
+      since = new Date(sinceParam);
+      if (isNaN(since.getTime())) {
+        return res.status(400).json({ message: "Некорректный параметр since" });
+      }
+    }
     const userId = (req as AuthRequest).user?.id;
 
     const { nodes, pageNode, serverTime, breadcrumbs } = await getNodesAndPageByNodeId(
@@ -451,21 +457,20 @@ export const quickAddNodeController = async (req: Request, res: Response) => {
     }
 
     const nowIso = new Date().toISOString();
+    const resolvedOwnerId =
+      (customUserId && isValidObjectId(String(customUserId))
+        ? String(customUserId)
+        : process.env.ADMIN_USER_ID) || undefined;
     for (const dId of affectedDesks) {
+      if (dId === "root" && !resolvedOwnerId) continue;
       const channelId =
-        dId === "root" && customUserId
-          ? `root:${customUserId}`
+        dId === "root" && resolvedOwnerId
+          ? `root:${resolvedOwnerId}`
           : dId;
       sseService.broadcastToDesk(channelId, {
         type: "nodes_updated",
         serverTime: nowIso,
       });
-      if (dId === "root") {
-        sseService.broadcastToDesk("root", {
-          type: "nodes_updated",
-          serverTime: nowIso,
-        });
-      }
     }
 
     res.status(201).json({
@@ -473,10 +478,18 @@ export const quickAddNodeController = async (req: Request, res: Response) => {
       node,
     });
   } catch (err: any) {
-    console.error("[quickAddNode Error]:", err);
+    const status = typeof err?.status === "number" ? err.status : 500;
+    if (status >= 500) {
+      console.error("[quickAddNode Error]:", err);
+    }
     res
-      .status(500)
-      .json({ message: "Ошибка быстрого добавления ноды" });
+      .status(status)
+      .json({
+        message:
+          status < 500
+            ? err?.message || "Ошибка быстрого добавления ноды"
+            : "Ошибка быстрого добавления ноды",
+      });
   }
 };
 

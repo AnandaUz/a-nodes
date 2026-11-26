@@ -142,6 +142,12 @@ class API {
         if (errJson?.message || errJson?.error) {
           errMsg = `HTTP ${response.status}: ${errJson.message || errJson.error}`;
         }
+        if (Array.isArray(errJson?.details) && errJson.details.length > 0) {
+          const detailsStr = errJson.details
+            .map((d: any) => `${d.path ? d.path + ": " : ""}${d.message}`)
+            .join("; ");
+          errMsg = `${errMsg} (${detailsStr})`;
+        }
       } catch {}
       const err = new Error(`Ошибка сохранения нод: ${errMsg}`) as Error & {
         status?: number;

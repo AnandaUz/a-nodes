@@ -19,9 +19,10 @@ export const getAllUsers = async (_req: Request, res: Response) => {
     });
     res.status(200).json(mappedUsers);
   } catch (error) {
+    console.error("[getAllUsers Error]:", error);
     res
       .status(500)
-      .json({ message: "Не удалось получить пользователей", error });
+      .json({ message: "Не удалось получить пользователей" });
   }
 };
 export const getUserById = async (req: AuthRequest, res: Response) => {
@@ -54,7 +55,8 @@ export const getUserById = async (req: AuthRequest, res: Response) => {
     const { _id, ...rest } = user as any;
     res.json({ id: _id, ...rest });
   } catch (error) {
-    res.status(500).json({ message: "Ошибка сервера", error });
+    console.error("[getUserById Error]:", error);
+    res.status(500).json({ message: "Ошибка сервера" });
   }
 };
 
@@ -121,7 +123,7 @@ export const updateSettings = async (req: AuthRequest, res: Response) => {
     return res.json(updatedUser.settings);
   } catch (error) {
     console.error("Ошибка обновления настроек:", error);
-    res.status(500).json({ message: "Ошибка на сервере", error });
+    res.status(500).json({ message: "Ошибка на сервере" });
   }
 };
 

@@ -58,10 +58,28 @@ export class InMemoryRealtimeBus implements RealtimeBus {
   }
 }
 
-const SSE_SECRET =
-  process.env["JWT_SECRET"] ||
-  process.env["SESSION_SECRET"] ||
-  "anodes_sse_secret_key_default";
+const EPHEMERAL_FALLBACK_KEY = crypto.randomBytes(32).toString("hex");
+
+function getSseSigningKey(): string {
+  const secret =
+    process.env["SSE_SECRET"] ||
+    process.env["JWT_SECRET"] ||
+    process.env["SESSION_SECRET"];
+  if (secret) return secret;
+  if (process.env["NODE_ENV"] === "production") {
+    throw new Error(
+      "[SSEService] SSE_SECRET или JWT_SECRET должен быть задан в production",
+    );
+  }
+  return EPHEMERAL_FALLBACK_KEY;
+}
+
+function signSseTicketPayload(payload: string): string {
+  return crypto
+    .createHmac("sha256", getSseSigningKey())
+    .update(`sse-ticket:v1:${payload}`)
+    .digest("hex");
+}
 
 export class SSEService {
   private rooms = new Map<string, Set<SSEClient>>();
@@ -125,10 +143,7 @@ export class SSEService {
     this.cleanupTickets();
     const expiresAt = Date.now() + 60_000;
     const payload = `${userId}.${expiresAt}`;
-    const signature = crypto
-      .createHmac("sha256", SSE_SECRET)
-      .update(payload)
-      .digest("hex");
+    const signature = signSseTicketPayload(payload);
     const ticket = `${payload}.${signature}`;
     this.tickets.set(ticket, { userId, expiresAt });
     return ticket;
@@ -157,10 +172,7 @@ export class SSEService {
       if (!userId || !expiresAt || isNaN(expiresAt) || expiresAt < Date.now()) {
         return null;
       }
-      const expected = crypto
-        .createHmac("sha256", SSE_SECRET)
-        .update(`${userId}.${expiresAt}`)
-        .digest("hex");
+      const expected = signSseTicketPayload(`${userId}.${expiresAt}`);
       try {
         if (
           signature &&

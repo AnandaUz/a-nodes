@@ -8,6 +8,13 @@ export const finiteNumberSchema = z
   .number()
   .refine(Number.isFinite, "Число должно быть конечным");
 
+export const uint32Schema = z
+  .number()
+  .int()
+  .min(0)
+  .max(0xffffffff)
+  .refine(Number.isFinite, "Значение должно быть конечным uint32");
+
 export const coordinateSchema = z
   .union([
     z.null(),
@@ -27,19 +34,19 @@ export const saveNodeItemSchema = z.object({
   t: z.string().max(200000).nullable().optional(),
   title: z.string().max(200000).nullable().optional(),
   ok: z.boolean().nullable().optional(),
-  L: z.number().int().refine(Number.isFinite).nullable().optional(),
-  s: z.number().int().refine(Number.isFinite).nullable().optional(),
-  A: z.number().int().refine(Number.isFinite).nullable().optional(),
-  P: z.number().int().refine(Number.isFinite).nullable().optional(),
-  D: z.number().int().refine(Number.isFinite).nullable().optional(),
+  L: uint32Schema.nullable().optional(),
+  s: uint32Schema.nullable().optional(),
+  A: uint32Schema.nullable().optional(),
+  P: uint32Schema.nullable().optional(),
+  D: uint32Schema.nullable().optional(),
   c: z.union([objectIdSchema, z.literal(""), z.null()]).optional(),
   exData: z.record(z.string(), z.any()).nullable().optional(),
   f: z.union([z.array(finiteNumberSchema), finiteNumberSchema, z.null()]).optional(),
   i: z.union([z.boolean(), finiteNumberSchema, z.null()]).optional(),
   o: z.union([z.boolean(), finiteNumberSchema, z.null()]).optional(),
-  v: z.number().int().min(0).optional(),
-  baseV: z.number().int().min(0).optional(),
-  restore: z.boolean().optional(),
+  v: z.number().int().min(0).nullable().optional(),
+  baseV: z.number().int().min(0).nullable().optional(),
+  restore: z.boolean().nullable().optional(),
   w: finiteNumberSchema.nullable().optional(),
   h: finiteNumberSchema.nullable().optional(),
 }).passthrough();
@@ -74,7 +81,7 @@ export const quickAddNodeDtoSchema = z.union([
     parentLID: z.number().int().refine(Number.isFinite).optional(),
     tab: z.number().int().min(0).max(7).optional(),
     index: z.number().int().min(0).optional(),
-    s: z.number().int().refine(Number.isFinite).optional(),
+    s: uint32Schema.optional(),
     UI: objectIdSchema.optional(),
     userId: objectIdSchema.optional(),
   }).refine((data) => {

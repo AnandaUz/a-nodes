@@ -1,12 +1,26 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import mongoose from "mongoose";
 
 vi.hoisted(() => {
   process.env.JWT_SECRET = "test-jwt-secret-very-long-and-secure-12345";
   process.env.JWT_REFRESH_SECRET = "test-refresh-secret-very-long-and-secure-12345";
 });
 
+vi.mock("../../models/User", () => ({
+  User: {
+    findById: vi.fn(),
+    findByIdAndUpdate: vi.fn(),
+  },
+}));
+
+vi.mock("../../models/Node", () => ({
+  Node: vi.fn(),
+}));
+
+import { User } from "../../models/User";
 import { generateToken, verifyToken, generateRefreshToken, hashToken } from "../../utils/jwt";
 import { sseService } from "../../services/sse.service";
+import { logout, refresh } from "../auth.controller";
 
 describe("Модель сессий и авторизации (1.3)", () => {
   it("generateToken создает токен с временем жизни 1 час (3600с)", () => {
@@ -49,5 +63,100 @@ describe("Модель сессий и авторизации (1.3)", () => {
     const hash2 = hashToken(token);
     expect(hash1).toBe(hash2);
     expect(hash1).toHaveLength(64);
+  });
+
+  describe("logout и refresh (ротация и отзыв сессий)", () => {
+    beforeEach(() => {
+      vi.clearAllMocks();
+    });
+
+    it("logout с переданным refreshToken отзывает только текущую сессию без глобального tokensRevokedBefore", async () => {
+      const userId = new mongoose.Types.ObjectId().toString();
+      const accessToken = generateToken({ id: userId, googleId: "g-1" });
+      const refreshToken = generateRefreshToken({ id: userId, googleId: "g-1" });
+
+      vi.mocked(User.findByIdAndUpdate).mockResolvedValue({} as any);
+
+      const req: any = {
+        headers: { authorization: `Bearer ${accessToken}` },
+        body: { refreshToken },
+      };
+      const res: any = {
+        status: vi.fn().mockReturnThis(),
+        json: vi.fn(),
+      };
+
+      await logout(req, res);
+
+      expect(res.json).toHaveBeenCalledWith({ success: true });
+      const updateArg = vi.mocked(User.findByIdAndUpdate).mock.calls[0]?.[1] as any;
+      expect(updateArg.$pull).toEqual({
+        refreshSessions: { hash: hashToken(refreshToken) },
+      });
+      expect(updateArg.$set?.tokensRevokedBefore).toBeUndefined();
+    });
+
+    it("logout без refreshToken очищает все сессии и выставляет глобальный tokensRevokedBefore", async () => {
+      const userId = new mongoose.Types.ObjectId().toString();
+      const accessToken = generateToken({ id: userId, googleId: "g-1" });
+
+      vi.mocked(User.findByIdAndUpdate).mockResolvedValue({} as any);
+
+      const req: any = {
+        headers: { authorization: `Bearer ${accessToken}` },
+        body: {},
+      };
+      const res: any = {
+        status: vi.fn().mockReturnThis(),
+        json: vi.fn(),
+      };
+
+      await logout(req, res);
+
+      expect(res.json).toHaveBeenCalledWith({ success: true });
+      const updateArg = vi.mocked(User.findByIdAndUpdate).mock.calls[0]?.[1] as any;
+      expect(updateArg.$set?.refreshSessions).toEqual([]);
+      expect(updateArg.$set?.tokensRevokedBefore).toBeInstanceOf(Date);
+    });
+
+    it("refresh в 30-секундном grace-окне возвращает новый accessToken без устаревающего refreshToken", async () => {
+      const userId = new mongoose.Types.ObjectId().toString();
+      const oldRefresh = generateRefreshToken({ id: userId, googleId: "g-1" });
+      const oldHash = hashToken(oldRefresh);
+
+      const mockUser: any = {
+        _id: new mongoose.Types.ObjectId(userId),
+        googleId: "g-1",
+        email: "u@example.com",
+        name: "User",
+        refreshSessions: [
+          {
+            hash: "already-rotated-new-hash",
+            previousHash: oldHash,
+            previousHashExpiresAt: new Date(Date.now() + 20_000),
+            expiresAt: new Date(Date.now() + 60_000),
+            createdAt: new Date(),
+          },
+        ],
+        save: vi.fn(),
+      };
+
+      vi.mocked(User.findById).mockReturnValue({
+        select: vi.fn().mockResolvedValue(mockUser),
+      } as any);
+
+      const req: any = { body: { refreshToken: oldRefresh } };
+      const res: any = {
+        status: vi.fn().mockReturnThis(),
+        json: vi.fn(),
+      };
+
+      await refresh(req, res);
+
+      expect(mockUser.save).not.toHaveBeenCalled();
+      const responsePayload = res.json.mock.calls[0]?.[0];
+      expect(responsePayload.token).toBeTruthy();
+      expect(responsePayload.refreshToken).toBeUndefined();
+    });
   });
 });

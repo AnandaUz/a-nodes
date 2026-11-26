@@ -38,7 +38,9 @@ app.use(
       if (!origin || allowedOrigins.includes(origin)) {
         callback(null, true);
       } else {
-        callback(new Error("Not allowed by CORS"));
+        const corsErr = new Error("Not allowed by CORS") as Error & { status?: number };
+        corsErr.status = 403;
+        callback(corsErr);
       }
     },
     credentials: true,

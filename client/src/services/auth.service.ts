@@ -22,10 +22,12 @@ export interface AuthResponse {
 
 // --- токены ---
 
-export function saveTokens(token: string, refreshToken: string): void {
+export function saveTokens(token: string, refreshToken?: string): void {
   try {
     localStorage.setItem(STORAGE_KEYS.AUTH_TOKEN, token);
-    localStorage.setItem(STORAGE_KEYS.AUTH_REFRESH_TOKEN, refreshToken);
+    if (refreshToken) {
+      localStorage.setItem(STORAGE_KEYS.AUTH_REFRESH_TOKEN, refreshToken);
+    }
     localStorage.removeItem(LEGACY_STORAGE_KEYS.AUTH_TOKEN);
     localStorage.removeItem(LEGACY_STORAGE_KEYS.AUTH_REFRESH_TOKEN);
   } catch {}
@@ -117,7 +119,7 @@ export async function refreshAccessToken(): Promise<string | null> {
 
       const data = (await response.json()) as {
         token: string;
-        refreshToken: string;
+        refreshToken?: string;
       };
       saveTokens(data.token, data.refreshToken);
       return data.token;
@@ -136,12 +138,17 @@ export async function refreshAccessToken(): Promise<string | null> {
 
 export async function logout(): Promise<void> {
   const token = getToken();
+  const refreshToken = getRefreshToken();
 
   try {
     if (token) {
       await fetch(`${API_URL}/api/auth/logout`, {
         method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(refreshToken ? { refreshToken } : {}),
       }).catch(() => {});
     }
   } finally {

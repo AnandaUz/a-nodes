@@ -40,7 +40,9 @@ import {
   canUserAccessPage,
   getUserPageIds,
   bulkSaveNodes,
+  findQuickTargets,
 } from "../node.service";
+import { PUBLIC_READONLY_PAGE_IDS } from "../nodeAccess.service";
 
 describe("Проверка доступа к страницам и владения (Option 3)", () => {
   const userId = new mongoose.Types.ObjectId().toString();
@@ -122,6 +124,86 @@ describe("Проверка доступа к страницам и владен�
         { _id: new mongoose.Types.ObjectId(pageId) },
         { $set: { UI: new mongoose.Types.ObjectId(userId) } },
       );
+    });
+
+    it("не присваивает UI читающему пользователю для дочерней страницы внутри публичной readonly-страницы", async () => {
+      const publicPageId = [...PUBLIC_READONLY_PAGE_IDS][0]!;
+      const childPageWithoutUI = new mongoose.Types.ObjectId().toString();
+
+      vi.mocked(Node.findOne).mockImplementation((filter: any) => {
+        const idStr = String(filter?._id);
+        if (idStr === childPageWithoutUI) {
+          return createChainableQuery({
+            _id: new mongoose.Types.ObjectId(childPageWithoutUI),
+            pI: new mongoose.Types.ObjectId(publicPageId),
+            T: 4,
+          });
+        }
+        return createChainableQuery({
+          _id: new mongoose.Types.ObjectId(publicPageId),
+          UI: new mongoose.Types.ObjectId(otherUserId),
+          T: 4,
+        });
+      });
+
+      vi.mocked(User.findById).mockReturnValue({
+        select: vi.fn().mockReturnValue({
+          lean: vi.fn().mockResolvedValue(null),
+        }),
+      } as any);
+
+      const readAccess = await canUserAccessPage(childPageWithoutUI, userId, "read");
+      expect(readAccess).toBe(true);
+      expect(Node.updateOne).not.toHaveBeenCalled();
+
+      const writeAccess = await canUserAccessPage(childPageWithoutUI, userId, "write");
+      expect(writeAccess).toBe(false);
+      expect(Node.updateOne).not.toHaveBeenCalled();
+    });
+
+    it("защищён от бесконечной рекурсии при цикле pI между страницами без UI", async () => {
+      const cycleA = new mongoose.Types.ObjectId().toString();
+      const cycleB = new mongoose.Types.ObjectId().toString();
+
+      vi.mocked(Node.findOne).mockImplementation((filter: any) => {
+        const idStr = String(filter?._id);
+        if (idStr === cycleA) {
+          return createChainableQuery({
+            _id: new mongoose.Types.ObjectId(cycleA),
+            pI: new mongoose.Types.ObjectId(cycleB),
+            T: 4,
+          });
+        }
+        return createChainableQuery({
+          _id: new mongoose.Types.ObjectId(cycleB),
+          pI: new mongoose.Types.ObjectId(cycleA),
+          T: 4,
+        });
+      });
+
+      vi.mocked(User.findById).mockReturnValue({
+        select: vi.fn().mockReturnValue({
+          lean: vi.fn().mockResolvedValue(null),
+        }),
+      } as any);
+
+      const access = await canUserAccessPage(cycleA, userId, "read");
+      expect(access).toBe(false);
+      expect(Node.updateOne).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("findQuickTargets - изоляция multi-tenancy", () => {
+    it("возвращает пустой список без запроса ко всей БД, если не указаны pageId, userId и ADMIN_USER_ID", async () => {
+      const prevAdmin = process.env.ADMIN_USER_ID;
+      delete process.env.ADMIN_USER_ID;
+      try {
+        const targets = await findQuickTargets(">>");
+        expect(targets).toEqual([]);
+        expect(Node.find).not.toHaveBeenCalled();
+      } finally {
+        if (prevAdmin !== undefined) process.env.ADMIN_USER_ID = prevAdmin;
+      }
     });
   });
 

@@ -15,6 +15,7 @@ import { validateBody } from "../middleware/validate.middleware";
 import {
   saveNodesDtoSchema,
   quickAddNodeDtoSchema,
+  deleteNodesDtoSchema,
 } from "../schemas/dto.schemas";
 
 const router = Router();
@@ -38,7 +39,7 @@ router.get("/:nodeId/events", deskEventsController); // SSE поток собы�
 router.get("/:nodeId", getNodesByParentNodeId); // вложенный desk
 router.put("/saveNodes", validateBody(saveNodesDtoSchema), saveNodesController); // сохранить
 router.patch("/:id/toggle-ok", toggleOkController); // переключить ok
-router.delete("/", deleteNodeController); // пакетное удаление
+router.delete("/", validateBody(deleteNodesDtoSchema), deleteNodeController); // пакетное удаление
 router.delete("/:id", deleteNodeController); // удалить
 // router.put("/saveNode", saveNode); // сохранить
 

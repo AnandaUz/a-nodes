@@ -1,4 +1,4 @@
-import { getToken, getUser, logout } from "@/services/auth.service";
+import { getToken, getUser } from "@/services/auth.service";
 import "@components/c-user-menu/c-user-menu";
 import "@components/c-breadcrumbs";
 import "@components/c-main-menu";
@@ -95,11 +95,6 @@ export function renderHeader(): void {
       }
     </nav>
   `;
-  header.querySelector("#logout-btn")?.addEventListener("click", (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    logout();
-  });
   unsubHeaderSyncStatus?.();
   unsubHeaderSyncStatus = isAuth
     ? syncStatus.subscribe((status) => updateHeaderSyncBadge(header, status))

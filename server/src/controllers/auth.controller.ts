@@ -11,7 +11,6 @@ import {
 } from "../utils/jwt";
 import {
   invalidateUserTokenCache,
-  setUserTokenCache,
 } from "../middleware/auth.middleware";
 import { invalidateUserPagesCache } from "../services/node.service";
 
@@ -108,7 +107,7 @@ export const googleAuth = async (req: Request, res: Response) => {
     (user as any).refreshSessions = [...currentSessions, newSession].slice(-10);
     user.lastActiveAt = new Date();
     await user.save();
-    setUserTokenCache(user._id.toString(), 0);
+    invalidateUserTokenCache(user._id.toString());
 
     return res.json({
       token,
@@ -265,7 +264,6 @@ export const logout = async (req: Request, res: Response) => {
     if (incomingHash) {
       await User.findByIdAndUpdate(payload.id, {
         $pull: { refreshSessions: { hash: incomingHash } },
-        $set: { tokensRevokedBefore: new Date() },
       });
     } else {
       await User.findByIdAndUpdate(payload.id, {
@@ -340,7 +338,7 @@ export const refresh = async (req: Request, res: Response) => {
       ...(user.picture && { picture: user.picture }),
     });
 
-    let newRefreshToken = refreshToken;
+    let newRefreshToken: string | undefined;
 
     if (!isGraceMatch) {
       newRefreshToken = generateRefreshToken({
@@ -359,7 +357,7 @@ export const refresh = async (req: Request, res: Response) => {
 
     return res.json({
       token: newToken,
-      refreshToken: newRefreshToken,
+      ...(newRefreshToken ? { refreshToken: newRefreshToken } : {}),
     });
   } catch (error) {
     res.status(401).json({ error: "Ошибка обновления токена" });
