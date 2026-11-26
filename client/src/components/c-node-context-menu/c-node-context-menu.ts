@@ -2,20 +2,21 @@ import { CPopup } from "@/components/c-popup/c-popup";
 import "./c-node-context-menu.scss";
 import html from "./c-node-context-menu.html?raw";
 import type { LNode } from "@/features/nodes/LNode/LNode";
+import type { LNode_OutProxy } from "@/features/nodes/LNode/LNode_OutProxy";
 import Tools from "@/features/core/Tools";
+import { router } from "@/router";
+import api from "@/features/core/api";
 
 export class CNodeContextMenu extends CPopup {
   targetNode: LNode | null = null;
-  private copyIdBtn: HTMLElement | null = null;
 
   connectedCallback() {
     super.connectedCallback();
     this.classList.add("c-node-context-menu");
-    if (!this.copyIdBtn) {
+    if (!this.querySelector(".c-node-context-menu-list")) {
       this.innerHTML = html;
       this.listen(this, "pointerdown", (e) => e.stopPropagation());
-      this.copyIdBtn = this.querySelector(".action-copy-id");
-      this.copyIdBtn?.addEventListener("click", () => {
+      this.querySelector(".action-copy-id")?.addEventListener("click", () => {
         this.copyNodeId();
       });
     }
@@ -23,7 +24,62 @@ export class CNodeContextMenu extends CPopup {
 
   show(node: LNode, x: number, y: number) {
     this.targetNode = node;
+    this.renderMenuItems();
     this.open({ x, y });
+  }
+
+  private renderMenuItems() {
+    if (this.targetNode?.isLockedInOutFrame) {
+      const proxy = this.targetNode as LNode_OutProxy;
+      this.innerHTML = `
+        <div class="c-node-context-menu-list">
+          <div class="menu-item action-goto" role="button" tabindex="0">
+            <span class="menu-item-text">Перейти к оригиналу</span>
+          </div>
+          <div class="menu-item action-toggle-ok" role="button" tabindex="0">
+            <span class="menu-item-text">Отметить выполненным</span>
+          </div>
+          <div class="menu-item action-copy-text" role="button" tabindex="0">
+            <span class="menu-item-text">Скопировать текст</span>
+          </div>
+          <div class="menu-item action-copy-id" role="button" tabindex="0">
+            <span class="menu-item-text">id ноды</span>
+          </div>
+        </div>
+      `;
+      this.querySelector(".action-goto")?.addEventListener("click", () => {
+        if (proxy.targetPageId) {
+          const focusId = proxy.remoteNodeId || proxy._id;
+          router.navigate(`/desk/${proxy.targetPageId}?focusNode=${focusId}`);
+        }
+        this.close();
+      });
+      this.querySelector(".action-toggle-ok")?.addEventListener("click", async () => {
+        const targetId = proxy.remoteNodeId || proxy._id;
+        if (targetId) {
+          try {
+            await api.toggleNodeOk(targetId);
+          } catch (err) {
+            console.error(err);
+          }
+        }
+        this.close();
+      });
+      this.querySelector(".action-copy-text")?.addEventListener("click", async () => {
+        if (proxy.title && typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(proxy.title).catch(() => {});
+        }
+        this.close();
+      });
+      this.querySelector(".action-copy-id")?.addEventListener("click", () => {
+        this.copyNodeId();
+      });
+    } else {
+      this.innerHTML = html;
+      this.querySelector(".action-copy-id")?.addEventListener("click", () => {
+        this.copyNodeId();
+      });
+    }
   }
 
   private async copyNodeId() {

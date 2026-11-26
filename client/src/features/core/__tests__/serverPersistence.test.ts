@@ -103,7 +103,6 @@ describe("ServerPersistence", () => {
       nodes: new Set(),
       pageNode: null,
       applyDeltaSnapshot,
-      syncCurrentPageOutData: vi.fn(),
     } as any;
 
     sp = new ServerPersistence({ apiUrl: "/api/desks", deskId: "root" });

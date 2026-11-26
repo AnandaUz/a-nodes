@@ -2,6 +2,7 @@ import api from "@/features/core/api";
 import { core, EVENTS } from "./core";
 import Tools from "./Tools";
 import type { LNode } from "@/features/nodes/LNode/LNode";
+import { NODE_TYPES } from "@/features/nodes/node-registry";
 import { toDB, type INodeDB } from "@shared/types/INodeDB";
 import type { DeskSnapshot } from "./interfaces";
 import { areSnapshotsEqual } from "@/features/nodes/snapshotUtils";
@@ -299,9 +300,9 @@ export class ServerPersistence {
       this.pendingCreateCallbacks.set(node, onCreated);
     }
     void this.updateNode(node);
-    core.nodeManager?.syncCurrentPageOutData();
   }
   async updateNode(node: LNode): Promise<void> {
+    if (node.isLockedInOutFrame) return;
     if (node.inTrash) {
       this.deleteNode(node);
       return;
@@ -323,6 +324,7 @@ export class ServerPersistence {
     this.scheduleSave();
   }
   deleteNode(node: LNode): void {
+    if (node.isLockedInOutFrame) return;
     this.dirtyNodes.delete(node);
     this.pendingCreateCallbacks.delete(node);
     if (node._id) {
@@ -544,7 +546,12 @@ export class ServerPersistence {
               !n.isLockedInOutFrame &&
               !this.isPendingOrInFlightDelete(n._id),
           )
-          .map((n) => toDB(n));
+          .map((n) => {
+            const snap = toDB(n);
+            return n.type === NODE_TYPES.PAGE.id && n.out !== undefined
+              ? { ...snap, out: n.out }
+              : snap;
+          });
         const pageNode = core.nodeManager.pageNode ? toDB(core.nodeManager.pageNode) : null;
         const breadcrumbs = breadcrumbsService.getItems();
         void deskSnapshotStore.setSnapshot(this.opts.deskId, {

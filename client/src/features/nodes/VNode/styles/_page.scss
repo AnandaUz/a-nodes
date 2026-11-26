@@ -147,3 +147,64 @@
         }
     }
 }
+
+.el-out-checkbox {
+    width: 14px;
+    height: 14px;
+    min-width: 14px;
+    border: 1.5px solid #dba1e0;
+    border-radius: 3px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-right: 6px;
+    background: #fff;
+    vertical-align: middle;
+    transition: all 0.15s ease;
+
+    &:hover {
+        border-color: #8c5d94;
+        background: #faf0fc;
+    }
+}
+
+.is-done {
+    opacity: 0.55;
+    text-decoration: line-through;
+
+    .el-out-checkbox {
+        background: #8c5d94;
+        border-color: #8c5d94;
+
+        &::after {
+            content: "✓";
+            color: #fff;
+            font-size: 10px;
+            font-weight: bold;
+            line-height: 1;
+        }
+    }
+}
+
+.out-more-items {
+    cursor: pointer;
+    opacity: 0.85;
+    font-size: 11px;
+    font-style: italic;
+    color: #8c5d94;
+    padding: 2px 8px;
+
+    &:hover {
+        opacity: 1;
+        text-decoration: underline;
+    }
+}
+
+.out-ancestor-link {
+    cursor: pointer;
+    &:hover {
+        text-decoration: underline;
+        color: #8c5d94;
+    }
+}

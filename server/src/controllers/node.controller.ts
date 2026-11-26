@@ -12,6 +12,8 @@ import {
   findQuickTargets,
   getNodesAndPageByNodeId,
   isValidObjectId,
+  resolveParentDeskIds,
+  toggleNodeOk,
 } from "../services/node.service";
 import { sseService, type SSEClient } from "../services/sse.service";
 
@@ -139,6 +141,15 @@ export const saveNodesController = async (req: Request, res: Response) => {
       (!Array.isArray(saveResult) && saveResult.affectedPageIds) || [];
 
     const affectedDesks = new Set<string>(affectedPageIds);
+
+    for (const n of nodes) {
+      const pid = n.pI ?? n.pageId;
+      if (!pid || pid === "root") {
+        affectedDesks.add("root");
+        break;
+      }
+    }
+
     const validSavedIds = ids
       .filter((id): id is string => typeof id === "string" && isValidObjectId(id))
       .map((id) => new mongoose.Types.ObjectId(id));
@@ -154,6 +165,12 @@ export const saveNodesController = async (req: Request, res: Response) => {
       for (const cl of clones) {
         affectedDesks.add(cl.pI ? String(cl.pI) : "root");
       }
+    }
+
+    // Добавляем родительские дески затронутых страниц, чтобы паджНоты обновили свои OUT-превью
+    const parentDesks = await resolveParentDeskIds(Array.from(affectedDesks));
+    for (const pd of parentDesks) {
+      affectedDesks.add(pd);
     }
 
     for (const deskId of affectedDesks) {
@@ -211,6 +228,12 @@ export const deleteNodeController = async (req: Request, res: Response) => {
         }
       }
 
+      // Добавляем родительские дески затронутых страниц
+      const parentDesks = await resolveParentDeskIds(Array.from(affectedDesks));
+      for (const pd of parentDesks) {
+        affectedDesks.add(pd);
+      }
+
       const serverTime = new Date().toISOString();
       for (const deskId of affectedDesks) {
         const channelId =
@@ -241,14 +264,24 @@ export const deleteNodeController = async (req: Request, res: Response) => {
     const targetDesks = new Set<string>();
     const deskId = deletedNode.pI ? String(deletedNode.pI) : "root";
     targetDesks.add(deskId);
-    if (deletedNode.pI && mongoose.isValidObjectId(deletedNode.pI)) {
-      const parentPage = await Node.findOne({ _id: deletedNode.pI })
-        .select("pI")
-        .lean();
-      if (parentPage) {
-        targetDesks.add(parentPage.pI ? String(parentPage.pI) : "root");
-      }
+
+    // Клоны удалённой ноды
+    const clones = await Node.find({
+      c: new mongoose.Types.ObjectId(id),
+      inTrash: { $ne: true },
+    })
+      .select("pI")
+      .lean();
+    for (const cl of clones) {
+      targetDesks.add(cl.pI ? String(cl.pI) : "root");
     }
+
+    // Добавляем родительские дески
+    const parentDesks = await resolveParentDeskIds(Array.from(targetDesks));
+    for (const pd of parentDesks) {
+      targetDesks.add(pd);
+    }
+
     const nowIso = new Date().toISOString();
     for (const dId of targetDesks) {
       const channelId = dId === "root" && userId ? `root:${userId}` : dId;
@@ -389,19 +422,30 @@ export const quickAddNodeController = async (req: Request, res: Response) => {
     });
 
     const targetDesk = node.pageId || "root";
-    const channelId =
-      targetDesk === "root" && customUserId
-        ? `root:${customUserId}`
-        : targetDesk;
-    sseService.broadcastToDesk(channelId, {
-      type: "nodes_updated",
-      serverTime: new Date().toISOString(),
-    });
-    if (targetDesk === "root") {
-      sseService.broadcastToDesk("root", {
+    const affectedDesks = new Set<string>([targetDesk]);
+    if (node.pageId && isValidObjectId(node.pageId)) {
+      const parentDesks = await resolveParentDeskIds([node.pageId]);
+      for (const pd of parentDesks) {
+        affectedDesks.add(pd);
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    for (const dId of affectedDesks) {
+      const channelId =
+        dId === "root" && customUserId
+          ? `root:${customUserId}`
+          : dId;
+      sseService.broadcastToDesk(channelId, {
         type: "nodes_updated",
-        serverTime: new Date().toISOString(),
+        serverTime: nowIso,
       });
+      if (dId === "root") {
+        sseService.broadcastToDesk("root", {
+          type: "nodes_updated",
+          serverTime: nowIso,
+        });
+      }
     }
 
     res.status(201).json({
@@ -413,6 +457,59 @@ export const quickAddNodeController = async (req: Request, res: Response) => {
     res
       .status(500)
       .json({ message: "Ошибка быстрого добавления ноды" });
+  }
+};
+
+export const toggleOkController = async (req: Request, res: Response) => {
+  try {
+    const id = req.params["id"] as string;
+    const userId = (req as AuthRequest).user?.id;
+    const senderId = (req.headers["x-client-id"] as string) || undefined;
+
+    const result = await toggleNodeOk(id, userId);
+
+    const targetDesks = new Set<string>();
+    const deskId = result.node.pI ? String(result.node.pI) : "root";
+    targetDesks.add(deskId);
+
+    // Клоны ноды
+    const clones = await Node.find({
+      c: new mongoose.Types.ObjectId(id),
+      inTrash: { $ne: true },
+    })
+      .select("pI")
+      .lean();
+    for (const cl of clones) {
+      targetDesks.add(cl.pI ? String(cl.pI) : "root");
+    }
+
+    // Родительские дески
+    const parentDesks = await resolveParentDeskIds(Array.from(targetDesks));
+    for (const pd of parentDesks) {
+      targetDesks.add(pd);
+    }
+
+    const nowIso = new Date().toISOString();
+    for (const dId of targetDesks) {
+      const channelId = dId === "root" && userId ? `root:${userId}` : dId;
+      sseService.broadcastToDesk(
+        channelId,
+        {
+          type: "nodes_updated",
+          senderId,
+          serverTime: nowIso,
+        },
+        senderId,
+      );
+    }
+
+    res.json({ success: true, id, ok: result.ok });
+  } catch (err: any) {
+    const status = err.status || 500;
+    if (status >= 500) {
+      console.error("[toggleOk Error]:", err);
+    }
+    res.status(status).json({ message: err.message || "Ошибка переключения статуса ноды" });
   }
 };
 

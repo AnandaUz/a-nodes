@@ -64,7 +64,10 @@ export class PageOutSection {
     if (this.framesListEl) {
       this.framesListEl.innerHTML = "";
       if (outFrames.length > 1) {
-        const selectedLID = pageNode.selectedOutLID || 0;
+        const isValidSelected =
+          (pageNode.selectedOutLID || 0) > 0 &&
+          outFrames.some((f) => f.lID === pageNode.selectedOutLID);
+        const selectedLID = isValidSelected ? pageNode.selectedOutLID : 0;
 
         const allBtn = document.createElement("div");
         allBtn.className = `btn${selectedLID === 0 ? " active" : ""}`;

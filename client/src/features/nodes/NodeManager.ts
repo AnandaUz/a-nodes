@@ -26,7 +26,6 @@ import {
   removeAllClones,
   hardDeleteNode,
 } from "./nodeTrashManager";
-import { syncCurrentPageOutData } from "./nodeOutSync";
 import {
   calculateMaxLID,
   reassignNodeLID,
@@ -145,35 +144,6 @@ export class NodeManager {
       core.store.on(EVENTS.node.updated, (node) => {
         if (!node) return;
         this.scheduleNodeUpdate(node);
-        if (node.isLockedInOutFrame && !node.isOutGroupHeader) {
-          const mainPage = node.list.mainParent as LNode_Page | null;
-          if (
-            mainPage &&
-            mainPage.type === NODE_TYPES.PAGE.id &&
-            Array.isArray(mainPage.out)
-          ) {
-            let changed = false;
-            for (const grp of mainPage.out) {
-              if (node.outFrameLID && grp.lID !== node.outFrameLID) continue;
-              for (const it of grp.items || []) {
-                if (
-                  (node._id && it._id === node._id) ||
-                  (!node._id && it.lID === node.lID)
-                ) {
-                  if (it.t !== (node.title || "")) {
-                    it.t = node.title || "";
-                    changed = true;
-                  }
-                }
-              }
-            }
-            if (changed) {
-              mainPage.save();
-            }
-          }
-        } else if (this.pageNode && node !== this.pageNode) {
-          this.syncCurrentPageOutData();
-        }
       }),
       core.store.on(EVENTS.NodeManager.reInitAlnodes, () => {
         this.rebuildSpatialIndex();
@@ -196,11 +166,6 @@ export class NodeManager {
     nodesToUpdate.forEach((node) => {
       this.spatialIndex.update(node);
     });
-    this.syncCurrentPageOutData();
-  }
-
-  syncCurrentPageOutData(): void {
-    syncCurrentPageOutData(this);
   }
 
   loadSnapshot(snapshot: DeskSnapshot): void {

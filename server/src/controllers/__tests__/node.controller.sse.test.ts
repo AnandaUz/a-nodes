@@ -1,0 +1,255 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import mongoose from "mongoose";
+import { sseService } from "../../services/sse.service";
+
+const createChainableQuery = (resolvedValue: any) => {
+  const query: any = {
+    select: vi.fn().mockReturnThis(),
+    sort: vi.fn().mockReturnThis(),
+    lean: vi.fn().mockResolvedValue(resolvedValue),
+  };
+  return query;
+};
+
+vi.mock("../../models/Node", () => {
+  const MockNode: any = vi.fn().mockImplementation(function (this: any, data: any) {
+    Object.assign(this, data);
+    this.save = vi.fn().mockResolvedValue(this);
+  });
+  MockNode.find = vi.fn();
+  MockNode.findById = vi.fn();
+  MockNode.findOne = vi.fn();
+  MockNode.distinct = vi.fn().mockResolvedValue([]);
+  MockNode.findOneAndUpdate = vi.fn();
+  MockNode.updateOne = vi.fn().mockResolvedValue({ acknowledged: true, modifiedCount: 1 });
+  MockNode.updateMany = vi.fn().mockResolvedValue({ acknowledged: true, modifiedCount: 1 });
+  MockNode.bulkWrite = vi.fn().mockResolvedValue({ upsertedIds: {} });
+  return {
+    Node: MockNode,
+  };
+});
+
+vi.mock("../../services/nodeAccess.service", async (importOriginal) => {
+  const actual: any = await importOriginal();
+  return {
+    ...actual,
+    canUserAccessPage: vi.fn().mockResolvedValue(true),
+    getUserOwnedPageIds: vi.fn().mockResolvedValue(new Set()),
+  };
+});
+
+import { Node } from "../../models/Node";
+import { getUserOwnedPageIds } from "../../services/nodeAccess.service";
+import {
+  saveNodesController,
+  deleteNodeController,
+  quickAddNodeController,
+  toggleOkController,
+} from "../node.controller";
+
+describe("node.controller: SSE-рассылка на родительские дески при мутациях", () => {
+  let broadcastSpy: any;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    broadcastSpy = vi.spyOn(sseService, "broadcastToDesk").mockImplementation(() => {});
+  });
+
+  it("saveNodesController рассылает nodes_updated на деск страницы и на родительский деск", async () => {
+    const parentDeskId = new mongoose.Types.ObjectId().toString();
+    const childPageId = new mongoose.Types.ObjectId().toString();
+    const nodeId = new mongoose.Types.ObjectId().toString();
+    const userId = new mongoose.Types.ObjectId().toString();
+
+    const getUserOwnedPageIdsMock = vi.mocked(getUserOwnedPageIds);
+    getUserOwnedPageIdsMock.mockResolvedValue(new Set([childPageId]));
+
+    (Node.find as any).mockImplementation((filter: any) => {
+      // Поиск существующих документов перед bulkSave
+      if (filter._id && filter._id.$in && !filter._id.$in.some) {
+        return createChainableQuery([]);
+      }
+      // resolveParentDeskIds: поиск страницы childPageId
+      return createChainableQuery([
+        {
+          _id: new mongoose.Types.ObjectId(childPageId),
+          pI: new mongoose.Types.ObjectId(parentDeskId),
+        },
+      ]);
+    });
+
+    const req: any = {
+      body: {
+        nodes: [
+          {
+            _id: nodeId,
+            pI: childPageId,
+            t: "Задача внутри дочерней страницы",
+          },
+        ],
+      },
+      user: { id: userId },
+      headers: { "x-client-id": "client-1" },
+    };
+
+    const res: any = {
+      json: vi.fn(),
+      status: vi.fn().mockReturnThis(),
+    };
+
+    await saveNodesController(req, res);
+
+    expect(res.json).toHaveBeenCalled();
+    const broadcastChannels = broadcastSpy.mock.calls.map((c: any[]) => c[0]);
+    // Должен оповестить и дочерний деск childPageId, и родительский деск parentDeskId
+    expect(broadcastChannels).toContain(childPageId);
+    expect(broadcastChannels).toContain(parentDeskId);
+  });
+
+  it("deleteNodeController рассылает nodes_updated на целевой и родительский дески", async () => {
+    const parentDeskId = new mongoose.Types.ObjectId().toString();
+    const childPageId = new mongoose.Types.ObjectId().toString();
+    const deletedId = new mongoose.Types.ObjectId().toString();
+    const userId = new mongoose.Types.ObjectId().toString();
+
+    (Node.findById as any).mockReturnValue(
+      createChainableQuery({
+        _id: new mongoose.Types.ObjectId(deletedId),
+        pI: new mongoose.Types.ObjectId(childPageId),
+        UI: new mongoose.Types.ObjectId(userId),
+        T: 1,
+      }),
+    );
+
+    (Node.findOneAndUpdate as any).mockReturnValue({
+      lean: vi.fn().mockResolvedValue({
+        _id: new mongoose.Types.ObjectId(deletedId),
+        pI: new mongoose.Types.ObjectId(childPageId),
+        T: 1,
+      }),
+    });
+
+    (Node.find as any).mockImplementation(() => {
+      return createChainableQuery([
+        {
+          _id: new mongoose.Types.ObjectId(childPageId),
+          pI: new mongoose.Types.ObjectId(parentDeskId),
+        },
+      ]);
+    });
+
+    const req: any = {
+      params: { id: deletedId },
+      user: { id: userId },
+      headers: { "x-client-id": "client-2" },
+    };
+
+    const res: any = {
+      json: vi.fn(),
+      status: vi.fn().mockReturnThis(),
+    };
+
+    await deleteNodeController(req, res);
+
+    expect(res.json).toHaveBeenCalled();
+    const broadcastChannels = broadcastSpy.mock.calls.map((c: any[]) => c[0]);
+    expect(broadcastChannels).toContain(childPageId);
+    expect(broadcastChannels).toContain(parentDeskId);
+  });
+
+  it("quickAddNodeController рассылает nodes_updated на целевой и родительский дески", async () => {
+    process.env["API_SECRET_KEY"] = "test-secret";
+    const parentDeskId = new mongoose.Types.ObjectId().toString();
+    const childPageId = new mongoose.Types.ObjectId().toString();
+    const userId = new mongoose.Types.ObjectId().toString();
+
+    (Node.find as any).mockImplementation((filter: any) => {
+      // resolveParentDeskIds
+      if (filter._id && filter._id.$in) {
+        return createChainableQuery([
+          {
+            _id: new mongoose.Types.ObjectId(childPageId),
+            pI: new mongoose.Types.ObjectId(parentDeskId),
+          },
+        ]);
+      }
+      return createChainableQuery([]);
+    });
+
+    const req: any = {
+      body: {
+        text: "Быстрая задача",
+        pI: childPageId,
+      },
+      headers: {
+        "x-api-key": "test-secret",
+        "x-user-id": userId,
+      },
+    };
+
+    const res: any = {
+      json: vi.fn(),
+      status: vi.fn().mockReturnThis(),
+    };
+
+    await quickAddNodeController(req, res);
+
+    expect(res.status).toHaveBeenCalledWith(201);
+    const broadcastChannels = broadcastSpy.mock.calls.map((c: any[]) => c[0]);
+    expect(broadcastChannels).toContain(childPageId);
+    expect(broadcastChannels).toContain(parentDeskId);
+  });
+
+  it("toggleOkController проверяет права, переключает ok и рассылает nodes_updated на целевой и родительский дески", async () => {
+    const parentDeskId = new mongoose.Types.ObjectId().toString();
+    const childPageId = new mongoose.Types.ObjectId().toString();
+    const targetNodeId = new mongoose.Types.ObjectId().toString();
+    const userId = new mongoose.Types.ObjectId().toString();
+
+    const getUserOwnedPageIdsMock = vi.mocked(getUserOwnedPageIds);
+    getUserOwnedPageIdsMock.mockResolvedValue(new Set([childPageId]));
+
+    (Node.findById as any).mockReturnValue(
+      createChainableQuery({
+        _id: new mongoose.Types.ObjectId(targetNodeId),
+        pI: new mongoose.Types.ObjectId(childPageId),
+        UI: new mongoose.Types.ObjectId(userId),
+        ok: false,
+        T: 1,
+      }),
+    );
+
+    (Node.find as any).mockImplementation((filter: any) => {
+      // resolveParentDeskIds
+      if (filter._id && filter._id.$in) {
+        return createChainableQuery([
+          {
+            _id: new mongoose.Types.ObjectId(childPageId),
+            pI: new mongoose.Types.ObjectId(parentDeskId),
+          },
+        ]);
+      }
+      return createChainableQuery([]);
+    });
+
+    const req: any = {
+      params: { id: targetNodeId },
+      user: { id: userId },
+      headers: { "x-client-id": "client-toggle" },
+    };
+
+    const res: any = {
+      json: vi.fn(),
+      status: vi.fn().mockReturnThis(),
+    };
+
+    await toggleOkController(req, res);
+
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({ success: true, id: targetNodeId, ok: true }),
+    );
+    const broadcastChannels = broadcastSpy.mock.calls.map((c: any[]) => c[0]);
+    expect(broadcastChannels).toContain(childPageId);
+    expect(broadcastChannels).toContain(parentDeskId);
+  });
+});

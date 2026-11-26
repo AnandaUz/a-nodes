@@ -1,10 +1,38 @@
 import { VPage } from "@/features/nodes/VNode/VPage";
 import { LNode_TextEdit } from "@/features/nodes/LNode/LNode_TextEdit";
+import { LNode_OutProxy } from "@/features/nodes/LNode/LNode_OutProxy";
 import { core } from "@/features/core/core";
 import { NODE_TYPES } from "@/features/nodes/node-registry";
-import { fromDB } from "@shared/types/INodeDB";
+import { blockS, blockD } from "@shared/types/INodeDB";
 import type { LNode } from "@/features/nodes/LNode/LNode";
 import { applyTreeVisibility } from "@/features/nodes/nodeTreeUtils";
+import Tools from "@/features/core/Tools";
+import { router } from "@/router";
+
+function selectItemsWithTreeIntegrity(
+  rawItems: any[],
+  frameLID: number,
+  limit: number,
+): any[] {
+  if (limit <= 0) return [];
+  if (rawItems.length <= limit) return rawItems;
+
+  const includedLIDs = new Set<number>();
+  const selected: any[] = [];
+
+  for (const it of rawItems) {
+    if (selected.length >= limit) break;
+    const isRoot = !it.parentLID || it.parentLID === frameLID;
+    if (isRoot) {
+      selected.push(it);
+      if (it.lID) includedLIDs.add(it.lID);
+    } else if (it.parentLID && includedLIDs.has(it.parentLID)) {
+      selected.push(it);
+      if (it.lID) includedLIDs.add(it.lID);
+    }
+  }
+  return selected;
+}
 
 export class LNode_Page extends LNode_TextEdit {
   override selectedOutLID: number = 0;
@@ -81,30 +109,27 @@ export class LNode_Page extends LNode_TextEdit {
 
     for (const frameData of activeFrames) {
       const rawItems = Array.isArray(frameData.items) ? frameData.items : [];
-      const items = rawItems.slice(0, Math.max(0, limit));
+      const items = selectItemsWithTreeIntegrity(rawItems, frameData.lID, limit);
       if (items.length === 0) continue;
 
       if (activeFrames.length > 1 && items.length > 0) {
         const hdrKey = `hdr_${frameData.lID}`;
         usedKeys.add(hdrKey);
 
-        let hdrNode = this.renderedOutNodes.get(hdrKey);
+        let hdrNode = this.renderedOutNodes.get(hdrKey) as LNode_OutProxy | undefined;
         if (!hdrNode) {
-          hdrNode = core.nodeManager.addNode(NODE_TYPES.TEXT_EDIT.id);
-          if (hdrNode) {
-            hdrNode._id = "";
-            hdrNode.isOutGroupHeader = true;
-            hdrNode.isLockedInOutFrame = true;
-            hdrNode.outFrameLID = frameData.lID;
-            core.nodeRenderer.createVNode(hdrNode);
-            this.renderedOutNodes.set(hdrKey, hdrNode);
-          }
+          hdrNode = new LNode_OutProxy();
+          hdrNode._id = "";
+          hdrNode.isOutGroupHeader = true;
+          hdrNode.outFrameLID = frameData.lID;
+          core.nodeManager.registerVirtualNode(hdrNode);
+          core.nodeRenderer.createVNode(hdrNode);
+          this.renderedOutNodes.set(hdrKey, hdrNode);
         }
 
         if (hdrNode) {
           hdrNode.title = frameData.t || (frameData as any).title || "Исходящие";
           hdrNode.isOutGroupHeader = true;
-          hdrNode.isLockedInOutFrame = true;
           hdrNode.outFrameLID = frameData.lID;
           hdrNode.list._parentNode = this;
           hdrNode.list.parentLID = this.lID;
@@ -121,12 +146,13 @@ export class LNode_Page extends LNode_TextEdit {
       for (const item of items) {
         const itemKey = `item_${frameData.lID}_${item._id || item.lID}`;
         usedKeys.add(itemKey);
-        const targetType = item.c
-          ? NODE_TYPES.TEXT_EDIT_CLONE.id
-          : NODE_TYPES.TEXT_EDIT.id;
+        const isClone = Boolean(item.c);
 
-        let childNode = this.renderedOutNodes.get(itemKey);
-        if (childNode && childNode.type !== targetType) {
+        let childNode = this.renderedOutNodes.get(itemKey) as LNode_OutProxy | undefined;
+        const isExisting = Boolean(childNode);
+        const prevIsListOpen = childNode ? childNode.list.isListOpen : undefined;
+        const prevIsHiddenOpen = childNode ? childNode.list.isHiddenOpen : undefined;
+        if (childNode && Boolean(childNode.cloneSourceId) !== isClone) {
           childNode.vNode?.remove();
           core.nodeManager.unregisterVirtualNode(childNode);
           this.renderedOutNodes.delete(itemKey);
@@ -134,41 +160,44 @@ export class LNode_Page extends LNode_TextEdit {
         }
 
         if (!childNode) {
-          childNode = core.nodeManager.addNode(targetType);
-          if (childNode) {
-            core.nodeManager.registerVirtualNode(childNode);
-            core.nodeRenderer.createVNode(childNode);
-            this.renderedOutNodes.set(itemKey, childNode);
+          childNode = new LNode_OutProxy();
+          childNode._id = item._id ? String(item._id) : "";
+          childNode.targetPageId = this._id;
+          childNode.remoteNodeId = item._id ? String(item._id) : undefined;
+          childNode.cloneSourceId = item.c;
+          if (isClone) {
+            childNode.type = NODE_TYPES.TEXT_EDIT_CLONE.id;
           }
+          core.nodeManager.registerVirtualNode(childNode);
+          core.nodeRenderer.createVNode(childNode);
+          this.renderedOutNodes.set(itemKey, childNode);
         }
 
-        if (!childNode) continue;
-
-        fromDB(
-          {
-            _id: item._id,
-            pI: this._id,
-            T: targetType,
-            t: item.t ?? (item as any).title,
-            c: item.c,
-            s: item.s,
-            D: item.D,
-          },
-          childNode,
-        );
-
-        if (targetType === NODE_TYPES.TEXT_EDIT_CLONE.id && item.c && !childNode.title) {
-          const srcNode = core.nodeManager.getNodeById(item.c);
-          if (srcNode?.title) {
-            childNode.title = srcNode.title;
-          }
-        }
-
-        childNode.isLockedInOutFrame = true;
-        childNode.outFrameLID = frameData.lID;
-        childNode.outFrameTitle = item.outNodeTitle ?? frameData.t;
+        childNode.title = item.t ?? (item as any).title ?? "";
         childNode.outAncestors = item.ancestors;
+        childNode.outFrameTitle = item.outNodeTitle ?? frameData.t;
         childNode.outOrigParentLID = item.parentLID || frameData.lID;
+        childNode.outFrameLID = frameData.lID;
+        if (childNode.cloneSourceId || childNode.remoteNodeId) {
+          const srcId = childNode.cloneSourceId || childNode.remoteNodeId;
+          if (srcId) {
+            childNode.clones.sourceNodeId = srcId;
+          }
+        }
+        if (item.s !== undefined && item.s !== null) {
+          blockS.unpack(childNode, item.s);
+          if (isExisting) {
+            if (prevIsListOpen !== undefined) {
+              childNode.list.isListOpen = prevIsListOpen;
+            }
+            if (prevIsHiddenOpen !== undefined) {
+              childNode.list.isHiddenOpen = prevIsHiddenOpen;
+            }
+          }
+        }
+        if (item.D !== undefined && item.D !== null) {
+          blockD.unpack(childNode, item.D);
+        }
         childNode.list.children?.clear();
 
         const parentInGroup =
@@ -198,7 +227,45 @@ export class LNode_Page extends LNode_TextEdit {
         }
 
         childNode.vNode?.render();
+        childNode.ensureCheckbox();
         childNode.repeatMode.refreshIndicator();
+      }
+
+      const totalItems = frameData.totalItems ?? rawItems.length;
+      const hiddenCount = Math.max(0, totalItems - items.length);
+
+      if (hiddenCount > 0) {
+        const moreKey = `more_${frameData.lID}`;
+        usedKeys.add(moreKey);
+        let moreNode = this.renderedOutNodes.get(moreKey) as LNode_OutProxy | undefined;
+        if (!moreNode) {
+          moreNode = new LNode_OutProxy();
+          moreNode._id = "";
+          moreNode.isOutGroupHeader = true;
+          moreNode.outFrameLID = frameData.lID;
+          core.nodeManager.registerVirtualNode(moreNode);
+          core.nodeRenderer.createVNode(moreNode);
+          this.renderedOutNodes.set(moreKey, moreNode);
+        }
+        if (moreNode) {
+          moreNode.title = `Ещё ${hiddenCount}…`;
+          moreNode.isOutGroupHeader = true;
+          moreNode.outFrameLID = frameData.lID;
+          moreNode.list._parentNode = this;
+          moreNode.list.parentLID = this.lID;
+          moreNode.list._tab = 0;
+          moreNode.list.index = rootIndex++;
+          moreNode.list.children?.clear();
+          this.list.children.add(moreNode);
+          moreNode.vNode?.render();
+          if (moreNode.vNode?.body) {
+            moreNode.vNode.body.classList.add("out-more-items");
+            moreNode.vNode.body.onclick = (e: MouseEvent) => {
+              Tools.stopEvent(e);
+              router.navigate(`/desk/${this._id}?frameLID=${frameData.lID}`);
+            };
+          }
+        }
       }
     }
 

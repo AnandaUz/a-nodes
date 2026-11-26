@@ -7,7 +7,12 @@ import {
   getUserOwnedPageIds,
   canUserAccessPage,
 } from "./nodeAccess.service";
-import { syncPageOutSnapshot } from "./nodeOutSnapshot.service";
+import {
+  syncPageOutSnapshot,
+  invalidatePageOutCache,
+  touchPagesForOutDelta,
+  buildPagesOutProjections,
+} from "./nodeOutProjection.service";
 import { getNodesAndPageByNodeId } from "./nodeRead.service";
 import {
   findQuickTargets,
@@ -18,6 +23,9 @@ import {
 
 export {
   syncPageOutSnapshot,
+  invalidatePageOutCache,
+  touchPagesForOutDelta,
+  buildPagesOutProjections,
   isValidObjectId,
   invalidateUserPagesCache,
   getUserPageIds,
@@ -43,7 +51,6 @@ const ALLOWED_NODE_FIELDS = new Set([
   "s",
   "A",
   "P",
-  "out",
   "c",
   "exData",
   "f",
@@ -249,10 +256,6 @@ export async function bulkSaveNodes(nodes: any[], userId?: string) {
     .filter((id): id is string => typeof id === "string" && isValidObjectId(id))
     .map((id) => new mongoose.Types.ObjectId(id));
 
-  if (allSavedIds.length > 0) {
-    await Node.updateMany({ c: { $in: allSavedIds } }, { $set: { lU: now } });
-  }
-
   // Автоматическая синхронизация слепка `out` для страниц, внутри которых изменились ноды
   const affectedPageIds = new Set<string>();
   for (const idx of validNodeIndexes) {
@@ -267,8 +270,25 @@ export async function bulkSaveNodes(nodes: any[], userId?: string) {
       affectedPageIds.add(String(existingDoc.pI));
     }
   }
-  for (const pId of affectedPageIds) {
-    await syncPageOutSnapshot(pId);
+
+  if (allSavedIds.length > 0) {
+    await Node.updateMany({ c: { $in: allSavedIds } }, { $set: { lU: now } });
+
+    // Каскад для оригиналов клонов: находим страницы, где лежат их клоны
+    const clonePageObjIds = await Node.distinct("pI", {
+      c: { $in: allSavedIds },
+      inTrash: { $ne: true },
+    });
+
+    for (const cPid of clonePageObjIds) {
+      if (cPid && isValidObjectId(String(cPid))) {
+        affectedPageIds.add(String(cPid));
+      }
+    }
+  }
+
+  if (affectedPageIds.size > 0) {
+    await touchPagesForOutDelta(Array.from(affectedPageIds), now);
   }
 
   return { ids, serverTime: now, affectedPageIds: Array.from(affectedPageIds) };
@@ -300,9 +320,28 @@ export async function deleteNodeById(id: string, userId?: string) {
   if (deleted?.T === 4) {
     invalidateUserPagesCache(userId);
   }
+
+  const affectedPages = new Set<string>();
   if (deleted?.pI && isValidObjectId(String(deleted.pI))) {
-    await syncPageOutSnapshot(String(deleted.pI));
+    affectedPages.add(String(deleted.pI));
   }
+
+  // Каскад для клонов удалённой ноды
+  const clonePageIds = await Node.distinct("pI", {
+    c: new mongoose.Types.ObjectId(id),
+    inTrash: { $ne: true },
+  });
+
+  for (const cPid of clonePageIds) {
+    if (cPid && isValidObjectId(String(cPid))) {
+      affectedPages.add(String(cPid));
+    }
+  }
+
+  if (affectedPages.size > 0) {
+    await touchPagesForOutDelta(Array.from(affectedPages), now);
+  }
+
   return deleted;
 }
 
@@ -358,12 +397,125 @@ export async function deleteNodesByIds(ids: string[], userId?: string) {
   if (hasDeletedPage) {
     invalidateUserPagesCache(userId);
   }
-  for (const pid of affectedPages) {
-    await syncPageOutSnapshot(pid);
+
+  // Каскад для клонов удалённых нод
+  const clonePageIds = await Node.distinct("pI", {
+    c: { $in: allowedIds },
+    inTrash: { $ne: true },
+  });
+
+  for (const cPid of clonePageIds) {
+    if (cPid && isValidObjectId(String(cPid))) {
+      affectedPages.add(String(cPid));
+    }
   }
+
+  if (affectedPages.size > 0) {
+    await touchPagesForOutDelta(Array.from(affectedPages), now);
+  }
+
   return {
     deletedCount: res.modifiedCount,
     allowedIds: allowedIds.map((id) => id.toString()),
+    affectedPageIds: Array.from(affectedPages),
+  };
+}
+
+/**
+ * Находит ID десков, на которых расположены отображения страниц pageIds
+ * (их pI, либо "root", если страница на корневом деске).
+ */
+export async function resolveParentDeskIds(
+  pageIds: (string | mongoose.Types.ObjectId)[],
+): Promise<string[]> {
+  const validObjIds = pageIds
+    .map((id) => String(id))
+    .filter((id) => isValidObjectId(id))
+    .map((id) => new mongoose.Types.ObjectId(id));
+
+  if (validObjIds.length === 0) return [];
+
+  const pages = await Node.find({ _id: { $in: validObjIds } })
+    .select("pI")
+    .lean();
+
+  const parentDeskIds = new Set<string>();
+  for (const p of pages) {
+    parentDeskIds.add(p.pI ? String(p.pI) : "root");
+  }
+  return Array.from(parentDeskIds);
+}
+
+/**
+ * Переключает статус ok ноды (выполнено / не выполнено) с проверкой прав,
+ * инвалидацией кэша OUT-проекции и touchPagesForOutDelta.
+ */
+export async function toggleNodeOk(
+  nodeId: string,
+  userId?: string,
+): Promise<{ node: any; ok: boolean; affectedPageIds: string[] }> {
+  if (!userId || !isValidObjectId(userId) || !isValidObjectId(nodeId)) {
+    const err: any = new Error("Невалидный запрос или нет авторизации");
+    err.status = 401;
+    throw err;
+  }
+
+  const existing = await Node.findById(nodeId).select("_id pI UI ok T").lean();
+  if (!existing) {
+    const err: any = new Error("Нода не найдена");
+    err.status = 404;
+    throw err;
+  }
+
+  const ownedPages = await getUserOwnedPageIds(userId);
+  let isOwned = existing.pI
+    ? ownedPages.has(String(existing.pI))
+    : (existing.UI && String(existing.UI) === userId) ||
+      ownedPages.has(String(existing._id));
+
+  if (!isOwned && existing.pI && isValidObjectId(String(existing.pI))) {
+    isOwned = await canUserAccessPage(String(existing.pI), userId, "write");
+    if (isOwned) ownedPages.add(String(existing.pI));
+  }
+
+  if (!isOwned) {
+    const err: any = new Error("Нет прав на редактирование ноды");
+    err.status = 403;
+    throw err;
+  }
+
+  const nextOk = !existing.ok;
+  const now = new Date();
+
+  await Node.updateOne(
+    { _id: new mongoose.Types.ObjectId(nodeId) },
+    { $set: { ok: nextOk, lU: now } },
+  );
+
+  const affectedPages = new Set<string>();
+  if (existing.pI && isValidObjectId(String(existing.pI))) {
+    affectedPages.add(String(existing.pI));
+  }
+
+  // Каскад для клонов ноды:
+  const clonePageIds = await Node.distinct("pI", {
+    c: new mongoose.Types.ObjectId(nodeId),
+    inTrash: { $ne: true },
+  });
+
+  for (const cPid of clonePageIds) {
+    if (cPid && isValidObjectId(String(cPid))) {
+      affectedPages.add(String(cPid));
+    }
+  }
+
+  if (affectedPages.size > 0) {
+    await touchPagesForOutDelta(Array.from(affectedPages), now);
+  }
+
+  return {
+    node: existing,
+    ok: nextOk,
     affectedPageIds: Array.from(affectedPages),
   };
 }
@@ -415,4 +567,15 @@ export async function migratePagesUI(): Promise<{ updatedPagesCount: number; cle
     updatedPagesCount,
     cleanedNodesCount: cleanRes.modifiedCount ?? 0,
   };
+}
+
+/**
+ * Одноразовая очистка устаревшего поля `out` в существующих документах Node.
+ */
+export async function cleanupLegacyOutField(): Promise<{ cleanedCount: number }> {
+  const res = await Node.collection.updateMany(
+    { out: { $exists: true } },
+    { $unset: { out: "" } },
+  );
+  return { cleanedCount: res.modifiedCount ?? 0 };
 }

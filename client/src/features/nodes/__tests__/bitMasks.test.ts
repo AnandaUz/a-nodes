@@ -10,6 +10,9 @@ import {
   toDB,
   fromDB,
   S_BITMASKS,
+  P_BITMASKS,
+  packP,
+  unpackP,
 } from "@shared/types/INodeDB";
 import { LNode_TextEdit } from "../LNode/LNode_TextEdit";
 import { LNode_TEClone } from "../LNode/LNode_TEClone";
@@ -194,6 +197,56 @@ describe("Битовые маски и упаковка s / L", () => {
     expect(restored.repeatMode.mode).toBe(1);
     expect(restored.repeatMode.date).toBeInstanceOf(Date);
     expect(Number.isNaN(restored.repeatMode.date!.getTime())).toBe(false);
+  });
+
+  it("packP и unpackP корректно кодируют и декодируют 17-битный selectedOutLID и 8-битный outLimit", () => {
+    expect(unpackP(undefined)).toEqual({
+      selectedOutLID: 0,
+      outLimit: P_BITMASKS.DEFAULT_OUT_LIMIT,
+    });
+    expect(unpackP(null)).toEqual({
+      selectedOutLID: 0,
+      outLimit: P_BITMASKS.DEFAULT_OUT_LIMIT,
+    });
+
+    // Дефолтные значения (0 и 10) не требуют хранения P (возвращают null)
+    expect(packP(0, 10)).toBeNull();
+    expect(packP(undefined, undefined)).toBeNull();
+
+    // Граничный outLimit = 0 (кодируется как 1)
+    const pZero = packP(0, 0);
+    expect(pZero).toBeGreaterThan(0);
+    expect(unpackP(pZero)).toEqual({ selectedOutLID: 0, outLimit: 0 });
+
+    // Максимальные значения: selectedOutLID = 131071, outLimit = 254 (без знакового переполнения)
+    const pMax = packP(131071, 254);
+    expect(pMax).toBeGreaterThan(0);
+    expect(unpackP(pMax)).toEqual({ selectedOutLID: 131071, outLimit: 254 });
+
+    // Клампинг переполнения
+    const pOverflow = packP(200000, 999);
+    expect(unpackP(pOverflow)).toEqual({
+      selectedOutLID: 131071,
+      outLimit: P_BITMASKS.MAX_OUT_LIMIT,
+    });
+  });
+
+  it("toDB не сериализует поле out для страницы (T=4)", () => {
+    const page = new LNode_Page();
+    page.type = 4;
+    page.lID = 88;
+    page.out = [
+      {
+        lID: 10,
+        t: "OUT",
+        totalItems: 3,
+        items: [{ lID: 11, t: "Item" }],
+      },
+    ];
+
+    const db = toDB(page);
+    expect("out" in db).toBe(false);
+    expect(db.out).toBeUndefined();
   });
 });
 

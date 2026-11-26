@@ -108,7 +108,10 @@ export function diffDeskSnapshot(
       if (isNodeBeingEdited(existing, dirtyNodes, dirtyNodeIds)) {
         continue;
       }
-      const currentDB = toDB(existing);
+      const currentDB: INodeSnapshot =
+        existing.type === NODE_TYPES.PAGE.id && existing.out !== undefined
+          ? { ...toDB(existing), out: existing.out }
+          : toDB(existing);
       if (!areNodesEqual(currentDB, nodeData)) {
         const oldLID = existing.lID;
         fromDB(nodeData, existing);

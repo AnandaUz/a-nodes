@@ -144,6 +144,23 @@ class API {
     }
     return response.ok;
   }
+  async toggleNodeOk(id: string) {
+    if (!id) return;
+    const response = await this.fetchWithAuth(`/nodes/${id}/toggle-ok`, {
+      method: "PATCH",
+    });
+    if (!response.ok) {
+      let errMsg = `HTTP ${response.status}`;
+      try {
+        const errJson = await response.json();
+        if (errJson?.message || errJson?.error) {
+          errMsg = errJson.message || errJson.error;
+        }
+      } catch {}
+      throw new Error(`Ошибка переключения статуса задачи: ${errMsg}`);
+    }
+    return (await response.json()) as { success: boolean; id: string; ok: boolean };
+  }
 }
 
 const api = new API();

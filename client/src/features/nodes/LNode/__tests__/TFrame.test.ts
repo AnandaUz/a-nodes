@@ -588,7 +588,8 @@ describe("TFrame (фрейм)", () => {
 
       frame2.frame.setIoMode("out");
       expect(frame2.frame.isFrameOut).toBe(true);
-      expect(frame1.frame.isFrameOut).toBe(false);
+      // Мульти-OUT: несколько OUT-фреймов могут сосуществовать одновременно
+      expect(frame1.frame.isFrameOut).toBe(true);
     });
 
     it("корректно сериализует и десериализует i и o через toDB и fromDB", () => {

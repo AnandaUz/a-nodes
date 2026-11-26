@@ -90,7 +90,7 @@ export default class VTextEdit extends VNode {
   }
 
   onDoubleClick(e: PointerEvent): void {
-    if (this.node.isOutGroupHeader) return;
+    if (this.node.isOutGroupHeader || this.node.isLockedInOutFrame) return;
     e.preventDefault();
     super.onDoubleClick(e);
     (this.node as LNode_TextEdit).turnOn_EditTitleMode();

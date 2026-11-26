@@ -14,7 +14,7 @@ Backend-слой на Express 5 + Mongoose: авторизация, многоп
   - [node.service.ts](file:///a:/a-node_2.0/server/src/services/node.service.ts) — Фасад и запись (`bulkSaveNodes`, удаление, миграция `UI`) + реэкспорт подсервисов.
   - [nodeAccess.service.ts](file:///a:/a-node_2.0/server/src/services/nodeAccess.service.ts) — Проверка прав и владения страницами (`canUserAccessPage`, `getUserPageIds`).
   - [nodeRead.service.ts](file:///a:/a-node_2.0/server/src/services/nodeRead.service.ts) — Загрузка доски, дельта-синхронизация, кросс-досковые клоны и хлебные крошки.
-  - [nodeOutSnapshot.service.ts](file:///a:/a-node_2.0/server/src/services/nodeOutSnapshot.service.ts) — Пересчёт слепков OUT-фреймов (`syncPageOutSnapshot`).
+  - [nodeOutProjection.service.ts](file:///a:/a-node_2.0/server/src/services/nodeOutProjection.service.ts) — Динамическая проекция OUT-фреймов (`buildPagesOutProjections`, `invalidatePageOutCache`, `touchPagesForOutDelta`).
   - [nodeQuickAdd.service.ts](file:///a:/a-node_2.0/server/src/services/nodeQuickAdd.service.ts) — Быстрое добавление заметок (`findQuickTargets`, `createQuickNode`).
   - [node.controller.ts](file:///a:/a-node_2.0/server/src/controllers/node.controller.ts) — REST-обработчики `/nodes/*`.
   - [Node.ts](file:///a:/a-node_2.0/server/src/models/Node.ts) — Схема и индексы MongoDB.

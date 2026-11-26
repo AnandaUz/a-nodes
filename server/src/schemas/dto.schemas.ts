@@ -32,7 +32,6 @@ export const saveNodeItemSchema = z.object({
   A: z.number().int().refine(Number.isFinite).nullable().optional(),
   P: z.number().int().refine(Number.isFinite).nullable().optional(),
   D: z.number().int().refine(Number.isFinite).nullable().optional(),
-  out: z.array(z.any()).nullable().optional(),
   c: z.union([objectIdSchema, z.literal(""), z.null()]).optional(),
   exData: z.record(z.string(), z.any()).nullable().optional(),
   f: z.union([z.array(finiteNumberSchema), finiteNumberSchema, z.null()]).optional(),

@@ -59,7 +59,7 @@
 - `L` (list): `tab` (3 бита, 0..7), `index` (12 бит, 0..4095), `parentLID` (17 бит, 0..131071).
 - `A` (clones): `mainNodeLID` (17 бит).
 - `D` (dates/repeat): `repeatMode` (3 бита), `daysFromStartDay` (13 бит от `2026-10-13`).
-- `P` (page OUT): `selectedOutLID` (17 бит), `outLimit` (7 бит).
+- `P` (page OUT): `selectedOutLID` (17 бит), `outLimit` (8 бит, `0..254`, кодируется как `limit + 1`, `0` = `10`).
 - `f`: массив `number[]` — список `parentsLID` для фреймов.
 - Доп. подсистемы: `inTrash` (мягкое удаление / `nodeTrashManager`), `SpatialIndex` + `ViewportCuller`, `deskSnapshotStore` (IndexedDB-кэш), `sse.service` (realtime), `nodeDiagnostics`.
 

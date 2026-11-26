@@ -207,6 +207,7 @@ export default class TFrame {
   }
   /** можно ли сделать parent родителем этого фрейма (дубли, self, циклы — нельзя) */
   canLinkTo(parent: LNode_TextEdit): boolean {
+    if (this.owner.isLockedInOutFrame || parent.isLockedInOutFrame) return false;
     if (parent === this.owner || (!parent.frame.isFrame && parent.type !== 4)) return false;
     for (const p of this.parents) if (p.node === parent) return false;
     return !this.hasDescendant(parent);
@@ -338,7 +339,6 @@ export default class TFrame {
       }
     });
     this.children.clear();
-    core.nodeManager?.syncCurrentPageOutData();
   }
 
   turnOff_frameMode() {
@@ -352,7 +352,6 @@ export default class TFrame {
       (child.vNode as any)?.removeFramePowerBtn?.();
     });
     this.owner.save();
-    core.nodeManager?.syncCurrentPageOutData();
   }
   get isFrameIn(): boolean {
     return this._isFrameIn;
@@ -390,7 +389,6 @@ export default class TFrame {
     } else if (mode === "out") {
       if (!this.isFrame) this.turnOn_frameMode();
       core.nodeManager?.ensureLID(this.owner);
-      this.resetOtherIoFrames("out");
       this._isFrameIn = false;
       this._isFrameOut = true;
     } else {
@@ -399,10 +397,9 @@ export default class TFrame {
     }
     this.updateIoClasses();
     this.owner.save();
-    core.nodeManager?.syncCurrentPageOutData?.();
   }
 
-  private resetOtherIoFrames(mode: "in" | "out"): void {
+  private resetOtherIoFrames(mode: "in"): void {
     if (!core.nodeManager?.nodes) return;
     for (const node of core.nodeManager.nodes) {
       if (node === this.owner) continue;
@@ -410,9 +407,6 @@ export default class TFrame {
       if (!frame) continue;
       if (mode === "in" && frame.isFrameIn) {
         frame.isFrameIn = false;
-        node.save();
-      } else if (mode === "out" && frame.isFrameOut) {
-        frame.isFrameOut = false;
         node.save();
       }
     }

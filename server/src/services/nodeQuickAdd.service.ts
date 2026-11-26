@@ -8,7 +8,7 @@ import {
   unpackL,
 } from "../../../shared/types/INodeDB";
 import { isValidObjectId, getUserOwnedPageIds } from "./nodeAccess.service";
-import { syncPageOutSnapshot } from "./nodeOutSnapshot.service";
+import { touchPagesForOutDelta } from "./nodeOutProjection.service";
 
 export interface QuickAddNodeInput {
   rawText: string;
@@ -208,7 +208,7 @@ export async function createQuickNode(input: QuickAddNodeInput) {
   await newNode.save();
 
   if (!isRoot && isValidObjectId(targetPageId)) {
-    await syncPageOutSnapshot(targetPageId);
+    await touchPagesForOutDelta([targetPageId]);
   }
 
   return {

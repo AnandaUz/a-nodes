@@ -112,6 +112,62 @@ export function packL(
   return (t | (idx << 3) | (p << 15)) >>> 0;
 }
 
+export const P_BITMASKS = {
+  SELECTED_OUT_LID_BITS: 17,
+  SELECTED_OUT_LID_MASK: 0x1ffff,
+  OUT_LIMIT_SHIFT: 17,
+  OUT_LIMIT_BITS: 8,
+  OUT_LIMIT_MASK: 0xff,
+  DEFAULT_OUT_LIMIT: 10,
+  MAX_OUT_LIMIT: 254,
+} as const;
+
+export interface IUnpackedP {
+  selectedOutLID: number;
+  outLimit: number;
+}
+
+export function unpackP(P: number | null | undefined): IUnpackedP {
+  if (P === undefined || P === null) {
+    return { selectedOutLID: 0, outLimit: P_BITMASKS.DEFAULT_OUT_LIMIT };
+  }
+  const unsigned = P >>> 0;
+  const selectedOutLID = (unsigned & P_BITMASKS.SELECTED_OUT_LID_MASK) >>> 0;
+  const rawLimit =
+    ((unsigned >>> P_BITMASKS.OUT_LIMIT_SHIFT) & P_BITMASKS.OUT_LIMIT_MASK) >>> 0;
+  const outLimit = rawLimit > 0 ? rawLimit - 1 : P_BITMASKS.DEFAULT_OUT_LIMIT;
+  return { selectedOutLID, outLimit };
+}
+
+export function packP(
+  selectedOutLID: number | undefined,
+  outLimit: number | undefined,
+): number | null {
+  const rawLID =
+    selectedOutLID !== undefined && Number.isFinite(selectedOutLID)
+      ? Math.floor(selectedOutLID)
+      : 0;
+  const clampedLID = Math.max(
+    0,
+    Math.min(P_BITMASKS.SELECTED_OUT_LID_MASK, rawLID),
+  );
+  const lid = (clampedLID & P_BITMASKS.SELECTED_OUT_LID_MASK) >>> 0;
+
+  let encodedLimit = 0;
+  if (outLimit !== undefined && Number.isFinite(outLimit)) {
+    const clampedLimit = Math.max(
+      0,
+      Math.min(P_BITMASKS.MAX_OUT_LIMIT, Math.floor(outLimit)),
+    );
+    if (clampedLimit !== P_BITMASKS.DEFAULT_OUT_LIMIT) {
+      encodedLimit = (clampedLimit + 1) & P_BITMASKS.OUT_LIMIT_MASK;
+    }
+  }
+
+  const packed = (lid | (encodedLimit << P_BITMASKS.OUT_LIMIT_SHIFT)) >>> 0;
+  return packed > 0 ? packed : null;
+}
+
 export interface IOutNodeItem {
   _id?: string | undefined;
   lID: number;
@@ -132,6 +188,7 @@ export interface IOutFrameData {
   t?: string | undefined;
   ancestors?: string[] | undefined;
   items: IOutNodeItem[];
+  totalItems?: number | undefined;
 }
 
 export interface INodeDB {
@@ -149,7 +206,7 @@ export interface INodeDB {
   s?: number | null | undefined; //lID - разные переменные
   A?: number | null | undefined; //переменные для клонов LNode_TEClone,
   P?: number | null | undefined; //настройки LNode_Page (selectedOutLID + outLimit)
-  out?: IOutFrameData[] | null | undefined; //слепок OUT-фреймов страницы
+  readonly out?: IOutFrameData[] | null | undefined; //read-only проекция OUT-фреймов из ответа сервера (клиент не сериализует в toDB())
   c?: string | null | undefined; // ID оригинальной ноды для клона (sourceNodeId / clone of)
   exData?: IExData | undefined;
   f?: number[] | null | undefined;
@@ -254,7 +311,7 @@ class TPackedData<T> {
   }
 }
 // переменные для repeatMode и разных дат
-const blockD = new TPackedData<ILNode>()
+export const blockD = new TPackedData<ILNode>()
   .add<number>(
     {
       get: (node) => node.repeatMode.mode,
@@ -292,23 +349,31 @@ const blockP = new TPackedData<ILNode>()
         node.selectedOutLID = v;
       },
     },
-    17,
+    P_BITMASKS.SELECTED_OUT_LID_BITS,
   )
   .add<number>(
     {
       get: (node) => {
-        if (node.outLimit === undefined || node.outLimit === 10) return 0;
-        const clampedLimit = Math.max(0, Math.min(254, node.outLimit));
+        if (
+          node.outLimit === undefined ||
+          node.outLimit === P_BITMASKS.DEFAULT_OUT_LIMIT
+        ) {
+          return 0;
+        }
+        const clampedLimit = Math.max(
+          0,
+          Math.min(P_BITMASKS.MAX_OUT_LIMIT, Math.floor(node.outLimit)),
+        );
         return clampedLimit + 1;
       },
       set: (node, v) => {
         if (v > 0) node.outLimit = v - 1;
       },
     },
-    8,
+    P_BITMASKS.OUT_LIMIT_BITS,
   );
 // универсальные переменные
-const blockS = new TPackedData<ILNode>()
+export const blockS = new TPackedData<ILNode>()
   .add<number>(
     {
       get: (node) => node.lID,
@@ -437,9 +502,6 @@ export function toDB(node: ILNode): INodeSnapshot {
   res.A = blockA.pack(node) ?? null;
   if (node.type === 4) {
     res.P = blockP.pack(node) ?? null;
-    if (node.out !== undefined) {
-      res.out = node.out;
-    }
   } else {
     res.P = null;
   }
@@ -533,9 +595,9 @@ export function fromDB(db: INodeSnapshot | INodeDB, node: ILNode) {
     node.clones.sourceNodeId = String(db.c);
   }
 
-  // распаковываем настройки и слепок LNode_Page
+  // распаковываем настройки и проекцию LNode_Page
   node.selectedOutLID = 0;
-  node.outLimit = 10;
+  node.outLimit = P_BITMASKS.DEFAULT_OUT_LIMIT;
   if (db.P !== undefined && db.P !== null) {
     blockP.unpack(node, db.P);
   }

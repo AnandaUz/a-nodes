@@ -430,4 +430,57 @@ describe("LNode_Page (!нодаПайдж) и режим фрейма", () => {
     expect(subframe.list.children?.size).toBe(0);
     expect(btn.classList.contains("active")).toBe(false);
   });
+
+  it("при наличии нескольких OUT-фреймов рендерит заголовки групп isOutGroupHeader", () => {
+    const pageNode = createTestPageNode();
+    pageNode.out = [
+      {
+        lID: 101,
+        t: "Фрейм Задач 1",
+        items: [{ _id: "item-1", lID: 1, parentLID: 101, t: "Задача 1", tab: 0, index: 0 }],
+      },
+      {
+        lID: 102,
+        t: "Фрейм Задач 2",
+        items: [{ _id: "item-2", lID: 2, parentLID: 102, t: "Задача 2", tab: 0, index: 0 }],
+      },
+    ];
+
+    pageNode.checkOutNodesMode();
+
+    // 2 заголовка группы + 2 элемента = 4 дочерних узла
+    expect(pageNode.list.children?.size).toBe(4);
+    const children = Array.from(pageNode.list.children || []);
+    const headers = children.filter((ch) => ch.isOutGroupHeader);
+    expect(headers).toHaveLength(2);
+    expect(headers[0]?.title).toBe("Фрейм Задач 1");
+    expect(headers[1]?.title).toBe("Фрейм Задач 2");
+  });
+
+  it("откатывается к показу всех фреймов, если selectedOutLID указывает на удалённый фрейм", () => {
+    const pageNode = createTestPageNode();
+    pageNode.out = [
+      {
+        lID: 101,
+        t: "Фрейм 1",
+        items: [{ _id: "item-1", lID: 1, parentLID: 101, t: "Задача 1", tab: 0, index: 0 }],
+      },
+      {
+        lID: 102,
+        t: "Фрейм 2",
+        items: [{ _id: "item-2", lID: 2, parentLID: 102, t: "Задача 2", tab: 0, index: 0 }],
+      },
+    ];
+
+    // Выбран несуществующий/удалённый фрейм
+    pageNode.setSelectedOutFrame(999);
+    expect(pageNode.selectedOutLID).toBe(999);
+
+    pageNode.checkOutNodesMode();
+
+    // Fallback: отображаются оба фрейма с заголовками
+    const children = Array.from(pageNode.list.children || []);
+    const headers = children.filter((ch) => ch.isOutGroupHeader);
+    expect(headers).toHaveLength(2);
+  });
 });

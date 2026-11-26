@@ -6,7 +6,7 @@ import {
   getUserOwnedPageIds,
   canUserAccessPage,
 } from "./nodeAccess.service";
-import { syncPageOutSnapshot } from "./nodeOutSnapshot.service";
+import { buildPagesOutProjections } from "./nodeOutProjection.service";
 
 export async function getNodesAndPageByNodeId(
   nodeId: string,
@@ -64,29 +64,12 @@ export async function getNodesAndPageByNodeId(
 
   const isDelta = Boolean(since && !isNaN(since.getTime()));
 
-  // Фоновая синхронизация `out` для старых нод-страниц (T === 4), где `out` ещё не сохранён
-  for (const n of nodes as any[]) {
-    if (n.T === 4 && n.out === undefined && n._id) {
-      n.out = [];
-      void syncPageOutSnapshot(n._id);
-    }
-  }
-
   // Подгрузка оригиналов для клонов (поле `c`), если оригиналы находятся на других страницах
   const loadedIds = new Set(nodes.map((n: any) => String(n._id)));
   const cloneSourceIds = new Set<string>();
   for (const n of nodes as any[]) {
     if (n.c && !loadedIds.has(String(n.c))) {
       cloneSourceIds.add(String(n.c));
-    }
-    if (n.T === 4 && Array.isArray(n.out)) {
-      for (const group of n.out) {
-        for (const item of group.items || []) {
-          if (item.c && !loadedIds.has(String(item.c))) {
-            cloneSourceIds.add(String(item.c));
-          }
-        }
-      }
     }
   }
   const missingSourceIds = [...cloneSourceIds]
@@ -126,6 +109,25 @@ export async function getNodesAndPageByNodeId(
         loadedIds.add(String(src._id));
         nodes.push(src);
       }
+    }
+  }
+
+  // Прикрепление динамической проекции out к узлам страниц (T === 4)
+  const pageNodesToProject: any[] = [];
+  for (const n of nodes as any[]) {
+    if (n.T === 4 && n._id) {
+      pageNodesToProject.push(n);
+    }
+  }
+  if (pageNode && (pageNode as any).T === 4 && (pageNode as any)._id) {
+    pageNodesToProject.push(pageNode);
+  }
+
+  if (pageNodesToProject.length > 0) {
+    const pageIds = pageNodesToProject.map((p) => String(p._id));
+    const projections = await buildPagesOutProjections(pageIds);
+    for (const p of pageNodesToProject) {
+      p.out = projections.get(String(p._id)) ?? [];
     }
   }
 

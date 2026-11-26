@@ -236,6 +236,12 @@ export function setParent(
   if (parent === owner || isDescendant(parent, owner)) {
     return willRefParent;
   }
+  if (parent.type === 4 && !owner.isLockedInOutFrame) {
+    return willRefParent;
+  }
+  if (owner.isLockedInOutFrame && parent.type !== 4 && parent.list.mainParent?.type !== 4) {
+    return willRefParent;
+  }
   if (parent && !parent.lID && core.nodeManager) {
     core.nodeManager.ensureLID(parent);
   }

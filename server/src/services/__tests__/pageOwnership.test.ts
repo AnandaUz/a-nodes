@@ -6,6 +6,7 @@ const createChainableQuery = (resolvedValue: any) => {
   const query: any = {
     select: vi.fn().mockReturnThis(),
     sort: vi.fn().mockReturnThis(),
+    distinct: vi.fn().mockResolvedValue([]),
     lean: vi.fn().mockResolvedValue(resolvedValue),
   };
   return query;
@@ -17,6 +18,7 @@ vi.mock("../../models/Node", () => {
       findOne: vi.fn(),
       findById: vi.fn().mockImplementation(() => createChainableQuery(null)),
       find: vi.fn(),
+      distinct: vi.fn().mockResolvedValue([]),
       updateOne: vi.fn().mockResolvedValue({ acknowledged: true, modifiedCount: 1 }),
       updateMany: vi.fn().mockResolvedValue({ acknowledged: true, modifiedCount: 1 }),
       bulkWrite: vi.fn().mockResolvedValue({}),
@@ -240,6 +242,42 @@ describe("Проверка доступа к страницам и владен�
 
       expect(res.ids).toEqual([]);
       expect(Node.bulkWrite).not.toHaveBeenCalled();
+    });
+
+    it("игнорирует поле out от клиента при сохранении страницы (не пишет в $set и $unset)", async () => {
+      vi.mocked(Node.find).mockReturnValue(createChainableQuery([]));
+      vi.mocked(User.findById).mockReturnValue({
+        select: vi.fn().mockReturnValue({
+          lean: vi.fn().mockResolvedValue(null),
+        }),
+      } as any);
+      vi.mocked(Node.bulkWrite).mockResolvedValue({} as any);
+
+      const pageNodeId = new mongoose.Types.ObjectId().toString();
+      await bulkSaveNodes(
+        [
+          {
+            _id: pageNodeId,
+            T: 4,
+            t: "Page with legacy out",
+            out: [{ lID: 1, items: [] }],
+          },
+          {
+            _id: new mongoose.Types.ObjectId().toString(),
+            T: 4,
+            t: "Page with null out",
+            out: null,
+          },
+        ],
+        userId,
+      );
+
+      expect(Node.bulkWrite).toHaveBeenCalledTimes(1);
+      const ops = vi.mocked(Node.bulkWrite).mock.calls[0][0] as any[];
+      for (const op of ops) {
+        expect(op.updateOne.update.$set?.out).toBeUndefined();
+        expect(op.updateOne.update.$unset?.out).toBeUndefined();
+      }
     });
   });
 });
