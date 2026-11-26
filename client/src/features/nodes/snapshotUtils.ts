@@ -1,5 +1,17 @@
 import type { INodeDB } from "@shared/types/INodeDB";
-import type { DeskSnapshot } from "../core/interfaces";
+import type { DeskSnapshot, BreadcrumbItem } from "../core/interfaces";
+
+function areBreadcrumbsEqual(
+  a?: BreadcrumbItem[] | null,
+  b?: BreadcrumbItem[] | null,
+): boolean {
+  const listA = a ?? [];
+  const listB = b ?? [];
+  if (listA.length !== listB.length) return false;
+  return listA.every(
+    (item, i) => item.id === listB[i]!.id && item.title === listB[i]!.title,
+  );
+}
 
 export function areNodesEqual(a: INodeDB, b: INodeDB): boolean {
   if (a._id !== b._id) return false;
@@ -68,6 +80,8 @@ export function areSnapshotsEqual(
 ): boolean {
   if (!a && !b) return true;
   if (!a || !b) return false;
+
+  if (!areBreadcrumbsEqual(a.breadcrumbs, b.breadcrumbs)) return false;
 
   if (!a.pageNode && b.pageNode) return false;
   if (a.pageNode && !b.pageNode) return false;

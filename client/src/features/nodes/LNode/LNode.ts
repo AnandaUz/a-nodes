@@ -40,6 +40,9 @@ export class LNode implements ILNode {
   }
   isSelected = false;
   list = new TList(this);
+  v?: number | undefined;
+  baseV?: number | undefined;
+  pendingRemoteUpdate?: import("@shared/types/INodeDB").INodeSnapshot | undefined;
 
   private _x: number = 0;
   private _y: number = 0;

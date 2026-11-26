@@ -15,7 +15,16 @@ export class AppRouter extends Router {
     if (this.renderGeneration !== generation) return;
     renderHeader();
     const path = window.location.pathname;
-    if (path === "/" || path === "/welcome" || path === "/register") {
+    const user = getUser();
+    const isHome =
+      path === "/" ||
+      path === "/welcome" ||
+      path === "/register" ||
+      Boolean(
+        user?.settings?.homeId && path === `/desk/${user.settings.homeId}`,
+      );
+
+    if (isHome) {
       breadcrumbsService.clear();
     } else if (path === "/settings") {
       breadcrumbsService.setItems([{ id: "settings", title: "Настройки" }]);

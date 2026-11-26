@@ -122,6 +122,28 @@ describe("Storage Optimization System", () => {
       // После миграции старый ключ удаляется из localStorage
       expect(localStorage.getItem("anodes_desk_cache_desk_migr")).toBeNull();
     });
+
+    it("сериализует параллельные записи в IndexedDB через очередь", async () => {
+      const order: string[] = [];
+      const snap1: DeskSnapshot = { nodes: [{ _id: "s1" } as any], pageNode: null };
+      const snap2: DeskSnapshot = { nodes: [{ _id: "s2" } as any], pageNode: null };
+
+      // Запускаем параллельно
+      const p1 = deskSnapshotStore.setSnapshot("desk_queue", snap1).then(() => {
+        order.push("snap1");
+      });
+      const p2 = deskSnapshotStore.savePendingMutations("desk_queue", [{ _id: "m1" } as any], []).then(() => {
+        order.push("mut1");
+      });
+      const p3 = deskSnapshotStore.setSnapshot("desk_queue", snap2).then(() => {
+        order.push("snap2");
+      });
+
+      await Promise.all([p1, p2, p3]);
+      expect(order).toEqual(["snap1", "mut1", "snap2"]);
+      const finalSnap = await deskSnapshotStore.getSnapshot("desk_queue");
+      expect(finalSnap?.nodes[0]?._id).toBe("s2");
+    });
   });
 
   describe("Изоляция клиентского кэша по userId (1.5)", () => {

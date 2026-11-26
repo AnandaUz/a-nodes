@@ -107,6 +107,7 @@ export const deskEventsController = async (req: Request, res: Response) => {
       }
       try {
         res.write(": ping\n\n");
+        res.write("event: ping\ndata: {}\n\n");
       } catch {
         cleanup();
       }
@@ -173,20 +174,34 @@ export const saveNodesController = async (req: Request, res: Response) => {
       affectedDesks.add(pd);
     }
 
+    const movedOutMap =
+      !Array.isArray(saveResult) ? saveResult.movedOutIdsByDesk : undefined;
+
     for (const deskId of affectedDesks) {
       const channelId = deskId === "root" && userId ? `root:${userId}` : deskId;
+      const removedForThisDesk = movedOutMap?.get(deskId);
       sseService.broadcastToDesk(
         channelId,
         {
           type: "nodes_updated",
           senderId,
           serverTime: serverTime.toISOString(),
+          ...(removedForThisDesk && removedForThisDesk.length > 0
+            ? { removedIds: removedForThisDesk }
+            : {}),
         },
         senderId,
       );
     }
 
-    res.json({ ids, serverTime, updatedAt: serverTime });
+    const rejectedDeletedIds =
+      (!Array.isArray(saveResult) && saveResult.rejectedDeletedIds) || [];
+    res.json({
+      ids,
+      serverTime,
+      updatedAt: serverTime,
+      rejectedDeletedIds,
+    });
   } catch (err: any) {
     console.error("[saveNodes Error]:", err);
     res
@@ -234,7 +249,9 @@ export const deleteNodeController = async (req: Request, res: Response) => {
         affectedDesks.add(pd);
       }
 
-      const serverTime = new Date().toISOString();
+      const serverTime = (
+        deleteResult.serverTime || new Date()
+      ).toISOString();
       for (const deskId of affectedDesks) {
         const channelId =
           deskId === "root" && userId ? `root:${userId}` : deskId;
@@ -282,7 +299,7 @@ export const deleteNodeController = async (req: Request, res: Response) => {
       targetDesks.add(pd);
     }
 
-    const nowIso = new Date().toISOString();
+    const nowIso = ((deletedNode as any)?.lU || new Date()).toISOString();
     for (const dId of targetDesks) {
       const channelId = dId === "root" && userId ? `root:${userId}` : dId;
       sseService.broadcastToDesk(
@@ -489,7 +506,7 @@ export const toggleOkController = async (req: Request, res: Response) => {
       targetDesks.add(pd);
     }
 
-    const nowIso = new Date().toISOString();
+    const nowIso = (result.serverTime || new Date()).toISOString();
     for (const dId of targetDesks) {
       const channelId = dId === "root" && userId ? `root:${userId}` : dId;
       sseService.broadcastToDesk(

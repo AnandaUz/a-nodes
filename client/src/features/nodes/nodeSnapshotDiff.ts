@@ -34,6 +34,28 @@ function isNodeBeingEdited(
   return false;
 }
 
+export function applyPendingRemoteUpdate(node: LNode, manager: NodeManager): void {
+  const data = node.pendingRemoteUpdate;
+  if (!data) return;
+  node.pendingRemoteUpdate = undefined;
+  if (data.inTrash || data.ok) {
+    core.selectManager?.selectedNodes.delete(node);
+    node.unselect();
+    node.remove();
+    manager.unregisterNode(node);
+    manager.spatialIndex.remove(node);
+    return;
+  }
+  const oldLID = node.lID;
+  fromDB(data, node);
+  if (oldLID && oldLID !== node.lID && manager.nodesByLID.get(oldLID) === node) {
+    manager.nodesByLID.delete(oldLID);
+  }
+  manager.registerNode(node);
+  node.vNode?.applyPosition(true);
+  node.vNode?.refreshIndicators();
+}
+
 export function diffDeskSnapshot(
   manager: NodeManager,
   snapshot: DeskSnapshot,
@@ -43,6 +65,7 @@ export function diffDeskSnapshot(
   const dirtyNodes = options?.dirtyNodes;
   const dirtyNodeIds = options?.dirtyNodeIds;
   const snapshotNodes = snapshot.nodes || [];
+  const removedIdsSet = new Set<string>(snapshot.removedIds || []);
   const snapshotMap = new Map<string, INodeSnapshot>();
 
   for (const rawData of snapshotNodes) {
@@ -73,7 +96,7 @@ export function diffDeskSnapshot(
 
     const freshData = snapshotMap.get(node._id);
     if (isDelta) {
-      if (freshData && (freshData.inTrash || freshData.ok)) {
+      if (removedIdsSet.has(node._id) || (freshData && (freshData.inTrash || freshData.ok))) {
         toRemove.push(node);
       }
     } else {
@@ -83,10 +106,63 @@ export function diffDeskSnapshot(
     }
   }
 
-  // 1. Удаляем отсутствующие / помеченные в корзину
+  // 1. Удаляем отсутствующие / помеченные в корзину с санитацией связей
   for (const node of toRemove) {
+    node.inTrash = true;
     core.selectManager?.selectedNodes.delete(node);
     node.unselect();
+
+    // Санитация связей списков
+    if (node.list?.children && node.list.children.size > 0) {
+      for (const child of node.list.children) {
+        if (child.list) {
+          child.list.parentNode = null;
+          child.list.parentLID = 0;
+          child.list.tab = 0;
+          child.list.index = 0;
+          child.save();
+        }
+      }
+      node.list.children.clear();
+    }
+    if (node.list?.parentNode) {
+      node.list.parentNode.list?.children?.delete(node);
+      node.list.parentNode = null;
+    }
+
+    // Санитация связей фреймов
+    if (node.frame?.children && node.frame.children.size > 0) {
+      const removedLID = node.lID;
+      for (const child of node.frame.children) {
+        if (child.frame && Array.isArray(child.frame.parentsLID) && removedLID) {
+          child.frame.parentsLID = child.frame.parentsLID.filter((p) => p !== removedLID);
+          child.save();
+        }
+      }
+      node.frame.children.clear();
+    }
+    if (node.frame && Array.isArray(node.frame.parentsLID)) {
+      for (const pLID of node.frame.parentsLID) {
+        const parentFrame = manager.getNodeByLID(pLID);
+        parentFrame?.frame?.children?.delete(node as any);
+      }
+    }
+
+    // Санитация связей клонов
+    if (node.clones?.mainNode) {
+      node.clones.mainNode.clones?.nodes?.delete(node);
+    }
+    if (node.clones?.nodes && node.clones.nodes.size > 0) {
+      for (const clone of node.clones.nodes) {
+        if (clone.clones) {
+          clone.clones.mainNodeLID = 0;
+          (clone.clones as any)._mainNode = undefined;
+          clone.save();
+        }
+      }
+      node.clones.nodes.clear();
+    }
+
     node.remove();
     manager.unregisterNode(node);
     manager.spatialIndex.remove(node);
@@ -106,6 +182,7 @@ export function diffDeskSnapshot(
 
     if (existing) {
       if (isNodeBeingEdited(existing, dirtyNodes, dirtyNodeIds)) {
+        existing.pendingRemoteUpdate = nodeData;
         continue;
       }
       const currentDB: INodeSnapshot =
@@ -151,7 +228,7 @@ export function diffDeskSnapshot(
     manager.spatialIndex.insert(node);
   }
 
-  // Защита от коллизий lID с сохранением целостности дерева
+  // Защита от коллизий lID с детерминированным выбором победителя
   const seenLIDs = new Map<number, LNode>();
   for (const node of manager.nodes) {
     if (node.isLockedInOutFrame) continue;
@@ -164,18 +241,27 @@ export function diffDeskSnapshot(
     }
 
     const sharedLID = node.lID;
-    const nodeHasLinks =
-      (node.list?.children?.size ?? 0) > 0 ||
-      (node.frame?.children?.size ?? 0) > 0 ||
-      (node.clones?.nodes?.size ?? 0) > 0;
-    const existingHasLinks =
-      (existing.list?.children?.size ?? 0) > 0 ||
-      (existing.frame?.children?.size ?? 0) > 0 ||
-      (existing.clones?.nodes?.size ?? 0) > 0;
+    const nodeScore =
+      (node.list?.children?.size ?? 0) +
+      (node.frame?.children?.size ?? 0) +
+      (node.clones?.nodes?.size ?? 0);
+    const existingScore =
+      (existing.list?.children?.size ?? 0) +
+      (existing.frame?.children?.size ?? 0) +
+      (existing.clones?.nodes?.size ?? 0);
+
+    const nodeId = node._id ?? "";
+    const existingId = existing._id ?? "";
+
+    const nodeWins =
+      nodeScore > existingScore ||
+      (nodeScore === existingScore &&
+        nodeId !== "" &&
+        (existingId === "" || nodeId < existingId));
 
     let survivor = existing;
     let targetToReassign = node;
-    if (nodeHasLinks && !existingHasLinks) {
+    if (nodeWins) {
       survivor = node;
       targetToReassign = existing;
       seenLIDs.set(sharedLID, survivor);
@@ -205,14 +291,17 @@ export function diffDeskSnapshot(
     processNodeLinksAndCompatibility(node, manager);
   }
 
-  // 3. Обновляем pageNode
+  // 3. Обновляем pageNode только при реальных изменениях
   if (snapshot.pageNode) {
     if (!manager.pageNode) {
       manager.pageNode = manager.addNode(NODE_TYPES.PAGE.id) as LNode_Page;
     }
     if (!isNodeBeingEdited(manager.pageNode, dirtyNodes, dirtyNodeIds)) {
-      fromDB(snapshot.pageNode, manager.pageNode);
-      core.desk?.updateTitle();
+      const currentDB = toDB(manager.pageNode);
+      if (!areNodesEqual(currentDB, snapshot.pageNode)) {
+        fromDB(snapshot.pageNode, manager.pageNode);
+        core.desk?.updateTitle();
+      }
     }
   }
 
@@ -237,22 +326,57 @@ export function diffDeskSnapshot(
     }
   });
 
-  manager.initCloneLinks();
-  manager.setPositionForAllLinkedChildNodes();
+  const hasCloneChanges =
+    !isDelta ||
+    toRemove.some((n) => n.clones?.mainNodeLID || (n.clones?.nodes?.size ?? 0) > 0) ||
+    addedNodes.some((n) => n.clones?.mainNodeLID || (n.clones?.nodes?.size ?? 0) > 0) ||
+    updatedNodes.some((n) => n.clones?.mainNodeLID || (n.clones?.nodes?.size ?? 0) > 0);
 
-  const frames = Array.from(manager.nodes).filter(
-    (n) => (n as LNode_TextEdit).frame?.isFrame || n.type === NODE_TYPES.PAGE.id,
-  ) as LNode_TextEdit[];
+  if (hasCloneChanges) {
+    manager.initCloneLinks();
+  }
 
-  for (const frameNode of frames) {
-    frameNode.frame.init();
+  if (!isDelta) {
+    manager.setPositionForAllLinkedChildNodes();
+  } else {
+    const affectedParents = new Set<LNode>();
+    for (const n of [...addedNodes, ...updatedNodes, ...toRemove]) {
+      const p = n.list?.mainParent || n.list?.parentNode;
+      if (p && !p.inTrash) affectedParents.add(p);
+    }
+    for (const p of affectedParents) {
+      p.list.setPositionForChildren();
+      p.vNode?.renderSVG();
+    }
   }
-  for (const frameNode of frames) {
-    frameNode.frame.initBtns();
-  }
-  for (const frameNode of frames) {
-    frameNode.frame.setBtnsState();
-    frameNode.frame.bringToFront();
+
+  const hasFrameChanges =
+    !isDelta ||
+    toRemove.some(
+      (n) => (n as any).frame?.isFrame || ((n as any).frame?.parentsLID?.length ?? 0) > 0,
+    ) ||
+    addedNodes.some(
+      (n) => (n as any).frame?.isFrame || ((n as any).frame?.parentsLID?.length ?? 0) > 0,
+    ) ||
+    updatedNodes.some(
+      (n) => (n as any).frame?.isFrame || ((n as any).frame?.parentsLID?.length ?? 0) > 0,
+    );
+
+  if (hasFrameChanges) {
+    const frames = Array.from(manager.nodes).filter(
+      (n) => (n as LNode_TextEdit).frame?.isFrame || n.type === NODE_TYPES.PAGE.id,
+    ) as LNode_TextEdit[];
+
+    for (const frameNode of frames) {
+      frameNode.frame.init();
+    }
+    for (const frameNode of frames) {
+      frameNode.frame.initBtns();
+    }
+    for (const frameNode of frames) {
+      frameNode.frame.setBtnsState();
+      frameNode.frame.bringToFront();
+    }
   }
 
   for (const node of updatedNodes) {

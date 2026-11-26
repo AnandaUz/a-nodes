@@ -37,6 +37,9 @@ export const saveNodeItemSchema = z.object({
   f: z.union([z.array(finiteNumberSchema), finiteNumberSchema, z.null()]).optional(),
   i: z.union([z.boolean(), finiteNumberSchema, z.null()]).optional(),
   o: z.union([z.boolean(), finiteNumberSchema, z.null()]).optional(),
+  v: z.number().int().min(0).optional(),
+  baseV: z.number().int().min(0).optional(),
+  restore: z.boolean().optional(),
   w: finiteNumberSchema.nullable().optional(),
   h: finiteNumberSchema.nullable().optional(),
 }).passthrough();

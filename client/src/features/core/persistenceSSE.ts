@@ -3,14 +3,18 @@ import api from "@/features/core/api";
 export interface PersistenceSSECallbacks {
   deskId: string;
   isActive: () => boolean;
-  onNodesUpdated: (serverTime?: string) => void;
+  onNodesUpdated: (serverTime?: string, removedIds?: string[]) => void;
+  onReconnect?: () => void;
 }
 
 export class PersistenceSSEClient {
   private callbacks: PersistenceSSECallbacks;
   private eventSource: EventSource | null = null;
   private reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
+  private watchdogTimeout: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempts = 0;
+  private hasConnectedOnce = false;
+  private readonly WATCHDOG_DELAY_MS = 40000;
 
   constructor(callbacks: PersistenceSSECallbacks) {
     this.callbacks = callbacks;
@@ -18,10 +22,28 @@ export class PersistenceSSEClient {
 
   isClosed(): boolean {
     return Boolean(
-      this.eventSource &&
-        typeof EventSource !== "undefined" &&
-        this.eventSource.readyState === EventSource.CLOSED,
+      !this.eventSource ||
+        (typeof EventSource !== "undefined" &&
+          this.eventSource.readyState === EventSource.CLOSED),
     );
+  }
+
+  private resetWatchdog(): void {
+    if (this.watchdogTimeout !== null) {
+      clearTimeout(this.watchdogTimeout);
+      this.watchdogTimeout = null;
+    }
+    if (!this.eventSource || this.isClosed()) return;
+    this.watchdogTimeout = setTimeout(() => {
+      this.watchdogTimeout = null;
+      if (this.isClosed() || !this.callbacks.isActive()) return;
+      console.warn(
+        "[PersistenceSSEClient] SSE heartbeat watchdog сработал (>40с), переподключение...",
+      );
+      this.close();
+      this.scheduleReconnect();
+    }, this.WATCHDOG_DELAY_MS);
+    (this.watchdogTimeout as any)?.unref?.();
   }
 
   private scheduleReconnect(): void {
@@ -65,15 +87,35 @@ export class PersistenceSSEClient {
     this.eventSource = es;
 
     es.onopen = () => {
+      const wasReconnect = this.hasConnectedOnce;
+      this.hasConnectedOnce = true;
       this.reconnectAttempts = 0;
+      this.resetWatchdog();
+      if (wasReconnect) {
+        this.callbacks.onReconnect?.();
+      }
     };
 
+    if (typeof es.addEventListener === "function") {
+      es.addEventListener("ping", () => {
+        this.resetWatchdog();
+      });
+    }
+
     es.onmessage = (event) => {
+      this.resetWatchdog();
       try {
         const data = JSON.parse(event.data);
         if (data?.type === "nodes_updated") {
           if (data.senderId && data.senderId === api.clientId) return;
-          this.callbacks.onNodesUpdated(data.serverTime);
+          const removed = [
+            ...(Array.isArray(data.deletedIds) ? data.deletedIds : []),
+            ...(Array.isArray(data.removedIds) ? data.removedIds : []),
+          ];
+          this.callbacks.onNodesUpdated(
+            data.serverTime,
+            removed.length > 0 ? removed : undefined,
+          );
         }
       } catch {
         // Пропускаем служебные SSE-сообщения (например ": ping")
@@ -94,6 +136,10 @@ export class PersistenceSSEClient {
   }
 
   close(): void {
+    if (this.watchdogTimeout !== null) {
+      clearTimeout(this.watchdogTimeout);
+      this.watchdogTimeout = null;
+    }
     if (this.reconnectTimeout !== null) {
       clearTimeout(this.reconnectTimeout);
       this.reconnectTimeout = null;

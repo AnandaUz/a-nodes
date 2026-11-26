@@ -1,7 +1,7 @@
 import { Store, EVENTS } from "./store";
 import { NodeRenderer } from "@/features/nodes/nodeRenderer";
 import { Desk } from "@features/desk/desk";
-import { getToken } from "@services/auth.service";
+import { getToken, getUser } from "@services/auth.service";
 import { ServerPersistence } from "./serverPersistence";
 import { NodeManager } from "@features/nodes/NodeManager";
 import { initCommands, resetCommands } from "./commands";
@@ -161,9 +161,18 @@ export class Core {
       }),
       this.store.on(EVENTS.server.loaded, (snapshot) => {
         this.nodeManager.loadSnapshot(snapshot);
-        if (snapshot.breadcrumbs) {
+        const user = getUser();
+        const isHome =
+          this.mode.deskId === "root" ||
+          Boolean(
+            user?.settings?.homeId && this.mode.deskId === user.settings.homeId,
+          );
+
+        if (isHome) {
+          breadcrumbsService.clear();
+        } else if (snapshot.breadcrumbs) {
           breadcrumbsService.setItems(snapshot.breadcrumbs);
-        } else if (this.mode.deskId === "root") {
+        } else {
           breadcrumbsService.clear();
         }
       }),

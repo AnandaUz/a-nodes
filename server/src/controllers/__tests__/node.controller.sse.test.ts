@@ -252,4 +252,93 @@ describe("node.controller: SSE-рассылка на родительские д
     expect(broadcastChannels).toContain(childPageId);
     expect(broadcastChannels).toContain(parentDeskId);
   });
+
+  it("deleteNodeController пакетное удаление корневой ноды рассылает nodes_updated в канал root:${userId}", async () => {
+    const deletedId = new mongoose.Types.ObjectId().toString();
+    const userId = new mongoose.Types.ObjectId().toString();
+
+    (Node.find as any).mockImplementation((filter: any) => {
+      if (filter._id && filter._id.$in) {
+        return createChainableQuery([
+          {
+            _id: new mongoose.Types.ObjectId(deletedId),
+            pI: null,
+            UI: new mongoose.Types.ObjectId(userId),
+            T: 1,
+          },
+        ]);
+      }
+      return createChainableQuery([]);
+    });
+
+    const req: any = {
+      body: { ids: [deletedId] },
+      user: { id: userId },
+      headers: { "x-client-id": "client-batch" },
+    };
+
+    const res: any = {
+      json: vi.fn(),
+      status: vi.fn().mockReturnThis(),
+    };
+
+    await deleteNodeController(req, res);
+
+    expect(res.json).toHaveBeenCalled();
+    const broadcastChannels = broadcastSpy.mock.calls.map((c: any[]) => c[0]);
+    expect(broadcastChannels).toContain(`root:${userId}`);
+  });
+
+  it("saveNodesController при смене pI ноды передает removedIds в SSE старой доски", async () => {
+    const oldDeskId = new mongoose.Types.ObjectId().toString();
+    const newDeskId = new mongoose.Types.ObjectId().toString();
+    const nodeId = new mongoose.Types.ObjectId().toString();
+    const userId = new mongoose.Types.ObjectId().toString();
+
+    const getUserOwnedPageIdsMock = vi.mocked(getUserOwnedPageIds);
+    getUserOwnedPageIdsMock.mockResolvedValue(new Set([oldDeskId, newDeskId]));
+
+    (Node.find as any).mockImplementation((filter: any) => {
+      // Существующий документ со старым pI
+      if (filter._id && filter._id.$in) {
+        return createChainableQuery([
+          {
+            _id: new mongoose.Types.ObjectId(nodeId),
+            pI: new mongoose.Types.ObjectId(oldDeskId),
+            T: 1,
+          },
+        ]);
+      }
+      return createChainableQuery([]);
+    });
+
+    const req: any = {
+      body: {
+        nodes: [
+          {
+            _id: nodeId,
+            pI: newDeskId,
+            t: "Перенесённая нода",
+          },
+        ],
+      },
+      user: { id: userId },
+      headers: { "x-client-id": "client-move" },
+    };
+
+    const res: any = {
+      json: vi.fn(),
+      status: vi.fn().mockReturnThis(),
+    };
+
+    await saveNodesController(req, res);
+
+    expect(res.json).toHaveBeenCalled();
+    const oldDeskCall = broadcastSpy.mock.calls.find((c: any[]) => c[0] === oldDeskId);
+    expect(oldDeskCall).toBeDefined();
+    expect(oldDeskCall[1]).toMatchObject({
+      type: "nodes_updated",
+      removedIds: [nodeId],
+    });
+  });
 });

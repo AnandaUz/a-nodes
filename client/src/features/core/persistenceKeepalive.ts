@@ -65,17 +65,21 @@ export function flushPendingViaKeepalive(
   }
 
   if (deleteIds.length > 0) {
-    try {
-      fetch(`${API_URL}/nodes`, {
-        method: "DELETE",
-        keepalive: true,
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-          "X-Client-Id": api.clientId,
-        },
-        body: JSON.stringify({ ids: deleteIds.slice(0, 500) }),
-      }).catch(() => {});
-    } catch {}
+    const DELETE_CHUNK_SIZE = 500;
+    for (let i = 0; i < deleteIds.length; i += DELETE_CHUNK_SIZE) {
+      const chunk = deleteIds.slice(i, i + DELETE_CHUNK_SIZE);
+      try {
+        fetch(`${API_URL}/nodes`, {
+          method: "DELETE",
+          keepalive: true,
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+            "X-Client-Id": api.clientId,
+          },
+          body: JSON.stringify({ ids: chunk }),
+        }).catch(() => {});
+      } catch {}
+    }
   }
 }

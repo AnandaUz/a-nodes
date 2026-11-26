@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import { Node } from "../models/Node";
+import { User } from "../models/User";
 import {
   isValidObjectId,
   PUBLIC_READONLY_PAGE_IDS,
@@ -36,9 +37,11 @@ export async function getNodesAndPageByNodeId(
     nodeQuery.UI = new mongoose.Types.ObjectId(userId);
   }
 
-  // Дельта-синхронизация: возвращаем только изменившиеся/удаленные после since
+  // Дельта-синхронизация: возвращаем изменившиеся/удаленные после since с безопасным окном перекрытия (1000мс)
   if (since && !isNaN(since.getTime())) {
-    nodeQuery.lU = { $gt: since };
+    const OVERLAP_MS = 1000;
+    const overlapSince = new Date(Math.max(0, since.getTime() - OVERLAP_MS));
+    nodeQuery.lU = { $gte: overlapSince };
   } else {
     nodeQuery.inTrash = { $ne: true };
     nodeQuery.$or = [
@@ -136,9 +139,17 @@ export async function getNodesAndPageByNodeId(
   }
 
   const breadcrumbs: { id: string; title: string }[] = [];
-  const ownedPagesForBreadcrumbs = userId
-    ? await getUserOwnedPageIds(userId)
-    : new Set<string>();
+  const [ownedPagesForBreadcrumbs, userDoc] = await Promise.all([
+    userId ? getUserOwnedPageIds(userId) : Promise.resolve(new Set<string>()),
+    userId && isValidObjectId(userId)
+      ? User.findById(new mongoose.Types.ObjectId(userId))
+          .select("settings.homeId")
+          .lean()
+      : Promise.resolve(null),
+  ]);
+  const userHomeId = userDoc?.settings?.homeId
+    ? String(userDoc.settings.homeId)
+    : null;
 
   let targetPageNode: any = pageNode;
   if (!targetPageNode && !isRoot && isValidObjectId(nodeId)) {
@@ -154,10 +165,28 @@ export async function getNodesAndPageByNodeId(
   }
 
   if (targetPageNode && !isRoot) {
-    breadcrumbs.unshift({
-      id: targetPageNode._id.toString(),
-      title: targetPageNode.t || targetPageNode.title || "",
-    });
+    const targetIdStr = targetPageNode._id.toString();
+    const isTargetHome =
+      (userHomeId && targetIdStr === userHomeId) ||
+      (() => {
+        const raw = targetPageNode.t || targetPageNode.title || "";
+        const clean = raw
+          .replace(/^[^\p{L}\p{N}]+/u, "")
+          .trim()
+          .toLowerCase();
+        return (
+          clean === "главная" ||
+          clean === "главная страница" ||
+          clean === "home"
+        );
+      })();
+
+    if (!isTargetHome) {
+      breadcrumbs.unshift({
+        id: targetIdStr,
+        title: targetPageNode.t || targetPageNode.title || "",
+      });
+    }
 
     const firstParentId = targetPageNode.pI;
     if (firstParentId && isValidObjectId(firstParentId.toString())) {
@@ -222,6 +251,7 @@ export async function getNodesAndPageByNodeId(
             .trim()
             .toLowerCase();
           const isHomeDesk =
+            (userHomeId && parentIdStr === userHomeId) ||
             cleanTitle === "главная" ||
             cleanTitle === "главная страница" ||
             cleanTitle === "home";

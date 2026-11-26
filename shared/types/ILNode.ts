@@ -53,4 +53,7 @@ export interface ILNode {
   selectedOutLID?: number | undefined;
   outLimit?: number | undefined;
   out?: IOutFrameData[] | null | undefined;
+  v?: number | undefined;
+  baseV?: number | undefined;
+  pendingRemoteUpdate?: import("./INodeDB").INodeSnapshot | undefined;
 }

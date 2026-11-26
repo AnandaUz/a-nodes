@@ -213,6 +213,9 @@ export interface INodeDB {
   D?: number | null | undefined; //переменные для repeatMode и разных дат
   i?: boolean | null | undefined;
   o?: boolean | null | undefined;
+  v?: number | undefined;
+  baseV?: number | undefined;
+  restore?: boolean | undefined;
 }
 
 export interface INodeSnapshot extends INodeDB {
@@ -463,6 +466,8 @@ export function toDB(node: ILNode): INodeSnapshot {
     lU: node.lastUpdate,
     T: node.type,
     t: node.title,
+    v: node.v,
+    baseV: node.baseV ?? node.v,
     // ok: this.ok,
   };
   // родители фреймов
@@ -614,6 +619,10 @@ export function fromDB(db: INodeSnapshot | INodeDB, node: ILNode) {
     node.frame.isFrameOut = Boolean(db.o);
   }
   const snapshot = db as INodeSnapshot;
+  if (db.v !== undefined) {
+    node.v = db.v;
+    node.baseV = db.v;
+  }
   if (snapshot.isLockedInOutFrame) {
     node.isLockedInOutFrame = true;
     node.outFrameLID = snapshot.outFrameLID;

@@ -1,27 +1,33 @@
 ## Синхронизация и кэш / Persistence & Offline Cache
 
-Дебаунс-синхронизация грязных нод с сервером, офлайн-очередь и локальный IndexedDB-кэш снапшотов досок.
+Надёжная синхронизация данных графа узлов между локальным IndexedDB-кэшем, сервером MongoDB и клиентами в разных вкладках и браузерах.
 
 ### Term Mapping
 
-- **ServerPersistence**: Клиентский менеджер батчевого сохранения (`dirtyNodes`), дебаунса и `flushSync`.
-- **deskSnapshotStore**: IndexedDB-хранилище кэша досок и отложенных мутаций (`pending_mutations`).
-- **nodeSerialization**: Преобразование между моделью `LNode` и компактным DTO `INodeDB`.
+- **ServerPersistence**: Клиентский координатор жизненного цикла синхронизации, дебаунса, backoff-повторов и дельт.
+- **SyncStatus / syncStatus**: Единый конечный автомат статуса (`synced`, `saving`, `syncing`, `offline`, `error`).
+- **deskSnapshotStore**: Хранилище снимков досок и `pending_mutations` в IndexedDB с взаимным исключением через `Web Locks API` и `enqueueWrite`.
+- **TabSyncChannel**: Широковещательный межвкладочный канал `BroadcastChannel` для координации вкладок одного браузера.
+- **Node Revisions (`v`, `baseV`)**: Монотонные серверные ревизии для полевого объединения правок и предотвращения тихих перезаписей.
+- **Детерминированное разрешение `lID`**: Схождение к единому `lID` без циклов при одновременном создании узлов в разных браузерах.
 
 ### Code References
 
-- **Logic / Managers**:
-  - [serverPersistence.ts](file:///a:/a-node_2.0/client/src/features/core/serverPersistence.ts) — Дебаунс-сохранение, дельта-подгрузка, жизненный цикл синхронизации.
-  - [persistenceKeepalive.ts](file:///a:/a-node_2.0/client/src/features/core/persistenceKeepalive.ts) — Синхронный сброс чанками `<= 48 KiB` при `beforeunload` (`keepalive`).
-  - [persistenceSSE.ts](file:///a:/a-node_2.0/client/src/features/core/persistenceSSE.ts) — Клиентский `EventSource` с тикетами и backoff-переподключением.
-  - [deskSnapshotStore.ts](file:///a:/a-node_2.0/client/src/services/storage/deskSnapshotStore.ts) — IndexedDB снапшоты досок и офлайн-очередь.
-  - [nodeSerialization.ts](file:///a:/a-node_2.0/client/src/features/nodes/nodeSerialization.ts) (+ `nodeInstantiate.ts`, `nodeSnapshotDiff.ts`) — Сериализация/десериализация и diff графа нод.
-  - [INodeDB.ts](file:///a:/a-node_2.0/shared/types/INodeDB.ts) — Упаковка битовых полей `s`, `L`, `A`, `D`, `P`.
+- **Client**:
+  - [serverPersistence.ts](file:///a:/a-node_2.0/client/src/features/core/serverPersistence.ts) — Дебаунс-сохранение, `applyDelta`, обработка ошибок и keepalive.
+  - [syncStatus.ts](file:///a:/a-node_2.0/client/src/features/core/syncStatus.ts) — Менеджер состояний синхронизации.
+  - [tabSyncChannel.ts](file:///a:/a-node_2.0/client/src/services/storage/tabSyncChannel.ts) — Межвкладочный обмен событиями мутаций.
+  - [deskSnapshotStore.ts](file:///a:/a-node_2.0/client/src/services/storage/deskSnapshotStore.ts) — IndexedDB-снапшоты с `withStorageLock`.
+  - [nodeSnapshotDiff.ts](file:///a:/a-node_2.0/client/src/features/nodes/nodeSnapshotDiff.ts) — Точечный diff дельт, санитация связей и разрешение коллизий `lID`.
+- **Server**:
+  - [node.service.ts](file:///a:/a-node_2.0/server/src/services/node.service.ts) — Полевой merge при конфликте версий `baseV < v`, защита от воскрешения `inTrash`.
+  - [nodeRead.service.ts](file:///a:/a-node_2.0/server/src/services/nodeRead.service.ts) — Окно перекрытия дельты `since - 1000ms`.
+  - [sse.service.ts](file:///a:/a-node_2.0/server/src/services/sse.service.ts) — Шина `RealtimeBus` и stateless HMAC-тикеты.
 
 ### Lifecycle
 
-1. **Пометка грязной ноды**: Мутация вызывает `node.save()` → нода попадает в `dirtyNodes`.
-2. **Дебаунс**: По таймеру `ServerPersistence` формирует батч через `toDB()`.
-3. **Локальный кэш**: Состояние доски и ожидающие мутации фиксируются в `deskSnapshotStore`.
-4. **Отправка**: `PUT /nodes/saveNodes` отправляет батч на сервер (`Node.bulkWrite`).
-5. **Выгрузка вкладки**: `beforeunload` вызывает `flushSync()` через `fetch(..., { keepalive: true })`.
+1. **Локальная мутация**: Изменение узла помещает его в `dirtyNodes`, статус переходит в `saving`.
+2. **Сериализация и запись в IndexedDB**: Снимок доски и `pending_mutations` атомарно сериализуются под Web Lock.
+3. **Отправка на сервер**: `PUT /nodes/saveNodes` отправляет батч с `baseV`; сервер атомарно инкрементирует `v` и фиксирует монотонный `serverTime`.
+4. **SSE & Tab-Sync оповещение**: Сервер рассылает `nodes_updated` другим браузерам; текущая вкладка уведомляет соседние через `TabSyncChannel`.
+5. **Точечная дельта**: Получатели подтягивают изменения через безопасное окно дельты, детерминированно разрешают коллизии `lID` и точечно обновляют граф.

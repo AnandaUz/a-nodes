@@ -2,6 +2,7 @@ import html from "./loading.html?raw";
 import "./loading.scss";
 
 import { DisposableComponent } from "@/components/base/DisposableComponent";
+import { syncStatus } from "@/features/core/syncStatus";
 
 export class CLoading extends DisposableComponent {
   private canvas!: HTMLCanvasElement;
@@ -10,6 +11,7 @@ export class CLoading extends DisposableComponent {
   private nodes!: { x: number; y: number; vx: number; vy: number }[];
 
   private isMini = false;
+  private static isMiniActive = false;
   private W = 200;
   private H = 200;
   private R = 10;
@@ -48,10 +50,42 @@ export class CLoading extends DisposableComponent {
     }));
 
     if (this.isMini) {
-      this.listen(window, "loader:mini:show", () => this.show());
-      this.listen(window, "loader:mini:hide", () => this.hide());
-      this.listen(window, "loader:reset", () => this.hide());
-      this.listen(window, "auth:logout", () => this.hide());
+      this.listen(window, "sync:status", (e: Event) => {
+        const detail = (e as CustomEvent).detail;
+        if (detail) {
+          if (detail.state === "saving" || detail.state === "syncing") {
+            CLoading.isMiniActive = true;
+            this.show();
+          } else if (detail.state === "synced") {
+            CLoading.isMiniActive = false;
+            this.hide();
+          }
+        }
+      });
+      this.listen(window, "loader:mini:show", () => {
+        CLoading.isMiniActive = true;
+        this.show();
+      });
+      this.listen(window, "loader:mini:hide", () => {
+        CLoading.isMiniActive = false;
+        this.hide();
+      });
+      this.listen(window, "loader:reset", () => {
+        CLoading.isMiniActive = false;
+        this.hide();
+      });
+      this.listen(window, "auth:logout", () => {
+        CLoading.isMiniActive = false;
+        this.hide();
+      });
+      const current = syncStatus.getStatus();
+      if (
+        current.state === "saving" ||
+        current.state === "syncing" ||
+        CLoading.isMiniActive
+      ) {
+        this.show();
+      }
     }
   }
 

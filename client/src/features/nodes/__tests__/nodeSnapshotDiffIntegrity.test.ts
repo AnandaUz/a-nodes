@@ -1,0 +1,93 @@
+import { describe, it, expect, beforeEach } from "vitest";
+import { NodeManager } from "../NodeManager";
+import { diffDeskSnapshot } from "../nodeSnapshotDiff";
+import { NODE_TYPES } from "../node-registry";
+import type { LNode_TextEdit } from "../LNode/LNode_TextEdit";
+
+describe("Целостность графа при diffDeskSnapshot (Этап 6)", () => {
+  let manager: NodeManager;
+
+  beforeEach(() => {
+    manager = new NodeManager();
+  });
+
+  it("детерминированно разрешает коллизию lID: побеждает узел с большим числом связей", () => {
+    // Узел 1 с дочерним элементом
+    const node1 = manager.addNode(NODE_TYPES.TEXT_EDIT.id) as LNode_TextEdit;
+    node1._id = "id-bbb";
+    node1.lID = 42;
+    manager.registerNode(node1);
+
+    const child = manager.addNode(NODE_TYPES.TEXT_EDIT.id) as LNode_TextEdit;
+    child._id = "id-child";
+    child.lID = 43;
+    child.list.parentLID = 42;
+    child.list.parentNode = node1;
+    if (!node1.list.children) node1.list.children = new Set();
+    node1.list.children.add(child);
+    manager.registerNode(child);
+
+    // Узел 2 без связей, но с тем же lID = 42
+    const node2 = manager.addNode(NODE_TYPES.TEXT_EDIT.id) as LNode_TextEdit;
+    node2._id = "id-aaa";
+    node2.lID = 42;
+    manager.registerNode(node2);
+
+    diffDeskSnapshot(manager, { nodes: [], pageNode: null }, { isDelta: true });
+
+    // node1 имел связи -> он должен сохранить lID = 42
+    expect(node1.lID).toBe(42);
+    // node2 без связей -> ему должен быть назначен новый свободный lID != 42
+    expect(node2.lID).not.toBe(42);
+    expect(manager.getNodeByLID(42)).toBe(node1);
+  });
+
+  it("детерминированно разрешает коллизию lID при равных связях: побеждает меньший _id", () => {
+    const nodeA = manager.addNode(NODE_TYPES.TEXT_EDIT.id) as LNode_TextEdit;
+    nodeA._id = "000000000000000000000001";
+    nodeA.lID = 77;
+    manager.registerNode(nodeA);
+
+    const nodeB = manager.addNode(NODE_TYPES.TEXT_EDIT.id) as LNode_TextEdit;
+    nodeB._id = "000000000000000000000002";
+    nodeB.lID = 77;
+    manager.registerNode(nodeB);
+
+    diffDeskSnapshot(manager, { nodes: [], pageNode: null }, { isDelta: true });
+
+    // Меньший _id побеждает
+    expect(nodeA.lID).toBe(77);
+    expect(nodeB.lID).not.toBe(77);
+    expect(manager.getNodeByLID(77)).toBe(nodeA);
+  });
+
+  it("санитирует связи списка при удалении родительской ноды в дельте", () => {
+    const parent = manager.addNode(NODE_TYPES.TEXT_EDIT.id) as LNode_TextEdit;
+    parent._id = "parent-id";
+    parent.lID = 10;
+    manager.registerNode(parent);
+
+    const child = manager.addNode(NODE_TYPES.TEXT_EDIT.id) as LNode_TextEdit;
+    child._id = "child-id";
+    child.lID = 11;
+    child.list.parentLID = 10;
+    child.list.parentNode = parent;
+    child.list.tab = 1;
+    child.list.index = 0;
+    if (!parent.list.children) parent.list.children = new Set();
+    parent.list.children.add(child);
+    manager.registerNode(child);
+
+    // Удаляем родительский узел через дельту
+    diffDeskSnapshot(
+      manager,
+      { nodes: [], pageNode: null, removedIds: ["parent-id"] },
+      { isDelta: true },
+    );
+
+    expect(manager.getNodeById("parent-id")).toBeUndefined();
+    expect(child.list.parentNode).toBeNull();
+    expect(child.list.parentLID).toBe(0);
+    expect(child.list.tab).toBe(0);
+  });
+});

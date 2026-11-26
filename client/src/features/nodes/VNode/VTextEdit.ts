@@ -1,4 +1,6 @@
 import Tools from "@/features/core/Tools";
+import { core } from "@/features/core/core";
+import { applyPendingRemoteUpdate } from "../nodeSnapshotDiff";
 import { escapeHtml } from "@/features/core/escapeHtml";
 import type { LNode_TextEdit } from "../LNode/LNode_TextEdit";
 import { VNode } from "./VNode";
@@ -50,6 +52,9 @@ export default class VTextEdit extends VNode {
 
     this.titleEl.addEventListener("blur", () => {
       (this.node as LNode_TextEdit).turnOff_EditTitleMode();
+      if (this.node.pendingRemoteUpdate && core.nodeManager) {
+        applyPendingRemoteUpdate(this.node, core.nodeManager);
+      }
     });
   }
 

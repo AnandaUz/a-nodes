@@ -4,9 +4,10 @@ import Tools from "./Tools";
 import type { LNode } from "@/features/nodes/LNode/LNode";
 import { NODE_TYPES } from "@/features/nodes/node-registry";
 import { toDB, type INodeDB } from "@shared/types/INodeDB";
-import type { DeskSnapshot } from "./interfaces";
+import type { DeskSnapshot, BreadcrumbItem } from "./interfaces";
 import { areSnapshotsEqual } from "@/features/nodes/snapshotUtils";
 import { breadcrumbsService } from "@/features/breadcrumbs/breadcrumbsService";
+import { getUser } from "@services/auth.service";
 import {
   deskSnapshotStore,
   getPendingMutations,
@@ -14,6 +15,8 @@ import {
 } from "@services/storage";
 import { flushPendingViaKeepalive } from "./persistenceKeepalive";
 import { PersistenceSSEClient } from "./persistenceSSE";
+import { tabSyncChannel } from "@/services/storage/tabSyncChannel";
+import { syncStatus } from "./syncStatus";
 
 interface ServerPersistenceOptions {
   apiUrl: string; // например '/api/desks'
@@ -40,24 +43,50 @@ export class ServerPersistence {
   private isSaving = false;
   private isUnmounted = false;
   private isFlushingUnmount = false;
+  private retryCount = 0;
+  private readonly INITIAL_RETRY_DELAY_MS = 1000;
+  private readonly MAX_RETRY_DELAY_MS = 30000;
 
   private sseClient: PersistenceSSEClient;
+  private backgroundAbortController: AbortController = new AbortController();
   private lastServerTime: string | null = null;
+  private lastBreadcrumbs: BreadcrumbItem[] | null = null;
   private isFetchingDelta = false;
   private hasPendingDelta = false;
   private lastDeltaFetchTime = 0;
+  private pendingRemovedIds = new Set<string>();
+  private reconciliationTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(opts: ServerPersistenceOptions) {
     this.opts = opts;
     this.sseClient = new PersistenceSSEClient({
       deskId: opts.deskId,
       isActive: () => !this.isUnmounted && core.serverPersistence === this,
-      onNodesUpdated: (serverTime) => {
+      onNodesUpdated: (serverTime, removedIds) => {
+        if (removedIds) {
+          removedIds.forEach((id) => this.pendingRemovedIds.add(id));
+        }
         void this.applyDelta(serverTime);
+      },
+      onReconnect: () => {
+        void this.applyDelta();
       },
     });
 
+    const unsubTabSync = tabSyncChannel.subscribe((msg) => {
+      if (this.isUnmounted || core.serverPersistence !== this) return;
+      if (msg.deskId !== this.opts.deskId || msg.senderId === api.clientId) return;
+
+      if (msg.type === "desk_mutation") {
+        if (msg.removedIds) {
+          msg.removedIds.forEach((id) => this.pendingRemovedIds.add(id));
+        }
+        void this.applyDelta(msg.serverTime);
+      }
+    });
+
     this.unsubscribers = [
+      unsubTabSync,
       core.store.on(EVENTS.node.updated, (node) => {
         this.updateNode(node);
       }),
@@ -68,12 +97,25 @@ export class ServerPersistence {
 
     if (typeof window !== "undefined") {
       window.addEventListener("beforeunload", this.onBeforeUnload);
+      window.addEventListener("pagehide", this.onBeforeUnload);
       window.addEventListener("focus", this.onVisibilityOrFocus);
       window.addEventListener("online", this.onOnline);
     }
     if (typeof document !== "undefined") {
       document.addEventListener("visibilitychange", this.onVisibilityOrFocus);
     }
+
+    this.reconciliationTimer = setInterval(() => {
+      if (
+        !this.isUnmounted &&
+        core.serverPersistence === this &&
+        typeof document !== "undefined" &&
+        document.visibilityState === "visible"
+      ) {
+        void this.applyDelta();
+      }
+    }, 60000);
+    (this.reconciliationTimer as any)?.unref?.();
   }
   async init(): Promise<void> {
     let hasCache = false;
@@ -86,9 +128,13 @@ export class ServerPersistence {
       if (this.isUnmounted || core.serverPersistence !== this) return;
 
       if (pending) {
+        const pendingTime = pending.updatedAt ?? Date.now();
         for (const node of pending.nodes) {
           const key = node._id || String(node.s ?? "");
-          if (key) this.restoredDirtyNodes.set(key, node);
+          if (key) {
+            (node as any)._pendingTime = pendingTime;
+            this.restoredDirtyNodes.set(key, node);
+          }
         }
         for (const id of pending.deletedIds) {
           this.pendingDeleteIds.add(id);
@@ -115,6 +161,9 @@ export class ServerPersistence {
 
       const mergedNodes = Array.from(mergedMap.values());
       if (mergedNodes.length > 0 || (cached && cached.pageNode)) {
+        if (cached?.breadcrumbs) {
+          this.lastBreadcrumbs = cached.breadcrumbs;
+        }
         const effectiveCached: DeskSnapshot = {
           nodes: mergedNodes,
           pageNode: cached?.pageNode ?? null,
@@ -134,9 +183,14 @@ export class ServerPersistence {
           window.dispatchEvent(new CustomEvent("loader:mini:show"));
         }
         try {
-          await this.load(cachedSnapshot);
-        } catch (err) {
-          console.warn("[ServerPersistence] Фоновая загрузка нод не удалась:", err);
+          const timeoutPromise = new Promise<void>((_, reject) =>
+            setTimeout(() => reject(new Error("Timeout")), 15000),
+          );
+          await Promise.race([this.load(cachedSnapshot), timeoutPromise]);
+        } catch (err: any) {
+          if (err?.name !== "AbortError") {
+            console.warn("[ServerPersistence] Фоновая загрузка нод не удалась:", err);
+          }
         } finally {
           if (typeof window !== "undefined") {
             window.dispatchEvent(new CustomEvent("loader:mini:hide"));
@@ -144,8 +198,10 @@ export class ServerPersistence {
         }
       })();
     } else {
-      await this.load().catch((err) => {
-        console.warn("[ServerPersistence] Загрузка нод не удалась:", err);
+      await this.load().catch((err: any) => {
+        if (err?.name !== "AbortError") {
+          console.warn("[ServerPersistence] Загрузка нод не удалась:", err);
+        }
       });
     }
 
@@ -172,6 +228,17 @@ export class ServerPersistence {
 
   private hasPendingMutations(): boolean {
     return this.hasQueuedMutations() || this.hasInFlightMutations();
+  }
+
+  private getPendingCount(): number {
+    return (
+      this.dirtyNodes.size +
+      this.restoredDirtyNodes.size +
+      this.pendingDeleteIds.size +
+      this.inFlightDirtyNodes.size +
+      this.inFlightRestoredNodes.size +
+      this.inFlightDeleteIds.size
+    );
   }
 
   private isPendingOrInFlightDelete(id?: string): boolean {
@@ -248,15 +315,32 @@ export class ServerPersistence {
 
   private async load(cachedSnapshot?: DeskSnapshot | null): Promise<void> {
     if (this.hasQueuedMutations()) {
-      await this.save();
+      this.scheduleSave();
     }
     if (this.isUnmounted || core.serverPersistence !== this) return;
 
-    const response = await api.loadNodes(this.opts.deskId);
+    const response = await api.loadNodes(
+      this.opts.deskId,
+      undefined,
+      this.backgroundAbortController.signal,
+    );
     if (this.isUnmounted || core.serverPersistence !== this) return;
     if (response) {
       if (response.serverTime) {
         this.lastServerTime = response.serverTime;
+      }
+      if (Array.isArray(response.nodes)) {
+        for (const sNode of response.nodes) {
+          if (!sNode._id) continue;
+          const restored = this.restoredDirtyNodes.get(sNode._id);
+          if (restored) {
+            const pTime = (restored as any)._pendingTime ?? 0;
+            const sTime = sNode.lU ? new Date(sNode.lU).getTime() : 0;
+            if (sTime > pTime) {
+              this.restoredDirtyNodes.delete(sNode._id);
+            }
+          }
+        }
       }
       const nodes = (response.nodes || []).filter(
         (n: { _id?: string }) => !this.isPendingOrInFlightDelete(n._id),
@@ -266,6 +350,9 @@ export class ServerPersistence {
         pageNode: response.pageNode || null,
         breadcrumbs: response.breadcrumbs || [],
       };
+      if (response.breadcrumbs) {
+        this.lastBreadcrumbs = response.breadcrumbs;
+      }
 
       if (!this.hasPendingMutations() && !this.isUnmounted && core.serverPersistence === this) {
         void deskSnapshotStore.setSnapshot(this.opts.deskId, freshSnapshot);
@@ -352,6 +439,7 @@ export class ServerPersistence {
       return;
     }
     this.isSaving = true;
+    syncStatus.setStatus({ state: "saving", pendingCount: this.getPendingCount() });
 
     const dirtyList = Array.from(this.dirtyNodes).filter((n) => n._id !== "");
     const liveDirtyIds = new Set(
@@ -366,18 +454,33 @@ export class ServerPersistence {
       db: toDB(node),
     }));
 
-    const snapshotMap = new Map<string, INodeDB>();
+    const itemsToSend: Array<{ node?: LNode; db: INodeDB }> = [];
+    const keyToIndex = new Map<string, number>();
+
     for (const [, db] of restoredEntries) {
       if (db._id && (this.pendingDeleteIds.has(db._id) || this.inFlightDeleteIds.has(db._id))) continue;
       const key = db._id || String(db.s ?? "");
-      if (key && !snapshotMap.has(key)) snapshotMap.set(key, db);
+      if (key && !keyToIndex.has(key)) {
+        keyToIndex.set(key, itemsToSend.length);
+        itemsToSend.push({ db });
+      }
     }
+
     for (const { node, db } of dirtySnapshots) {
       if (node.inTrash || (db._id && (this.pendingDeleteIds.has(db._id) || this.inFlightDeleteIds.has(db._id)))) continue;
-      const key = db._id || String(node.lID || "") || String(db.s ?? "");
-      if (key) snapshotMap.set(key, db);
+      const key = db._id || (node.lID ? String(node.lID) : "") || String(db.s ?? "");
+      if (key) {
+        if (keyToIndex.has(key)) {
+          const idx = keyToIndex.get(key)!;
+          itemsToSend[idx] = { node, db };
+        } else {
+          keyToIndex.set(key, itemsToSend.length);
+          itemsToSend.push({ node, db });
+        }
+      }
     }
-    const snapshot = Array.from(snapshotMap.values());
+
+    const snapshot = itemsToSend.map((item) => item.db);
     const deleteIds = Array.from(this.pendingDeleteIds);
 
     this.inFlightRestoredNodes.clear();
@@ -401,59 +504,131 @@ export class ServerPersistence {
     try {
       if (snapshot.length > 0) {
         try {
-          const ids = await api.saveNodes(snapshot);
+          const saveRes = await api.saveNodes(
+            snapshot,
+            allowWhenUnmounted ? undefined : this.backgroundAbortController.signal,
+          );
           this.inFlightRestoredNodes.clear();
           this.inFlightDirtyNodes.clear();
+          const ids = Array.isArray(saveRes) ? saveRes : saveRes?.ids;
+          const returnedServerTime = Array.isArray(saveRes)
+            ? undefined
+            : saveRes?.serverTime;
           if (
             Array.isArray(ids) &&
             !this.isUnmounted &&
             core.serverPersistence === this
           ) {
-            const offset = restoredList.length;
-            dirtyList.forEach((node, index) => {
-              const savedId = ids[offset + index];
-              const cb = this.pendingCreateCallbacks.get(node);
-              if (cb && savedId) {
-                this.pendingCreateCallbacks.delete(node);
-                cb(savedId);
-              }
-              if (savedId) {
-                node._id = savedId;
+            const updateDate = returnedServerTime
+              ? new Date(returnedServerTime)
+              : null;
+            itemsToSend.forEach((item, index) => {
+              const savedId = ids[index];
+              if (item.node && savedId) {
+                const cb = this.pendingCreateCallbacks.get(item.node);
+                if (cb) {
+                  this.pendingCreateCallbacks.delete(item.node);
+                  cb(savedId);
+                }
+                item.node._id = savedId;
+                if (updateDate) {
+                  item.node.lastUpdate = updateDate;
+                }
               }
             });
+
+            if (returnedServerTime) {
+              if (
+                !this.lastServerTime ||
+                new Date(returnedServerTime) > new Date(this.lastServerTime)
+              ) {
+                this.lastServerTime = returnedServerTime;
+              }
+            }
+
+            const rejectedDeletedIds: string[] = Array.isArray(saveRes)
+              ? []
+              : (saveRes as any)?.rejectedDeletedIds || [];
+            if (rejectedDeletedIds.length > 0 && core.nodeManager) {
+              for (const rejId of rejectedDeletedIds) {
+                this.pendingDeleteIds.delete(rejId);
+                const localNode = Array.from(core.nodeManager.nodes).find(
+                  (n) => n._id === rejId,
+                );
+                if (localNode && !localNode.inTrash) {
+                  localNode.inTrash = true;
+                  core.nodeManager.unregisterNode(localNode);
+                  core.nodeManager.spatialIndex.remove(localNode);
+                  localNode.remove();
+                }
+              }
+            }
           }
+          this.retryCount = 0;
           hasChanges = true;
-        } catch (err) {
+          tabSyncChannel.postMessage({
+            type: "desk_mutation",
+            deskId: this.opts.deskId,
+            senderId: api.clientId,
+            ...(returnedServerTime ? { serverTime: returnedServerTime } : {}),
+          });
+        } catch (err: any) {
           this.inFlightRestoredNodes.clear();
           this.inFlightDirtyNodes.clear();
-          // при ошибке возвращаем ноды обратно в очередь, не воскрешая удалённые
-          const currentLiveIds = new Set(
-            Array.from(this.dirtyNodes)
-              .map((n) => n._id)
-              .filter((id): id is string => Boolean(id)),
-          );
-          dirtySnapshots.forEach(({ node, db }) => {
-            const id = db._id || node._id;
-            if (node.inTrash || (id && this.isPendingOrInFlightDelete(id))) return;
-            if (this.isUnmounted) {
-              const key = id || String(db.s ?? "");
-              if (key && !this.restoredDirtyNodes.has(key)) {
-                this.restoredDirtyNodes.set(key, db);
+          const isTerminal =
+            err instanceof Error &&
+            (err.message.includes("400") ||
+              err.message.includes("401") ||
+              err.message.includes("403") ||
+              err.message.includes("404") ||
+              err.message.includes("Сессия истекла"));
+
+          if (isTerminal) {
+            console.error("[ServerPersistence] Терминальная ошибка сохранения:", err);
+            syncStatus.setStatus({
+              state: "error",
+              pendingCount: this.getPendingCount(),
+              errorMessage: err?.message || "Ошибка сохранения",
+            });
+            if (typeof window !== "undefined") {
+              window.dispatchEvent(
+                new CustomEvent("toast:error", {
+                  detail: { message: err?.message || "Ошибка сохранения" },
+                }),
+              );
+            }
+            this.retryCount = 0;
+          } else {
+            // при сетевых/5xx/429 ошибках возвращаем ноды обратно в очередь
+            const currentLiveIds = new Set(
+              Array.from(this.dirtyNodes)
+                .map((n) => n._id)
+                .filter((id): id is string => Boolean(id)),
+            );
+            dirtySnapshots.forEach(({ node, db }) => {
+              const id = db._id || node._id;
+              if (node.inTrash || (id && this.isPendingOrInFlightDelete(id))) return;
+              if (this.isUnmounted) {
+                const key = id || String(db.s ?? "");
+                if (key && !this.restoredDirtyNodes.has(key)) {
+                  this.restoredDirtyNodes.set(key, db);
+                }
+              } else {
+                this.dirtyNodes.add(node);
+                if (id) currentLiveIds.add(id);
               }
-            } else {
-              this.dirtyNodes.add(node);
-              if (id) currentLiveIds.add(id);
-            }
-          });
-          restoredList.forEach((n) => {
-            if (n.inTrash || (n._id && this.isPendingOrInFlightDelete(n._id))) return;
-            if (n._id && currentLiveIds.has(n._id)) return;
-            const key = n._id || String(n.s ?? "");
-            if (key && !this.restoredDirtyNodes.has(key)) {
-              this.restoredDirtyNodes.set(key, n);
-            }
-          });
-          console.warn("[ServerPersistence] Ошибка сохранения:", err);
+            });
+            restoredList.forEach((n) => {
+              if (n.inTrash || (n._id && this.isPendingOrInFlightDelete(n._id))) return;
+              if (n._id && currentLiveIds.has(n._id)) return;
+              const key = n._id || String(n.s ?? "");
+              if (key && !this.restoredDirtyNodes.has(key)) {
+                this.restoredDirtyNodes.set(key, n);
+              }
+            });
+            console.warn("[ServerPersistence] Ошибка сохранения:", err);
+            this.handleRetryError();
+          }
         }
       }
 
@@ -462,6 +637,12 @@ export class ServerPersistence {
           await api.deleteNodesBatch(deleteIds);
           this.inFlightDeleteIds.clear();
           hasChanges = true;
+          tabSyncChannel.postMessage({
+            type: "desk_mutation",
+            deskId: this.opts.deskId,
+            senderId: api.clientId,
+            removedIds: deleteIds,
+          });
         } catch (err) {
           this.inFlightDeleteIds.clear();
           const isNotFound =
@@ -497,18 +678,41 @@ export class ServerPersistence {
         core.serverPersistence === this &&
         this.hasQueuedMutations()
       ) {
+        syncStatus.setStatus({ state: "saving", pendingCount: this.getPendingCount() });
         this.scheduleSave();
       } else if (this.isFlushingUnmount && this.hasQueuedMutations()) {
         this.isFlushingUnmount = false;
         if (hasChanges) {
           void this.save(true);
         }
+      } else {
+        syncStatus.setStatus({
+          state: "synced",
+          pendingCount: 0,
+          lastSyncTime: Date.now(),
+        });
       }
     }
   }
 
-  scheduleSave(): void {
+  private handleRetryError(): void {
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      syncStatus.setStatus({ state: "offline", pendingCount: this.getPendingCount() });
+      return;
+    }
+    syncStatus.setStatus({ state: "saving", pendingCount: this.getPendingCount() });
+    const backoff = Math.min(
+      this.MAX_RETRY_DELAY_MS,
+      this.INITIAL_RETRY_DELAY_MS * Math.pow(2, Math.min(this.retryCount, 5)),
+    );
+    const jitter = Math.floor(Math.random() * 50);
+    this.retryCount++;
+    this.scheduleSave(backoff + jitter);
+  }
+
+  scheduleSave(delayMs = DEBOUNCE_MS): void {
     if (this.isUnmounted || core.serverPersistence !== this) return;
+    syncStatus.setStatus({ state: "saving", pendingCount: this.getPendingCount() });
     if (this.isScheduleMicrotaskQueued) return;
     this.isScheduleMicrotaskQueued = true;
     queueMicrotask(() => {
@@ -520,7 +724,7 @@ export class ServerPersistence {
         if (this.isUnmounted || core.serverPersistence !== this) return;
         void this.save();
         this.debounceTimer = null;
-      }, DEBOUNCE_MS);
+      }, delayMs);
     });
   }
 
@@ -552,8 +756,25 @@ export class ServerPersistence {
               ? { ...snap, out: n.out }
               : snap;
           });
-        const pageNode = core.nodeManager.pageNode ? toDB(core.nodeManager.pageNode) : null;
-        const breadcrumbs = breadcrumbsService.getItems();
+        const pageNode = core.nodeManager.pageNode
+          ? {
+              ...toDB(core.nodeManager.pageNode),
+              ...(core.nodeManager.pageNode.out !== undefined
+                ? { out: core.nodeManager.pageNode.out }
+                : {}),
+            }
+          : null;
+        const user = getUser();
+        const isHome =
+          this.opts.deskId === "root" ||
+          Boolean(
+            user?.settings?.homeId && this.opts.deskId === user.settings.homeId,
+          );
+
+        const breadcrumbs = isHome
+          ? []
+          : (this.lastBreadcrumbs ?? breadcrumbsService.getItems());
+
         void deskSnapshotStore.setSnapshot(this.opts.deskId, {
           nodes,
           pageNode,
@@ -587,6 +808,11 @@ export class ServerPersistence {
   };
 
   private onOnline = () => {
+    this.retryCount = 0;
+    if (this.debounceTimer !== null) {
+      clearTimeout(this.debounceTimer);
+      this.debounceTimer = null;
+    }
     void (async () => {
       if (this.hasPendingMutations()) {
         await this.save();
@@ -616,12 +842,17 @@ export class ServerPersistence {
       return;
     }
     this.isFetchingDelta = true;
+    syncStatus.setStatus({ state: "syncing", pendingCount: this.getPendingCount() });
     try {
       do {
         this.hasPendingDelta = false;
         this.lastDeltaFetchTime = Date.now();
         const since = this.lastServerTime ?? undefined;
-        const response = await api.loadNodes(this.opts.deskId, since);
+        const response = await api.loadNodes(
+          this.opts.deskId,
+          since,
+          this.backgroundAbortController.signal,
+        );
         if (this.isUnmounted || core.serverPersistence !== this) return;
         if (response) {
           if (response.serverTime) {
@@ -633,16 +864,21 @@ export class ServerPersistence {
           const deltaNodes = (response.nodes || []).filter(
             (n: { _id?: string }) => !this.isPendingOrInFlightDelete(n._id),
           );
+          const removedBatch = Array.from(this.pendingRemovedIds);
+          this.pendingRemovedIds.clear();
           const deltaSnapshot: DeskSnapshot = {
             nodes: deltaNodes,
             pageNode: response.pageNode || null,
+            ...(removedBatch.length > 0 ? { removedIds: removedBatch } : {}),
           };
 
           if (this.isUnmounted || core.serverPersistence !== this) return;
 
           if (
             core.nodeManager &&
-            (deltaSnapshot.nodes.length > 0 || deltaSnapshot.pageNode)
+            (deltaSnapshot.nodes.length > 0 ||
+              deltaSnapshot.pageNode ||
+              (deltaSnapshot.removedIds && deltaSnapshot.removedIds.length > 0))
           ) {
             const { nodes: protectedNodes, ids: protectedIds } =
               this.getProtectedDirtySet();
@@ -659,6 +895,9 @@ export class ServerPersistence {
       console.warn("[ServerPersistence] Ошибка применения SSE-дельты:", err);
     } finally {
       this.isFetchingDelta = false;
+      if (!this.hasPendingMutations()) {
+        syncStatus.setStatus({ state: "synced", pendingCount: 0 });
+      }
     }
   }
 
@@ -693,20 +932,24 @@ export class ServerPersistence {
     this.persistPendingMutations();
 
     this.isUnmounted = true;
+    syncStatus.setStatus({ state: "synced", pendingCount: 0 });
+    if (this.reconciliationTimer !== null) {
+      clearInterval(this.reconciliationTimer);
+      this.reconciliationTimer = null;
+    }
+    this.backgroundAbortController.abort();
     this.closeSSE();
     this.unsubscribers.forEach((fn) => fn());
     this.unsubscribers = [];
     if (typeof window !== "undefined") {
       window.removeEventListener("beforeunload", this.onBeforeUnload);
+      window.removeEventListener("pagehide", this.onBeforeUnload);
       window.removeEventListener("focus", this.onVisibilityOrFocus);
       window.removeEventListener("online", this.onOnline);
     }
     if (typeof document !== "undefined") {
       document.removeEventListener("visibilitychange", this.onVisibilityOrFocus);
     }
-
-    // Синхронный сброс keepalive-чанками (<= 48 KiB)
-    this.flushSync();
 
     if (this.hasQueuedMutations()) {
       if (this.isSaving) {

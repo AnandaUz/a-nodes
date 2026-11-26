@@ -15,6 +15,7 @@ class API {
   async fetchWithAuth(
     path: string,
     options: RequestInit = {},
+    timeoutMs = 25000,
   ): Promise<Response> {
     const headers = new Headers(options.headers);
     const token = getToken();
@@ -29,7 +30,20 @@ class API {
       headers.set("X-Client-Id", this.clientId);
     }
 
+    let signal = options.signal;
+    if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+      const timeoutSignal = AbortSignal.timeout(timeoutMs);
+      if (signal && typeof (AbortSignal as any).any === "function") {
+        signal = (AbortSignal as any).any([signal, timeoutSignal]);
+      } else if (!signal) {
+        signal = timeoutSignal;
+      }
+    }
+
     const config: RequestInit = { method: "GET", ...options, headers };
+    if (signal) {
+      config.signal = signal;
+    }
 
     try {
       const response = await fetch(`${this.API_URL}${path}`, config);
@@ -80,7 +94,7 @@ class API {
     return (await res.json()) as T;
   }
 
-  async loadNodes(parentId?: string, since?: string | Date) {
+  async loadNodes(parentId?: string, since?: string | Date, signal?: AbortSignal) {
     let query = "";
     if (since) {
       const sinceStr = since instanceof Date ? since.toISOString() : since;
@@ -88,6 +102,7 @@ class API {
     }
     const res = await this.fetchWithAuth(
       `/nodes/${parentId ?? "root"}${query}`,
+      signal ? { signal } : {},
     );
     if (!res.ok) {
       console.warn("[ServerPersistence] Ошибка загрузки:", res.status);
@@ -95,7 +110,7 @@ class API {
     }
     return await res.json();
   }
-  async saveNodes(nodes: INodeDB[]) {
+  async saveNodes(nodes: INodeDB[], signal?: AbortSignal) {
     const prepared = nodes.map((node) =>
       Object.fromEntries(
         Object.entries(node).map(([k, v]) => [k, v === undefined ? null : v]),
@@ -103,10 +118,13 @@ class API {
     );
     const data = { nodes: prepared };
 
-    const response = await this.fetchWithAuth("/nodes/saveNodes", {
+    const opts: RequestInit = {
       method: "PUT",
       body: JSON.stringify(data),
-    });
+    };
+    if (signal) opts.signal = signal;
+
+    const response = await this.fetchWithAuth("/nodes/saveNodes", opts);
     if (!response.ok) {
       let errMsg = `HTTP ${response.status}`;
       try {
@@ -120,25 +138,26 @@ class API {
     const result = (await response.json()) as
       | { ids?: string[]; serverTime?: string }
       | string[];
-    if (Array.isArray(result)) return result;
-    return result.ids || [];
+    return result;
   }
-  async deleteNode(id: string) {
+  async deleteNode(id: string, signal?: AbortSignal) {
     if (!id) return;
-    const response = await this.fetchWithAuth(`/nodes/${id}`, {
-      method: "DELETE",
-    });
+    const opts: RequestInit = { method: "DELETE" };
+    if (signal) opts.signal = signal;
+    const response = await this.fetchWithAuth(`/nodes/${id}`, opts);
     if (!response.ok) {
       throw new Error(`Ошибка удаления ноды: HTTP ${response.status}`);
     }
     return response.ok;
   }
-  async deleteNodesBatch(ids: string[]) {
+  async deleteNodesBatch(ids: string[], signal?: AbortSignal) {
     if (!ids || ids.length === 0) return;
-    const response = await this.fetchWithAuth("/nodes", {
+    const opts: RequestInit = {
       method: "DELETE",
       body: JSON.stringify({ ids }),
-    });
+    };
+    if (signal) opts.signal = signal;
+    const response = await this.fetchWithAuth("/nodes", opts);
     if (!response.ok) {
       throw new Error(`Ошибка пакетного удаления нод: HTTP ${response.status}`);
     }

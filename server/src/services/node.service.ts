@@ -57,6 +57,9 @@ const ALLOWED_NODE_FIELDS = new Set([
   "D",
   "i",
   "o",
+  "v",
+  "baseV",
+  "restore",
 ]);
 
 export async function bulkSaveNodes(nodes: any[], userId?: string) {
@@ -77,7 +80,7 @@ export async function bulkSaveNodes(nodes: any[], userId?: string) {
   const existingDocs =
     incomingIds.length > 0
       ? await Node.find({ _id: { $in: incomingIds } })
-          .select("_id pI UI T")
+          .select("_id pI UI T inTrash v t x y L f s A P D exData")
           .lean()
       : [];
   const existingMap = new Map(existingDocs.map((d) => [String(d._id), d]));
@@ -127,6 +130,7 @@ export async function bulkSaveNodes(nodes: any[], userId?: string) {
   let hasPageChanges = false;
   const validNodeIndexes: number[] = [];
   const operations: any[] = [];
+  const rejectedDeletedIds: string[] = [];
 
   for (let index = 0; index < nodes.length; index++) {
     const node = nodes[index];
@@ -134,6 +138,17 @@ export async function bulkSaveNodes(nodes: any[], userId?: string) {
     const { _id, UI: _ignoredUI, userId: _ignoredUserId, ...updateData } = node;
     const idStr = _id && isValidObjectId(String(_id)) ? String(_id) : undefined;
     const existingDoc = idStr ? existingMap.get(idStr) : undefined;
+
+    // Защита от воскрешения удалённых нод
+    if (existingDoc && (existingDoc as any).inTrash === true) {
+      const isRestoring = Boolean(
+        node.restore || updateData.restore || updateData.inTrash === false,
+      );
+      if (!isRestoring) {
+        if (idStr) rejectedDeletedIds.push(idStr);
+        continue;
+      }
+    }
 
     if (existingDoc && !(await isExistingDocOwned(existingDoc))) {
       continue;
@@ -209,11 +224,36 @@ export async function bulkSaveNodes(nodes: any[], userId?: string) {
     delete setFields.lastUpdate;
     setFields.lU = now;
 
+    // Полевой merge при конкурентном обновлении (baseV < existingDoc.v)
+    const baseV = node.baseV ?? (node as any).v;
+    const existingV = (existingDoc as any)?.v ?? 1;
+    if (existingDoc && typeof baseV === "number" && baseV < existingV) {
+      if (
+        node.t === undefined &&
+        (node as any).title === undefined &&
+        (existingDoc as any).t !== undefined
+      ) {
+        setFields.t = (existingDoc as any).t;
+      }
+      if (node.x === undefined && (existingDoc as any).x !== undefined) {
+        setFields.x = (existingDoc as any).x;
+      }
+      if (node.y === undefined && (existingDoc as any).y !== undefined) {
+        setFields.y = (existingDoc as any).y;
+      }
+    }
+
+    delete setFields.v;
+    delete setFields.baseV;
+    delete setFields.restore;
+
     for (const key of Object.keys(setFields)) {
       delete unsetFields[key];
     }
 
-    const update: Record<string, any> = {};
+    const update: Record<string, any> = {
+      $inc: { v: 1 },
+    };
     if (Object.keys(setFields).length > 0) update.$set = setFields;
     if (Object.keys(unsetFields).length > 0) update.$unset = unsetFields;
 
@@ -233,7 +273,14 @@ export async function bulkSaveNodes(nodes: any[], userId?: string) {
     });
   }
 
-  if (operations.length === 0) return { ids: [], serverTime: now, affectedPageIds: [] };
+  if (operations.length === 0) {
+    return {
+      ids: [],
+      serverTime: now,
+      affectedPageIds: [],
+      rejectedDeletedIds: Array.from(new Set(rejectedDeletedIds)),
+    };
+  }
 
   const result = await Node.bulkWrite(operations, { ordered: false });
 
@@ -258,16 +305,27 @@ export async function bulkSaveNodes(nodes: any[], userId?: string) {
 
   // Автоматическая синхронизация слепка `out` для страниц, внутри которых изменились ноды
   const affectedPageIds = new Set<string>();
+  const movedOutIdsByDesk = new Map<string, string[]>();
+
   for (const idx of validNodeIndexes) {
     const node = nodes[idx];
     const pid = node.pI ?? node.pageId;
-    if (pid && isValidObjectId(String(pid))) {
-      affectedPageIds.add(String(pid));
-    }
+    const newDesk = pid && isValidObjectId(String(pid)) ? String(pid) : "root";
+    affectedPageIds.add(newDesk);
+
     const idStr = node._id ? String(node._id) : undefined;
     const existingDoc = idStr ? existingMap.get(idStr) : undefined;
-    if (existingDoc?.pI && isValidObjectId(String(existingDoc.pI))) {
-      affectedPageIds.add(String(existingDoc.pI));
+    if (existingDoc) {
+      const oldDesk =
+        existingDoc.pI && isValidObjectId(String(existingDoc.pI))
+          ? String(existingDoc.pI)
+          : "root";
+      affectedPageIds.add(oldDesk);
+      if (oldDesk !== newDesk && idStr) {
+        const list = movedOutIdsByDesk.get(oldDesk) || [];
+        list.push(idStr);
+        movedOutIdsByDesk.set(oldDesk, list);
+      }
     }
   }
 
@@ -291,7 +349,13 @@ export async function bulkSaveNodes(nodes: any[], userId?: string) {
     await touchPagesForOutDelta(Array.from(affectedPageIds), now);
   }
 
-  return { ids, serverTime: now, affectedPageIds: Array.from(affectedPageIds) };
+  return {
+    ids,
+    serverTime: now,
+    affectedPageIds: Array.from(affectedPageIds),
+    movedOutIdsByDesk,
+    rejectedDeletedIds: Array.from(new Set(rejectedDeletedIds)),
+  };
 }
 
 export async function deleteNodeById(id: string, userId?: string) {
@@ -324,6 +388,8 @@ export async function deleteNodeById(id: string, userId?: string) {
   const affectedPages = new Set<string>();
   if (deleted?.pI && isValidObjectId(String(deleted.pI))) {
     affectedPages.add(String(deleted.pI));
+  } else {
+    affectedPages.add("root");
   }
 
   // Каскад для клонов удалённой ноды
@@ -381,6 +447,8 @@ export async function deleteNodesByIds(ids: string[], userId?: string) {
       if (doc.T === 4) hasDeletedPage = true;
       if (doc.pI && isValidObjectId(String(doc.pI))) {
         affectedPages.add(String(doc.pI));
+      } else {
+        affectedPages.add("root");
       }
     }
   }
@@ -418,6 +486,7 @@ export async function deleteNodesByIds(ids: string[], userId?: string) {
     deletedCount: res.modifiedCount,
     allowedIds: allowedIds.map((id) => id.toString()),
     affectedPageIds: Array.from(affectedPages),
+    serverTime: now,
   };
 }
 
@@ -453,7 +522,7 @@ export async function resolveParentDeskIds(
 export async function toggleNodeOk(
   nodeId: string,
   userId?: string,
-): Promise<{ node: any; ok: boolean; affectedPageIds: string[] }> {
+): Promise<{ node: any; ok: boolean; affectedPageIds: string[]; serverTime?: Date }> {
   if (!userId || !isValidObjectId(userId) || !isValidObjectId(nodeId)) {
     const err: any = new Error("Невалидный запрос или нет авторизации");
     err.status = 401;
@@ -495,6 +564,8 @@ export async function toggleNodeOk(
   const affectedPages = new Set<string>();
   if (existing.pI && isValidObjectId(String(existing.pI))) {
     affectedPages.add(String(existing.pI));
+  } else {
+    affectedPages.add("root");
   }
 
   // Каскад для клонов ноды:
@@ -517,6 +588,7 @@ export async function toggleNodeOk(
     node: existing,
     ok: nextOk,
     affectedPageIds: Array.from(affectedPages),
+    serverTime: now,
   };
 }
 

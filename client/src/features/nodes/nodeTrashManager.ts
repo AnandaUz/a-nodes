@@ -41,7 +41,6 @@ export function putNodeInTrash(
     node.vNode = undefined;
   } else {
     node.inTrash = true;
-    core.serverPersistence?.deleteNode(node);
     core.store.emit(EVENTS.node.inTrash, node);
     manager.unregisterNode(node);
     manager.spatialIndex.remove(node);

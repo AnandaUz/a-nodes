@@ -36,6 +36,10 @@ import { core, EVENTS } from "../core";
 import { Store } from "../store";
 import { ServerPersistence } from "../serverPersistence";
 import { LNode_TextEdit } from "@/features/nodes/LNode/LNode_TextEdit";
+import {
+  diffDeskSnapshot,
+  applyPendingRemoteUpdate,
+} from "@/features/nodes/nodeSnapshotDiff";
 
 function deferred<T>() {
   let resolve!: (v: T) => void;
@@ -67,6 +71,8 @@ class FakeEventSource {
   onerror: (() => void) | null = null;
   closed = false;
   url: string;
+  addEventListener(_event: string, _handler: (e: any) => void) {}
+  removeEventListener(_event: string, _handler: (e: any) => void) {}
   constructor(url: string) {
     this.url = url;
     FakeEventSource.instances.push(this);
@@ -188,11 +194,19 @@ describe("ServerPersistence", () => {
       msg(es, { type: "nodes_updated", senderId: "other", serverTime: "t5" });
       await flush();
       expect(mocks.api.loadNodes).toHaveBeenCalledTimes(1);
-      expect(mocks.api.loadNodes).toHaveBeenLastCalledWith("root", undefined);
+      expect(mocks.api.loadNodes).toHaveBeenLastCalledWith(
+        "root",
+        undefined,
+        expect.any(Object),
+      );
 
       msg(es, { type: "nodes_updated", senderId: "other" });
       await flush();
-      expect(mocks.api.loadNodes).toHaveBeenLastCalledWith("root", "t0");
+      expect(mocks.api.loadNodes).toHaveBeenLastCalledWith(
+        "root",
+        "t0",
+        expect.any(Object),
+      );
     });
 
     it("игнорирует собственные события и служебные сообщения", async () => {
@@ -305,19 +319,33 @@ describe("ServerPersistence", () => {
   });
 
   describe("unmount", () => {
-    it("сбрасывает грязные ноды keepalive-запросом и обычным save", async () => {
+    it("при unmount сбрасывает грязные ноды через save(true) без дублирующего keepalive", async () => {
       const nodeA = makeNode("a");
       void sp.updateNode(nodeA);
 
       sp.unmount();
       await flush();
 
+      // Обычный unmount не должен спамить keepalive fetch
+      expect(fetchMock).not.toHaveBeenCalledWith(
+        expect.stringContaining("/nodes/saveNodes"),
+        expect.objectContaining({ keepalive: true }),
+      );
+      expect(mocks.api.saveNodes).toHaveBeenCalledTimes(1);
+      expect(mocks.savePendingMutations).toHaveBeenCalled();
+    });
+
+    it("при beforeunload отправляет keepalive запрос", async () => {
+      const nodeA = makeNode("a");
+      void sp.updateNode(nodeA);
+
+      (sp as any).onBeforeUnload();
+      await flush();
+
       expect(fetchMock).toHaveBeenCalledWith(
         expect.stringContaining("/nodes/saveNodes"),
         expect.objectContaining({ method: "PUT", keepalive: true }),
       );
-      expect(mocks.api.saveNodes).toHaveBeenCalledTimes(1);
-      expect(mocks.savePendingMutations).toHaveBeenCalled();
     });
 
     it("отписывается от событий и закрывает SSE", async () => {
@@ -359,6 +387,161 @@ describe("ServerPersistence", () => {
       saving.resolve(["a"]);
       await flush();
       expect(mocks.api.saveNodes).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe("маппинг ID и фоновая загрузка", () => {
+    it("сохраняет точный 1:1 маппинг ID нод без смещения индексов", async () => {
+      const node1 = makeNode("n1");
+      const node2 = makeNode("n2");
+      // Имитируем наличие записи в restoredDirtyNodes
+      (sp as any).restoredDirtyNodes.set("oldKey", { _id: "oldKey", s: 10 });
+
+      mocks.api.saveNodes.mockImplementation(async (snapshot: any[]) => {
+        // Сервер возвращает массив IDs той же длины, что и snapshot
+        return snapshot.map((item) => (item._id ? `${item._id}_saved` : "gen_id"));
+      });
+
+      void sp.updateNode(node1);
+      void sp.updateNode(node2);
+      await (sp as any).save();
+
+      expect(node1._id).toBe("n1_saved");
+      expect(node2._id).toBe("n2_saved");
+    });
+
+    it("кэширует pageNode вместе с полем out", async () => {
+      const pNode = makeNode("p1");
+      (pNode as any).out = "preview_test";
+      core.nodeManager = {
+        nodes: new Set(),
+        pageNode: pNode as any,
+        applyDeltaSnapshot,
+      } as any;
+
+      (sp as any).cacheCurrentNodes(true);
+
+      expect(mocks.setSnapshot).toHaveBeenCalledWith(
+        "root",
+        expect.objectContaining({
+          pageNode: expect.objectContaining({
+            _id: "p1",
+            out: "preview_test",
+          }),
+        }),
+      );
+    });
+
+    it("фоновая загрузка при зависании сети завершается по таймауту и скрывает мини-лоадер", async () => {
+      mocks.getSnapshot.mockResolvedValueOnce({
+        nodes: [{ _id: "cached1" }],
+        pageNode: null,
+      });
+      // Бесконечно висящий запрос loadNodes
+      mocks.api.loadNodes.mockReturnValueOnce(new Promise(() => {}));
+
+      const hideListener = vi.fn();
+      window.addEventListener("loader:mini:hide", hideListener);
+
+      const sp2 = new ServerPersistence({ apiUrl: "/api/desks", deskId: "root" });
+      core.serverPersistence = sp2;
+      await sp2.init();
+
+      await vi.advanceTimersByTimeAsync(16000);
+      expect(hideListener).toHaveBeenCalled();
+
+      window.removeEventListener("loader:mini:hide", hideListener);
+      sp2.unmount();
+    });
+
+    it("синхронизирует серверное время и обновляет node.lastUpdate после сохранения", async () => {
+      const node1 = makeNode("n1");
+      const sTime = "2026-11-26T12:00:00.000Z";
+      mocks.api.saveNodes.mockResolvedValueOnce({
+        ids: ["n1"],
+        serverTime: sTime,
+      });
+
+      void sp.updateNode(node1);
+      await (sp as any).save();
+
+      expect(node1.lastUpdate).toEqual(new Date(sTime));
+      expect((sp as any).lastServerTime).toBe(sTime);
+    });
+
+    it("при 5xx ошибке выполняет retry с backoff, а при терминальной 400 не зацикливает", async () => {
+      const node1 = makeNode("n1");
+      mocks.api.saveNodes.mockRejectedValueOnce(new Error("HTTP 500"));
+
+      void sp.updateNode(node1);
+      await (sp as any).save();
+
+      // Должен увеличиться retryCount
+      expect((sp as any).retryCount).toBe(1);
+
+      // Теперь терминальная ошибка 400
+      mocks.api.saveNodes.mockRejectedValueOnce(new Error("HTTP 400 Bad Request"));
+      await (sp as any).save();
+      expect((sp as any).retryCount).toBe(0);
+    });
+
+    it("отбрасывает устаревшие pending_mutations, если на сервере нода новее", async () => {
+      mocks.getSnapshot.mockResolvedValueOnce(null);
+      mocks.getPendingMutations.mockResolvedValueOnce({
+        nodes: [{ _id: "stale_node", t: "old" } as any],
+        deletedIds: [],
+        updatedAt: 1000,
+      });
+
+      mocks.api.loadNodes.mockResolvedValueOnce({
+        nodes: [{ _id: "stale_node", t: "fresh", lU: new Date(5000).toISOString() }],
+        serverTime: "t5",
+      });
+
+      const sp2 = new ServerPersistence({ apiUrl: "/api/desks", deskId: "root" });
+      core.serverPersistence = sp2;
+      await sp2.init();
+
+      // Устаревшая нода должна быть удалена из restoredDirtyNodes
+      expect((sp2 as any).restoredDirtyNodes.has("stale_node")).toBe(false);
+      sp2.unmount();
+    });
+
+    it("правка в фокусе + входящая дельта буферизует обновление до blur", () => {
+      const node = makeNode("focused1");
+      node.title = "Мой локальный текст";
+      const dirtyNodes = new Set([node]);
+
+      const manager = {
+        nodes: new Set([node]),
+        nodesByLID: new Map(),
+        registerNode: vi.fn(),
+        unregisterNode: vi.fn(),
+        spatialIndex: { remove: vi.fn(), insert: vi.fn() },
+        initCloneLinks: vi.fn(),
+        setPositionForAllLinkedChildNodes: vi.fn(),
+      } as any;
+
+      const incomingSnapshot = {
+        nodes: [{ _id: "focused1", t: "Серверный текст", x: 300, y: 400 }],
+        pageNode: null,
+      };
+
+      diffDeskSnapshot(manager, incomingSnapshot as any, {
+        isDelta: true,
+        dirtyNodes,
+      });
+
+      // Локальный текст не перетёрт, дельта сохранена в pendingRemoteUpdate
+      expect(node.title).toBe("Мой локальный текст");
+      expect(node.pendingRemoteUpdate).toBeDefined();
+      expect(node.pendingRemoteUpdate?.x).toBe(300);
+
+      // При вызове applyPendingRemoteUpdate (при blur) изменения применяются
+      applyPendingRemoteUpdate(node, manager);
+      expect(node.pendingRemoteUpdate).toBeUndefined();
+      expect(node.x).toBe(300);
+      expect(node.y).toBe(400);
     });
   });
 });

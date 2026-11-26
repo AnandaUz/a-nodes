@@ -5,6 +5,7 @@ import { LEGACY_STORAGE_KEYS, getScopedDeskId } from "./storageKeys";
 export interface PendingMutations {
   nodes: INodeDB[];
   deletedIds: string[];
+  updatedAt?: number;
 }
 
 interface StoredSnapshotRecord {
@@ -27,10 +28,58 @@ const MUTATIONS_STORE_NAME = "pending_mutations";
 const MAX_SNAPSHOTS = 50;
 const MAX_MEMORY_FALLBACK = 20;
 
+async function withStorageLock<T>(
+  lockKey: string,
+  fn: () => Promise<T>,
+): Promise<T> {
+  if (
+    typeof navigator !== "undefined" &&
+    "locks" in navigator &&
+    typeof navigator.locks?.request === "function"
+  ) {
+    return navigator.locks.request(`anodes_storage_${lockKey}`, async () => {
+      return fn();
+    });
+  }
+  return fn();
+}
+
 class DeskSnapshotStore {
   private dbPromise: Promise<IDBDatabase | null> | null = null;
   private memoryFallback = new Map<string, DeskSnapshot>();
   private mutationsFallback = new Map<string, PendingMutations>();
+  private writeQueues = new Map<string, Promise<void>>();
+
+  private enqueueWrite<T>(deskId: string, task: () => Promise<T>): Promise<T> {
+    const key = getScopedDeskId(deskId);
+    const prev = this.writeQueues.get(key) ?? Promise.resolve();
+    let resolveRes!: (v: T) => void;
+    let rejectRes!: (e: any) => void;
+    const taskPromise = new Promise<T>((res, rej) => {
+      resolveRes = res;
+      rejectRes = rej;
+    });
+
+    const next = prev
+      .catch(() => {})
+      .then(async () => {
+        try {
+          const res = await withStorageLock(key, () => task());
+          resolveRes(res);
+        } catch (e) {
+          rejectRes(e);
+        }
+      });
+
+    this.writeQueues.set(key, next);
+    next.finally(() => {
+      if (this.writeQueues.get(key) === next) {
+        this.writeQueues.delete(key);
+      }
+    });
+
+    return taskPromise;
+  }
 
   private setMemoryFallback(key: string, snapshot: DeskSnapshot): void {
     if (this.memoryFallback.size >= MAX_MEMORY_FALLBACK) {
@@ -139,6 +188,10 @@ class DeskSnapshotStore {
   }
 
   async setSnapshot(deskId: string, snapshot: DeskSnapshot): Promise<void> {
+    return this.enqueueWrite(deskId, () => this.writeSnapshotToDB(deskId, snapshot));
+  }
+
+  private async writeSnapshotToDB(deskId: string, snapshot: DeskSnapshot): Promise<void> {
     const key = getScopedDeskId(deskId);
     this.removeLegacyKey(deskId);
 
@@ -234,13 +287,23 @@ class DeskSnapshotStore {
     nodes: INodeDB[],
     deletedIds: string[],
   ): Promise<void> {
+    return this.enqueueWrite(deskId, () =>
+      this.writePendingMutationsToDB(deskId, nodes, deletedIds),
+    );
+  }
+
+  private async writePendingMutationsToDB(
+    deskId: string,
+    nodes: INodeDB[],
+    deletedIds: string[],
+  ): Promise<void> {
     const key = getScopedDeskId(deskId);
     const isEmpty = nodes.length === 0 && deletedIds.length === 0;
     if (isEmpty) {
       this.mutationsFallback.delete(key);
       if (key !== deskId) this.mutationsFallback.delete(deskId);
     } else {
-      this.mutationsFallback.set(key, { nodes, deletedIds });
+      this.mutationsFallback.set(key, { nodes, deletedIds, updatedAt: Date.now() });
     }
 
     const db = await this.getDB();
@@ -294,6 +357,7 @@ class DeskSnapshotStore {
             resolve({
               nodes: record.nodes ?? [],
               deletedIds: record.deletedIds ?? [],
+              updatedAt: record.updatedAt,
             });
           } else if (key !== deskId) {
             const legReq = store.get(deskId);
@@ -307,6 +371,7 @@ class DeskSnapshotStore {
                 resolve({
                   nodes: legRecord.nodes ?? [],
                   deletedIds: legRecord.deletedIds ?? [],
+                  updatedAt: legRecord.updatedAt,
                 });
               } else {
                 resolve(this.mutationsFallback.get(key) ?? this.mutationsFallback.get(deskId) ?? null);

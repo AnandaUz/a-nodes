@@ -3,6 +3,7 @@ import { core } from "@/features/core/core";
 import Tools from "@/features/core/Tools";
 import VTextEdit from "@/features/nodes/VNode/VTextEdit";
 import { breadcrumbsService } from "@/features/breadcrumbs/breadcrumbsService";
+import { getUser } from "@/services/auth.service";
 
 export class VPage extends VTextEdit {
   ensureFrameBtn() {
@@ -108,10 +109,26 @@ export class VPage extends VTextEdit {
         } else {
           const deskTargetId =
             essUrl && /^[a-f0-9]{24}$/i.test(essUrl) ? essUrl : _id;
-          breadcrumbsService.pushItem({
-            id: deskTargetId || _id || "",
-            title: this.node.title || "Доска",
-          });
+          const user = getUser();
+          const isCurrentDeskHome =
+            core.mode.deskId === "root" ||
+            Boolean(
+              user?.settings?.homeId && core.mode.deskId === user.settings.homeId,
+            );
+
+          if (isCurrentDeskHome) {
+            breadcrumbsService.setItems([
+              {
+                id: deskTargetId || _id || "",
+                title: this.node.title || "Доска",
+              },
+            ]);
+          } else {
+            breadcrumbsService.pushItem({
+              id: deskTargetId || _id || "",
+              title: this.node.title || "Доска",
+            });
+          }
           router.navigate(url);
         }
       };

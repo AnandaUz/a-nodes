@@ -9,8 +9,18 @@ export interface DeskSnapshot {
   nodes: INodeSnapshot[];
   pageNode: INodeSnapshot | null;
   breadcrumbs?: BreadcrumbItem[] | undefined;
+  removedIds?: string[] | undefined;
 }
 export interface Command {
   execute: () => void;
   undo: () => void;
+}
+
+export type SyncState = "synced" | "saving" | "syncing" | "offline" | "error";
+
+export interface SyncStatus {
+  state: SyncState;
+  pendingCount: number;
+  lastSyncTime?: number | undefined;
+  errorMessage?: string | undefined;
 }

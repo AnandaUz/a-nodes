@@ -28,6 +28,7 @@ const exDataSchema = new mongoose.Schema(
 
 const nodeSchema = new mongoose.Schema<INodeDocument>({
   s: { type: Number }, // разные переменные
+  v: { type: Number, default: 1 }, // ревизия узла
   //   _id: {
   //     type: mongoose.Schema.Types.ObjectId,
   //     required: true,s
