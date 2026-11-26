@@ -12,6 +12,28 @@ class API {
       ? crypto.randomUUID()
       : `${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
 
+  private buildSignal(
+    callerSignal: AbortSignal | null | undefined,
+    timeoutMs: number,
+  ): AbortSignal | undefined {
+    let signal: AbortSignal | undefined = callerSignal ?? undefined;
+    if (
+      typeof AbortSignal !== "undefined" &&
+      typeof AbortSignal.timeout === "function"
+    ) {
+      const timeoutSignal = AbortSignal.timeout(timeoutMs);
+      const abortSignalWithAny = AbortSignal as typeof AbortSignal & {
+        any?: (signals: AbortSignal[]) => AbortSignal;
+      };
+      if (signal && typeof abortSignalWithAny.any === "function") {
+        signal = abortSignalWithAny.any([signal, timeoutSignal]);
+      } else if (!signal) {
+        signal = timeoutSignal;
+      }
+    }
+    return signal;
+  }
+
   async fetchWithAuth(
     path: string,
     options: RequestInit = {},
@@ -30,19 +52,11 @@ class API {
       headers.set("X-Client-Id", this.clientId);
     }
 
-    let signal = options.signal;
-    if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
-      const timeoutSignal = AbortSignal.timeout(timeoutMs);
-      if (signal && typeof (AbortSignal as any).any === "function") {
-        signal = (AbortSignal as any).any([signal, timeoutSignal]);
-      } else if (!signal) {
-        signal = timeoutSignal;
-      }
-    }
+    let activeSignal = this.buildSignal(options.signal, timeoutMs);
 
     const config: RequestInit = { method: "GET", ...options, headers };
-    if (signal) {
-      config.signal = signal;
+    if (activeSignal) {
+      config.signal = activeSignal;
     }
 
     try {
@@ -61,13 +75,13 @@ class API {
           throw authErr;
         }
         headers.set("Authorization", `Bearer ${newToken}`);
-        const retryResponse = await fetch(`${this.API_URL}${path}`, {
+        activeSignal = this.buildSignal(options.signal, timeoutMs);
+        const retryConfig: RequestInit = {
           ...config,
           headers,
-        });
-        if (typeof window !== "undefined") {
-          window.dispatchEvent(new CustomEvent("connection:online"));
-        }
+          ...(activeSignal ? { signal: activeSignal } : {}),
+        };
+        const retryResponse = await fetch(`${this.API_URL}${path}`, retryConfig);
         return retryResponse;
       }
 
@@ -75,16 +89,20 @@ class API {
         window.dispatchEvent(new CustomEvent("connection:online"));
       }
       return response;
-    } catch (err: any) {
+    } catch (err: unknown) {
+      const errObj =
+        err && typeof err === "object"
+          ? (err as { name?: string; status?: number; message?: string })
+          : null;
       const isAbort =
-        err?.name === "AbortError" ||
+        errObj?.name === "AbortError" ||
         (err instanceof Error && err.name === "AbortError") ||
-        Boolean(signal?.aborted);
+        Boolean(activeSignal?.aborted);
       if (
         typeof window !== "undefined" &&
         !isAbort &&
-        err?.status !== 401 &&
-        !String(err?.message || "").includes("Сессия истекла")
+        errObj?.status !== 401 &&
+        !String(errObj?.message || "").includes("Сессия истекла")
       ) {
         window.dispatchEvent(new CustomEvent("connection:offline"));
       }
@@ -92,7 +110,7 @@ class API {
     }
   }
 
-  async post<T = any>(path: string, body?: any): Promise<T> {
+  async post<T = unknown>(path: string, body?: unknown): Promise<T> {
     const opts: RequestInit = { method: "POST" };
     if (body !== undefined) {
       opts.body = JSON.stringify(body);
@@ -143,8 +161,10 @@ class API {
           errMsg = `HTTP ${response.status}: ${errJson.message || errJson.error}`;
         }
         if (Array.isArray(errJson?.details) && errJson.details.length > 0) {
-          const detailsStr = errJson.details
-            .map((d: any) => `${d.path ? d.path + ": " : ""}${d.message}`)
+          const detailsStr = (
+            errJson.details as Array<{ path?: string; message?: string }>
+          )
+            .map((d) => `${d.path ? d.path + ": " : ""}${d.message ?? ""}`)
             .join("; ");
           errMsg = `${errMsg} (${detailsStr})`;
         }

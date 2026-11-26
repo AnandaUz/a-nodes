@@ -96,6 +96,28 @@ describe("DTO Валидация (Zod)", () => {
         }).success,
       ).toBe(true);
     });
+
+    it("валидирует dirtyFields и отбрасывает неизвестные поля без passthrough", () => {
+      const parsed = saveNodesDtoSchema.safeParse({
+        nodes: [
+          {
+            t: "Node",
+            dirtyFields: ["text", "pos"],
+            unknownField: "should-be-stripped",
+          },
+        ],
+      });
+      expect(parsed.success).toBe(true);
+      if (parsed.success) {
+        expect(parsed.data.nodes[0].dirtyFields).toEqual(["text", "pos"]);
+        expect("unknownField" in parsed.data.nodes[0]).toBe(false);
+      }
+
+      const invalidDirty = saveNodesDtoSchema.safeParse({
+        nodes: [{ t: "Node", dirtyFields: ["invalid_group"] }],
+      });
+      expect(invalidDirty.success).toBe(false);
+    });
   });
 
   describe("deleteNodesDtoSchema", () => {
@@ -113,11 +135,15 @@ describe("DTO Валидация (Zod)", () => {
   });
 
   describe("updateSettingsDtoSchema", () => {
-    it("принимает валидный homeId и отбрасывает некорректный", () => {
+    it("принимает валидный homeId, отбрасывает некорректный и срезает неизвестные поля", () => {
       const valid = {
-        settings: { homeId: "654321654321654321654321" },
+        settings: { homeId: "654321654321654321654321", extra: "nope" },
       };
-      expect(updateSettingsDtoSchema.safeParse(valid).success).toBe(true);
+      const parsed = updateSettingsDtoSchema.safeParse(valid);
+      expect(parsed.success).toBe(true);
+      if (parsed.success) {
+        expect("extra" in parsed.data.settings).toBe(false);
+      }
 
       const invalid = {
         settings: { homeId: "123" },

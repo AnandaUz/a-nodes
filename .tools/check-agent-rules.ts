@@ -56,26 +56,48 @@ function checkMarkdownLinks(): void {
     ...walkFiles(path.join(ROOT, "docs"), [".md"]),
   ].filter((p) => fs.existsSync(p));
 
-  const fileUrlRegex = /\]\(file:\/\/\/([^)#\s]+)(?:#[^)]*)?\)/g;
+  const fileUrlRegex = /\]\(file:\/\/([^)#\s]+)(?:#[^)]*)?\)/g;
 
   for (const file of mdFiles) {
     const content = fs.readFileSync(file, "utf8");
     const lines = content.split(/\r?\n/);
+    let inCodeBlock = false;
     lines.forEach((line, idx) => {
+      if (line.trim().startsWith("```")) {
+        inCodeBlock = !inCodeBlock;
+        return;
+      }
+      if (inCodeBlock) return;
+      const lineWithoutInlineCode = line.replace(/`[^`]*`/g, "");
       let match: RegExpExecArray | null;
       fileUrlRegex.lastIndex = 0;
-      while ((match = fileUrlRegex.exec(line)) !== null) {
-        const rawTarget = decodeURIComponent(match[1]);
+      while ((match = fileUrlRegex.exec(lineWithoutInlineCode)) !== null) {
+        const rawWithSlash = decodeURIComponent(match[1]);
+        if (!rawWithSlash.startsWith("/")) {
+          errors.push(`Битая ссылка (ожидался префикс file:///) в ${rel(file)}:${idx + 1} -> file://${rawWithSlash}`);
+          continue;
+        }
+        const rawTarget = rawWithSlash.slice(1);
+        const hasTraversal = rawTarget.split(/[\\/]/).some((seg) => seg === "." || seg === "..");
+        const isValidAbsoluteTarget =
+          process.platform === "win32"
+            ? /^[A-Za-z]:[\\/]/.test(rawTarget)
+            : rawTarget.startsWith("/");
         const normalizedTarget = path.normalize(rawTarget);
-        if (!path.isAbsolute(normalizedTarget) || !fs.existsSync(normalizedTarget)) {
-          errors.push(`Битая ссылка в ${rel(file)}:${idx + 1} -> ${rawTarget}`);
+        if (
+          hasTraversal ||
+          !isValidAbsoluteTarget ||
+          !path.isAbsolute(normalizedTarget) ||
+          !fs.existsSync(normalizedTarget)
+        ) {
+          errors.push(`Битая или относительная ссылка в ${rel(file)}:${idx + 1} -> ${rawTarget}`);
         }
       }
     });
   }
 }
 
-// 3. Проверка TS-правил: запрет прямого присваивания node.(s|L|A|D|P) = и запрет enum
+// 3. Проверка TS-правил: запрет прямого присваивания <var>.(s|L|A|D|P) = и запрет enum
 function checkTypeScriptRules(): void {
   const tsFiles = [
     ...walkFiles(path.join(ROOT, "client", "src"), [".ts"]),
@@ -83,7 +105,9 @@ function checkTypeScriptRules(): void {
     ...walkFiles(path.join(ROOT, "shared"), [".ts"]),
   ];
 
-  const packedAssignRegex = /\bnode\.(s|L|A|D|P)\s*=[^=]/;
+  const packedAssignRegex = /\b[A-Za-z_$][\w$]*\.(s|L|A|D|P)\s*=(?!=)\s*([^;]+)/;
+  const allowedPackedRhsRegex =
+    /^(null|undefined|patchLIDInS\(|patchFlagInS\(|packL\(|packP\()/;
   const enumRegex = /^\s*(export\s+)?(const\s+)?enum\s+\w+/;
 
   for (const file of tsFiles) {
@@ -96,8 +120,11 @@ function checkTypeScriptRules(): void {
       const trimmed = line.trim();
       if (trimmed.startsWith("//") || trimmed.startsWith("*")) return;
 
-      if (!isAllowedPacked && packedAssignRegex.test(line)) {
-        errors.push(`Прямое присваивание упакованного поля в ${r}:${idx + 1}: ${trimmed}`);
+      if (!isAllowedPacked) {
+        const packedMatch = packedAssignRegex.exec(line);
+        if (packedMatch && !allowedPackedRhsRegex.test(packedMatch[2].trim())) {
+          errors.push(`Прямое присваивание упакованного поля в ${r}:${idx + 1}: ${trimmed}`);
+        }
       }
       if (enumRegex.test(line)) {
         errors.push(`Запрещённый enum (erasableSyntaxOnly) в ${r}:${idx + 1}: ${trimmed}`);

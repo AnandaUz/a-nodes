@@ -1,6 +1,7 @@
 import { getUser } from "@/services/auth.service";
 import api from "@/features/core/api";
 import { escapeHtml } from "@/features/core/escapeHtml";
+import { isHttpUrl } from "@/features/core/urlUtils";
 import "./admin.scss";
 
 interface AdminUserStat {
@@ -86,7 +87,8 @@ export function adminPage() {
 
         const rows = users
           .map((u) => {
-            const avatarHtml = u.picture
+            const hasSafePicture = Boolean(u.picture && isHttpUrl(u.picture));
+            const avatarHtml = hasSafePicture
               ? `<img class="user-avatar" src="${escapeHtml(u.picture)}" alt="" referrerpolicy="no-referrer" />`
               : `<div class="user-avatar">${escapeHtml(u.name ? u.name.charAt(0).toUpperCase() : "?")}</div>`;
 
@@ -150,8 +152,9 @@ export function adminPage() {
           } else {
             renderTable(allUsers);
           }
-        } catch (err: any) {
-          contentEl.innerHTML = `<div class="admin-error">Ошибка загрузки: ${escapeHtml(err.message || String(err))}</div>`;
+        } catch (err: unknown) {
+          const errMessage = err instanceof Error ? err.message : String(err);
+          contentEl.innerHTML = `<div class="admin-error">Ошибка загрузки: ${escapeHtml(errMessage)}</div>`;
         } finally {
           if (refreshBtn) refreshBtn.disabled = false;
         }

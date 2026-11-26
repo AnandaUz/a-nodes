@@ -53,7 +53,6 @@ export class LNode_TextEdit extends LNode {
     if (core.mode.selectedVNodeCount > 1) {
       return;
     }
-    // console.log("turnOn", this.title);
     this.startTitle = this.title;
     const sourceNode = this.clones?.sourceNode as LNode_TextEdit | undefined;
     if (sourceNode && sourceNode !== this) {
@@ -74,7 +73,6 @@ export class LNode_TextEdit extends LNode {
   }
   turnOff_EditTitleMode() {
     if (!this.isEditMode) return;
-    // console.log("turnOff", this.title);
     core.mode.textEditing = false;
     core.mode.textNode = false;
     this.isEditMode = false;

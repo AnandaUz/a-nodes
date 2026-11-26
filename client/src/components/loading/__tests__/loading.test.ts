@@ -49,8 +49,7 @@ describe("Мини-индикатор синхронизации <c-loading mini
     expect(loader.classList.contains("show")).toBe(true);
   });
 
-  it("при успешном сохранении (synced) не исчезает мгновенно, а показывает индикатор успеха (success) в течение 1000 мс", () => {
-    // Взводим состояние saving и дожидаемся появления
+  it("при завершении сохранения в synced сразу прячется без отображения галочек", () => {
     syncStatus.setStatus({ state: "saving", pendingCount: 1 });
     vi.advanceTimersByTime(180);
     expect(loader.classList.contains("show")).toBe(true);
@@ -58,38 +57,18 @@ describe("Мини-индикатор синхронизации <c-loading mini
     // Переводим в synced
     syncStatus.setStatus({ state: "synced", pendingCount: 0 });
 
-    // Индикатор ДОЛЖЕН оставаться видимым и получить класс success и иконку успеха
-    expect(loader.classList.contains("show")).toBe(true);
-    expect(loader.classList.contains("success")).toBe(true);
-    expect(loader.dataset.syncState).toBe("synced");
-
-    // Спустя 500 мс всё ещё держится состояние успеха
-    vi.advanceTimersByTime(500);
-    expect(loader.classList.contains("show")).toBe(true);
-    expect(loader.classList.contains("success")).toBe(true);
-
-    // Спустя суммарно 1000 мс состояние успеха завершается и вызывается плавное скрытие
-    vi.advanceTimersByTime(500);
-    expect(loader.classList.contains("success")).toBe(false);
+    // Сразу прячется (класс show снят)
     expect(loader.classList.contains("show")).toBe(false);
+    expect(loader.querySelector(".sync-success-icon")).toBeNull();
   });
 
-  it("если во время показа успеха приходят новые изменения, лоадер сразу возвращается в режим сохранения", () => {
+  it("при сбросе лоадера или событии loader:reset отменяет таймер и скрывается", () => {
     syncStatus.setStatus({ state: "saving", pendingCount: 1 });
-    vi.advanceTimersByTime(180);
-    expect(loader.classList.contains("show")).toBe(true);
+    expect(loader.classList.contains("show")).toBe(false);
 
-    // Завершили первое сохранение -> перешли в успех
-    syncStatus.setStatus({ state: "synced", pendingCount: 0 });
-    expect(loader.classList.contains("success")).toBe(true);
+    window.dispatchEvent(new CustomEvent("loader:reset"));
+    vi.advanceTimersByTime(200);
 
-    // Через 300 мс пришли новые изменения
-    vi.advanceTimersByTime(300);
-    syncStatus.setStatus({ state: "saving", pendingCount: 2 });
-
-    // Класс success должен немедленно сняться, лоадер остаётся видимым в режиме saving
-    expect(loader.classList.contains("success")).toBe(false);
-    expect(loader.classList.contains("show")).toBe(true);
-    expect(loader.dataset.syncState).toBe("saving");
+    expect(loader.classList.contains("show")).toBe(false);
   });
 });

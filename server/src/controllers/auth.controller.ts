@@ -6,11 +6,10 @@ import { Node } from "../models/Node";
 import {
   generateToken,
   generateRefreshToken,
-  verifyToken,
   verifyRefreshToken,
 } from "../utils/jwt";
 import {
-  extractBearerToken,
+  type AuthRequest,
   invalidateUserTokenCache,
   setUserTokenCache,
 } from "../middleware/auth.middleware";
@@ -93,19 +92,22 @@ export const googleAuth = async (req: Request, res: Response) => {
     const newRefreshHash = hashRefreshToken(refreshToken);
     const userAgent = (req.headers["user-agent"] as string) || "unknown";
 
-    const currentSessions: IRefreshSession[] = Array.isArray((user as any).refreshSessions)
-      ? (user as any).refreshSessions
+    const now = new Date();
+    const currentSessions: IRefreshSession[] = Array.isArray(user.refreshSessions)
+      ? user.refreshSessions.filter(
+          (s: IRefreshSession) => s.expiresAt && new Date(s.expiresAt) > now,
+        )
       : [];
 
     const newSession: IRefreshSession = {
       hash: newRefreshHash,
-      expiresAt: new Date(Date.now() + 60 * 24 * 60 * 60 * 1000),
+      expiresAt: new Date(now.getTime() + 60 * 24 * 60 * 60 * 1000),
       userAgent,
-      createdAt: new Date(),
+      createdAt: now,
     };
 
-    (user as any).refreshSessions = [...currentSessions, newSession].slice(-10);
-    user.lastActiveAt = new Date();
+    user.refreshSessions = [...currentSessions, newSession].slice(-10);
+    user.lastActiveAt = now;
     await user.save();
     invalidateUserTokenCache(user._id.toString());
 
@@ -132,7 +134,7 @@ export const googleAuth = async (req: Request, res: Response) => {
   }
 };
 
-export const registerUser = async (req: Request, res: Response) => {
+export const registerUser = async (req: AuthRequest, res: Response) => {
   try {
     const { name } = req.body;
 
@@ -140,20 +142,12 @@ export const registerUser = async (req: Request, res: Response) => {
       return res.status(400).json({ error: "Имя слишком короткое" });
     }
 
-    // Берём пользователя из токена
-    const token = extractBearerToken(req);
-    if (!token) return res.status(401).json({ error: "Нет токена" });
-
-    const payload = verifyToken(token);
-    if (!payload) return res.status(401).json({ error: "Невалидный токен" });
+    const payload = req.user;
+    if (!payload) return res.status(401).json({ error: "Не авторизован" });
 
     // Обновляем пользователя в базе
-    const user = await User.findById(payload.id).select("+tokensRevokedBefore");
+    const user = await User.findById(payload.id);
     if (!user) return res.status(404).json({ error: "Пользователь не найден" });
-    if (user.tokensRevokedBefore && (payload.iat || 0) * 1000 < user.tokensRevokedBefore.getTime()) {
-      invalidateUserTokenCache(payload.id);
-      return res.status(401).json({ error: "Сессия отозвана или недействительна" });
-    }
 
     user.name = name.trim();
     user.isRegistered = true;
@@ -200,21 +194,13 @@ export const registerUser = async (req: Request, res: Response) => {
     res.status(500).json({ error: "Ошибка сервера" });
   }
 };
-export const verifySession = async (req: Request, res: Response) => {
+export const verifySession = async (req: AuthRequest, res: Response) => {
   try {
-    const token = extractBearerToken(req);
-    if (!token) return res.status(401).json({ error: "Нет токена" });
+    const payload = req.user;
+    if (!payload) return res.status(401).json({ error: "Не авторизован" });
 
-    const payload = verifyToken(token);
-    if (!payload)
-      return res.status(401).json({ error: "Токен недействителен" });
-
-    const user = await User.findById(payload.id).select("+tokensRevokedBefore");
+    const user = await User.findById(payload.id);
     if (!user) return res.status(404).json({ error: "Пользователь не найден" });
-    if (user.tokensRevokedBefore && (payload.iat || 0) * 1000 < user.tokensRevokedBefore.getTime()) {
-      invalidateUserTokenCache(payload.id);
-      return res.status(401).json({ error: "Сессия отозвана или недействительна" });
-    }
 
     if (!user.picture && payload.picture) {
       user.picture = payload.picture;
@@ -245,13 +231,10 @@ export const verifySession = async (req: Request, res: Response) => {
     res.status(401).json({ error: "Ошибка проверки токена" });
   }
 };
-export const logout = async (req: Request, res: Response) => {
+export const logout = async (req: AuthRequest, res: Response) => {
   try {
-    const token = extractBearerToken(req);
-    if (!token) return res.status(401).json({ error: "Нет токена" });
-
-    const payload = verifyToken(token);
-    if (!payload) return res.status(401).json({ error: "Невалидный токен" });
+    const payload = req.user;
+    if (!payload) return res.status(401).json({ error: "Не авторизован" });
 
     const refreshToken = typeof req.body?.refreshToken === "string" ? req.body.refreshToken : undefined;
     const incomingHash = refreshToken ? hashRefreshToken(refreshToken) : null;
@@ -291,8 +274,8 @@ export const refresh = async (req: Request, res: Response) => {
     if (!user) return res.status(404).json({ error: "Пользователь не найден" });
 
     const incomingHash = hashRefreshToken(refreshToken);
-    const sessions: IRefreshSession[] = Array.isArray((user as any).refreshSessions)
-      ? (user as any).refreshSessions
+    const sessions: IRefreshSession[] = Array.isArray(user.refreshSessions)
+      ? user.refreshSessions
       : [];
     const now = new Date();
 
@@ -313,7 +296,7 @@ export const refresh = async (req: Request, res: Response) => {
     }
 
     // Обратная совместимость с легаси refreshTokenHash / refreshTokenHashes
-    if (!matchedSession && (user.refreshTokenHash === incomingHash || (user as any).refreshTokenHashes?.includes(incomingHash))) {
+    if (!matchedSession && (user.refreshTokenHash === incomingHash || user.refreshTokenHashes?.includes(incomingHash))) {
       matchedSession = {
         hash: incomingHash,
         expiresAt: new Date(Date.now() + 60 * 24 * 60 * 60 * 1000),
@@ -322,7 +305,11 @@ export const refresh = async (req: Request, res: Response) => {
       sessions.push(matchedSession);
     }
 
-    if (!matchedSession) {
+    if (
+      !matchedSession ||
+      !matchedSession.expiresAt ||
+      new Date(matchedSession.expiresAt) <= now
+    ) {
       return res
         .status(401)
         .json({ error: "Refresh токен отозван или недействителен" });
@@ -344,12 +331,16 @@ export const refresh = async (req: Request, res: Response) => {
         googleId: user.googleId,
       });
       const newRefreshHash = hashRefreshToken(newRefreshToken);
+      const updatedAt = new Date();
       matchedSession.previousHash = incomingHash;
-      matchedSession.previousHashExpiresAt = new Date(Date.now() + 30_000); // 30s grace window
+      matchedSession.previousHashExpiresAt = new Date(updatedAt.getTime() + 30_000); // 30s grace window
       matchedSession.hash = newRefreshHash;
-      matchedSession.expiresAt = new Date(Date.now() + 60 * 24 * 60 * 60 * 1000);
-      user.lastActiveAt = new Date();
-      (user as any).refreshSessions = sessions.slice(-10);
+      matchedSession.expiresAt = new Date(updatedAt.getTime() + 60 * 24 * 60 * 60 * 1000);
+      user.lastActiveAt = updatedAt;
+      const activeSessions = sessions.filter(
+        (s) => s.expiresAt && new Date(s.expiresAt) > updatedAt,
+      );
+      user.refreshSessions = activeSessions.slice(-10);
       await user.save();
     }
 

@@ -63,6 +63,7 @@ export async function broadcastAffectedDesks({
   const serverTimeIso = typeof serverTime === "string" ? serverTime : serverTime.toISOString();
 
   for (const deskId of affectedDesks) {
+    if (deskId === "root" && !userId) continue;
     const channelId = deskId === "root" && userId ? `root:${userId}` : deskId;
     const removedForThisDesk = removedOutIdsByDesk?.get(deskId);
 
@@ -425,30 +426,15 @@ export const quickAddNodeController = async (req: Request, res: Response) => {
     });
 
     const targetDesk = node.pageId || "root";
-    const affectedDesks = new Set<string>([targetDesk]);
-    if (node.pageId && isValidObjectId(node.pageId)) {
-      const parentDesks = await resolveParentDeskIds([node.pageId]);
-      for (const pd of parentDesks) {
-        affectedDesks.add(pd);
-      }
-    }
-
-    const nowIso = new Date().toISOString();
     const resolvedOwnerId =
       (customUserId && isValidObjectId(String(customUserId))
         ? String(customUserId)
         : process.env.ADMIN_USER_ID) || undefined;
-    for (const dId of affectedDesks) {
-      if (dId === "root" && !resolvedOwnerId) continue;
-      const channelId =
-        dId === "root" && resolvedOwnerId
-          ? `root:${resolvedOwnerId}`
-          : dId;
-      sseService.broadcastToDesk(channelId, {
-        type: "nodes_updated",
-        serverTime: nowIso,
-      });
-    }
+
+    await broadcastAffectedDesks({
+      deskIds: [targetDesk],
+      userId: resolvedOwnerId,
+    });
 
     res.status(201).json({
       success: true,

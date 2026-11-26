@@ -3,22 +3,27 @@ import { LNode_TextEdit } from "@/features/nodes/LNode/LNode_TextEdit";
 import { LNode_OutProxy } from "@/features/nodes/LNode/LNode_OutProxy";
 import { core } from "@/features/core/core";
 import { NODE_TYPES } from "@/features/nodes/node-registry";
-import { blockS, blockD } from "@shared/types/INodeDB";
+import {
+  blockS,
+  blockD,
+  type IOutFrameData,
+  type IOutNodeItem,
+} from "@shared/types/INodeDB";
 import type { LNode } from "@/features/nodes/LNode/LNode";
 import { applyTreeVisibility } from "@/features/nodes/nodeTreeUtils";
 import Tools from "@/features/core/Tools";
 import { router } from "@/router";
 
 function selectItemsWithTreeIntegrity(
-  rawItems: any[],
+  rawItems: IOutNodeItem[],
   frameLID: number,
   limit: number,
-): any[] {
+): IOutNodeItem[] {
   if (limit <= 0) return [];
   if (rawItems.length <= limit) return rawItems;
 
   const includedLIDs = new Set<number>();
-  const selected: any[] = [];
+  const selected: IOutNodeItem[] = [];
 
   for (const it of rawItems) {
     if (selected.length >= limit) break;
@@ -128,7 +133,10 @@ export class LNode_Page extends LNode_TextEdit {
         }
 
         if (hdrNode) {
-          hdrNode.title = frameData.t || (frameData as any).title || "Исходящие";
+          hdrNode.title =
+            frameData.t ||
+            (frameData as IOutFrameData & { title?: string }).title ||
+            "Исходящие";
           hdrNode.isOutGroupHeader = true;
           hdrNode.outFrameLID = frameData.lID;
           hdrNode.list._parentNode = this;
@@ -173,7 +181,8 @@ export class LNode_Page extends LNode_TextEdit {
           this.renderedOutNodes.set(itemKey, childNode);
         }
 
-        childNode.title = item.t ?? (item as any).title ?? "";
+        childNode.title =
+          item.t ?? (item as IOutNodeItem & { title?: string }).title ?? "";
         childNode.outAncestors = item.ancestors;
         childNode.outFrameTitle = item.outNodeTitle ?? frameData.t;
         childNode.outOrigParentLID = item.parentLID || frameData.lID;

@@ -21,6 +21,14 @@ export const coordinateSchema = z
     z.number().refine(Number.isFinite, "Координата должна быть конечным числом").transform((val) => Math.round(val)),
   ]);
 
+export const dirtyFieldGroupSchema = z.enum([
+  "text",
+  "pos",
+  "structure",
+  "flags",
+  "styles",
+]);
+
 export const saveNodeItemSchema = z.object({
   _id: z.union([objectIdSchema, z.literal(""), z.null()]).optional(),
   pI: z.union([objectIdSchema, z.literal("root"), z.literal(""), z.null()]).optional(),
@@ -46,10 +54,11 @@ export const saveNodeItemSchema = z.object({
   o: z.union([z.boolean(), finiteNumberSchema, z.null()]).optional(),
   v: z.number().int().min(0).nullable().optional(),
   baseV: z.number().int().min(0).nullable().optional(),
+  dirtyFields: z.array(dirtyFieldGroupSchema).max(5).nullable().optional(),
   restore: z.boolean().nullable().optional(),
   w: finiteNumberSchema.nullable().optional(),
   h: finiteNumberSchema.nullable().optional(),
-}).passthrough();
+});
 
 export const saveNodesDtoSchema = z.object({
   nodes: z
@@ -62,7 +71,7 @@ export const updateSettingsDtoSchema = z.object({
   settings: z.object({
     homeId: objectIdSchema.optional(),
     theme: z.string().max(50).optional(),
-  }).passthrough(),
+  }),
 });
 
 export const registerUserDtoSchema = z.object({

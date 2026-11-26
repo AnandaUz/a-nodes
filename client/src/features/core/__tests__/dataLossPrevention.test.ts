@@ -645,4 +645,41 @@ describe("Anti-Data-Loss Suite: гарантии сохранности данн
       HTMLCanvasElement.prototype.getContext = origGetContext;
     }
   });
+
+  it("7. Устойчивая ошибка сервера 500 не оставляет syncStatus и мини-лоадер навсегда в saving, а переводит в error и досохраняет после восстановления", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    Object.defineProperty(navigator, "onLine", { value: true, configurable: true });
+
+    const node = makeSyncedNode("n-500", "Правка при 500", 10, 20, 1);
+    const err500 = Object.assign(new Error("Ошибка сохранения нод: HTTP 500: Ошибка сохранения нод"), {
+      status: 500,
+    });
+    mocks.api.saveNodes.mockRejectedValue(err500);
+
+    void sp.updateNode(node);
+
+    // 1-я попытка + 2-я попытка ретрая -> статус переходит в error, но нода остаётся в очереди
+    await vi.advanceTimersByTimeAsync(1100);
+    await flush();
+    await vi.advanceTimersByTimeAsync(1200);
+    await flush();
+
+    expect(syncStatus.getStatus().state).toBe("error");
+    expect(syncStatus.getStatus().pendingCount).toBe(1);
+    expect((sp as any).dirtyNodes.has(node)).toBe(true);
+
+    // После восстановления сервера следующий retry успешно сохраняет и возвращает synced
+    mocks.api.saveNodes.mockResolvedValueOnce({
+      ids: ["n-500"],
+      versions: { "n-500": 2 },
+      serverTime: "2026-11-26T10:20:00.000Z",
+    });
+
+    await vi.advanceTimersByTimeAsync(2200);
+    await flush();
+
+    expect(syncStatus.getStatus().state).toBe("synced");
+    expect(syncStatus.getStatus().pendingCount).toBe(0);
+    expect(node.v).toBe(2);
+  });
 });

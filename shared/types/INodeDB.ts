@@ -260,8 +260,8 @@ export const daysFromStartDay = {
 // }
 class TPackedData<T> {
   private fields: Array<{
-    get: (obj: T) => any;
-    set: (obj: T, v: any) => void;
+    get: (obj: T) => boolean | number | Date | undefined;
+    set: (obj: T, v: number) => void;
     bits: number;
   }> = [];
   // private offsets: number[] = [];
@@ -274,7 +274,11 @@ class TPackedData<T> {
     },
     bits: number,
   ) {
-    this.fields.push({ ...accessor, bits });
+    this.fields.push({
+      get: accessor.get,
+      set: (o: T, v: number) => accessor.set(o, v as unknown as OpsT),
+      bits,
+    });
     return this;
   }
 
@@ -598,16 +602,25 @@ export function toDBWithDirtyFields(node: ILNode): INodeSnapshot {
   return snap;
 }
 
+interface INodeDBLegacyAliases {
+  userId?: string | undefined;
+  pageId?: string | undefined;
+  lastUpdate?: Date | undefined;
+  type?: number | undefined;
+  title?: string | undefined;
+}
+
 export function fromDB(db: INodeSnapshot | INodeDB, node: ILNode) {
+  const legacy = db as INodeDB & INodeDBLegacyAliases;
   node._id = db._id ?? "";
-  node.userId = db.UI ?? (db as any).userId;
-  node.pageId = db.pI ?? (db as any).pageId;
+  node.userId = db.UI ?? legacy.userId;
+  node.pageId = db.pI ?? legacy.pageId;
   node.inTrash = db.inTrash;
-  node.lastUpdate = db.lU ?? (db as any).lastUpdate;
-  node.type = db.T ?? (db as any).type ?? 0;
+  node.lastUpdate = db.lU ?? legacy.lastUpdate;
+  node.type = db.T ?? legacy.type ?? 0;
   node.x = db.x ?? 0;
   node.y = db.y ?? 0;
-  node.title = db.t ?? (db as any).title;
+  node.title = db.t ?? legacy.title;
   node.lID = 0;
 
   // сброс полей перед распаковкой

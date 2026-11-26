@@ -41,6 +41,5 @@ router.put("/saveNodes", validateBody(saveNodesDtoSchema), saveNodesController);
 router.patch("/:id/toggle-ok", toggleOkController); // переключить ok
 router.delete("/", validateBody(deleteNodesDtoSchema), deleteNodeController); // пакетное удаление
 router.delete("/:id", deleteNodeController); // удалить
-// router.put("/saveNode", saveNode); // сохранить
 
 export default router;

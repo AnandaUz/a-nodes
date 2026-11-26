@@ -62,9 +62,6 @@ const ALLOWED_NODE_FIELDS = new Set([
   "D",
   "i",
   "o",
-  "v",
-  "baseV",
-  "restore",
 ]);
 
 const DIRTY_GROUP_FIELDS: Record<string, readonly string[]> = {
@@ -343,7 +340,7 @@ export async function bulkSaveNodes(nodes: Array<Record<string, unknown>>, userI
 
     // Полевой merge при конкурентном обновлении (baseV < existingDoc.v)
     const baseV = (node.baseV as number | undefined) ?? (node.v as number | undefined);
-    const existingV = existingDoc?.v ?? 1;
+    const existingV = typeof existingDoc?.v === "number" ? existingDoc.v : 1;
     if (existingDoc && typeof baseV === "number" && baseV < existingV) {
       const dirtyGroups = Array.isArray(node.dirtyFields)
         ? new Set<string>(
@@ -388,14 +385,25 @@ export async function bulkSaveNodes(nodes: Array<Record<string, unknown>>, userI
     delete setFields.v;
     delete setFields.baseV;
     delete setFields.restore;
+    delete unsetFields.v;
+    delete unsetFields.baseV;
+    delete unsetFields.restore;
 
     for (const key of Object.keys(setFields)) {
       delete unsetFields[key];
     }
 
-    const update: Record<string, unknown> = {
-      $inc: { v: 1 },
-    };
+    const hasNonNumericExistingV =
+      Boolean(existingDoc) &&
+      existingDoc?.v !== undefined &&
+      typeof existingDoc?.v !== "number";
+
+    const update: Record<string, unknown> = {};
+    if (hasNonNumericExistingV) {
+      setFields.v = 1;
+    } else {
+      update.$inc = { v: 1 };
+    }
     if (Object.keys(setFields).length > 0) update.$set = setFields;
     if (Object.keys(unsetFields).length > 0) update.$unset = unsetFields;
 
@@ -405,7 +413,8 @@ export async function bulkSaveNodes(nodes: Array<Record<string, unknown>>, userI
         : new mongoose.Types.ObjectId(),
     };
 
-    const nextV = existingDoc ? ((existingDoc.v ?? 0) + 1) : 1;
+    const nextV =
+      existingDoc && typeof existingDoc.v === "number" ? existingDoc.v + 1 : 1;
     expectedVersionByOrigIdx.set(index, nextV);
 
     validNodeIndexes.push(index);

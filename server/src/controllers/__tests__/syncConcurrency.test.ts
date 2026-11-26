@@ -297,4 +297,92 @@ describe("Конкурентная синхронизация и версион�
       { $set: { ok: true, lU: expect.any(Date) }, $inc: { v: 1 } },
     );
   });
+
+  it("bulkSaveNodes не добавляет v, baseV и restore в $unset при передаче null (нет конфликта с $inc.v в MongoDB)", async () => {
+    const nodeId = new mongoose.Types.ObjectId().toString();
+    const pageId = new mongoose.Types.ObjectId().toString();
+    vi.mocked(getUserOwnedPageIds).mockResolvedValue(new Set([pageId]));
+
+    (Node.find as any).mockImplementation((filter: any) => {
+      if (filter._id && filter._id.$in) {
+        return createChainableQuery([
+          {
+            _id: new mongoose.Types.ObjectId(nodeId),
+            pI: new mongoose.Types.ObjectId(pageId),
+            T: 1,
+            t: "Легаси нода без поля v",
+          },
+        ]);
+      }
+      return createChainableQuery([]);
+    });
+
+    await bulkSaveNodes(
+      [
+        {
+          _id: nodeId,
+          pI: pageId,
+          T: 1,
+          t: "Обновлённый текст",
+          v: null,
+          baseV: null,
+          restore: null,
+        },
+      ],
+      userId,
+    );
+
+    expect(Node.bulkWrite).toHaveBeenCalledTimes(1);
+    const ops = (Node.bulkWrite as any).mock.calls[0][0];
+    const update = ops[0].updateOne.update;
+
+    expect(update.$inc).toEqual({ v: 1 });
+    expect(update.$unset?.v).toBeUndefined();
+    expect(update.$unset?.baseV).toBeUndefined();
+    expect(update.$unset?.restore).toBeUndefined();
+  });
+
+  it("bulkSaveNodes безопасно обновляет ревизию через $set.v = 1, если в БД у ноды v равно null", async () => {
+    const nodeId = new mongoose.Types.ObjectId().toString();
+    const pageId = new mongoose.Types.ObjectId().toString();
+    vi.mocked(getUserOwnedPageIds).mockResolvedValue(new Set([pageId]));
+
+    (Node.find as any).mockImplementation((filter: any) => {
+      if (filter._id && filter._id.$in) {
+        return createChainableQuery([
+          {
+            _id: new mongoose.Types.ObjectId(nodeId),
+            pI: new mongoose.Types.ObjectId(pageId),
+            T: 1,
+            v: null,
+            t: "Нода с v: null",
+          },
+        ]);
+      }
+      return createChainableQuery([]);
+    });
+
+    const res = await bulkSaveNodes(
+      [
+        {
+          _id: nodeId,
+          pI: pageId,
+          T: 1,
+          t: "Новый текст",
+          v: null,
+          baseV: null,
+        },
+      ],
+      userId,
+    );
+
+    expect(Node.bulkWrite).toHaveBeenCalledTimes(1);
+    const ops = (Node.bulkWrite as any).mock.calls[0][0];
+    const update = ops[0].updateOne.update;
+
+    expect(update.$inc).toBeUndefined();
+    expect(update.$set.v).toBe(1);
+    expect(update.$unset?.v).toBeUndefined();
+    expect(res.versions).toEqual({ [nodeId]: 1 });
+  });
 });

@@ -21,12 +21,12 @@ export interface QuickAddNodeInput {
   customParentLID?: number | undefined;
   customTab?: number | undefined;
   customIndex?: number | undefined;
-  customUserId?: any;
+  customUserId?: string | mongoose.Types.ObjectId | undefined;
   customS?: number | undefined;
 }
 
 export interface QuickTargetItem {
-  _id: any;
+  _id: mongoose.Types.ObjectId;
   title: string;
   cleanTitle: string;
   parentLID: number;
@@ -41,7 +41,7 @@ export async function findQuickTargets(
   const safeMarker = String(marker || ">>").slice(0, 64);
   const escapedMarker = safeMarker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-  const query: any = {
+  const query: Record<string, unknown> = {
     t: { $regex: escapedMarker },
     inTrash: { $ne: true },
   };
@@ -156,7 +156,7 @@ export async function createQuickNode(input: QuickAddNodeInput) {
   ) {
     const cleanParentSearch = customParentTitle.trim();
     const escaped = cleanParentSearch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const parentFilter: any = {
+    const parentFilter: Record<string, unknown> = {
       t: { $regex: escaped, $options: "i" },
       inTrash: { $ne: true },
     };
@@ -195,11 +195,11 @@ export async function createQuickNode(input: QuickAddNodeInput) {
   const isRoot = !targetPageId || targetPageId === "root";
   const pageFilter = isRoot ? null : new mongoose.Types.ObjectId(targetPageId);
 
-  const targetUserId: any = isRoot ? resolvedUserId : undefined;
+  const targetUserId: string | undefined = isRoot ? resolvedUserId : undefined;
 
   // Ищем детей целевого родителя, чтобы вычислить следующий index
-  const pageNodesFilter: Record<string, any> = {
-    pI: pageFilter as any,
+  const pageNodesFilter: Record<string, unknown> = {
+    pI: pageFilter,
     inTrash: { $ne: true },
   };
   if (isRoot && resolvedUserId && isValidObjectId(resolvedUserId)) {
@@ -228,7 +228,7 @@ export async function createQuickNode(input: QuickAddNodeInput) {
 
   const newL = packL(targetTab, finalIndex, targetParentLID);
 
-  const nodeData: Record<string, any> = {
+  const nodeData: Record<string, unknown> = {
     t: cleanText,
     T: 1, // TEXT_EDIT
     pI: pageFilter,
@@ -237,7 +237,7 @@ export async function createQuickNode(input: QuickAddNodeInput) {
   };
 
   if (typeof customS === "number" && !isNaN(customS)) {
-    nodeData.s = customS >>> 0;
+    nodeData.s = patchLIDInS(customS, extractLIDFromS(customS));
   }
 
   if (targetUserId && isValidObjectId(targetUserId)) {

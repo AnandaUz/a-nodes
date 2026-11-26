@@ -20,8 +20,58 @@ interface CacheEntry {
   expiresAt: number;
 }
 
-const outProjectionCache = new Map<string, CacheEntry>();
+interface LeanOutNode {
+  _id: unknown;
+  pI?: unknown;
+  s?: number | null | undefined;
+  L?: number | null | undefined;
+  D?: number | null | undefined;
+  c?: unknown;
+  t?: string | null | undefined;
+  title?: string | null | undefined;
+  ok?: boolean | null | undefined;
+}
+
+const MAX_OUT_CACHE_SIZE = 2000;
 const CACHE_TTL_MS = 45 * 1000;
+const CACHE_CLEANUP_INTERVAL_MS = 60 * 1000;
+const outProjectionCache = new Map<string, CacheEntry>();
+
+export function cleanExpiredOutProjectionCache(nowMs: number = Date.now()): void {
+  for (const [key, entry] of outProjectionCache.entries()) {
+    if (entry.expiresAt <= nowMs) {
+      outProjectionCache.delete(key);
+    }
+  }
+}
+
+function setOutProjectionCache(
+  key: string,
+  data: IOutFrameData[],
+  nowMs: number,
+): void {
+  if (outProjectionCache.has(key)) {
+    outProjectionCache.delete(key);
+  } else if (outProjectionCache.size >= MAX_OUT_CACHE_SIZE) {
+    cleanExpiredOutProjectionCache(nowMs);
+    if (outProjectionCache.size >= MAX_OUT_CACHE_SIZE) {
+      const oldestKey = outProjectionCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        outProjectionCache.delete(oldestKey);
+      }
+    }
+  }
+  outProjectionCache.set(key, {
+    data,
+    expiresAt: nowMs + CACHE_TTL_MS,
+  });
+}
+
+const outProjectionCleanupTimer = setInterval(
+  () => cleanExpiredOutProjectionCache(),
+  CACHE_CLEANUP_INTERVAL_MS,
+);
+outProjectionCleanupTimer.unref();
 
 export function invalidatePageOutCache(
   pageIds?: (string | mongoose.Types.ObjectId)[],
@@ -105,7 +155,7 @@ export async function buildPagesOutProjections(
     return flags.isFrame && !f.ok;
   });
 
-  const framesByPageId = new Map<string, any[]>();
+  const framesByPageId = new Map<string, LeanOutNode[]>();
   for (const f of validOutFrames) {
     const pId = String(f.pI);
     let list = framesByPageId.get(pId);
@@ -133,7 +183,7 @@ export async function buildPagesOutProjections(
         }).lean()
       : [];
 
-  const subNodesByPageId = new Map<string, any[]>();
+  const subNodesByPageId = new Map<string, LeanOutNode[]>();
   for (const n of subNodes) {
     const pId = String(n.pI);
     let list = subNodesByPageId.get(pId);
@@ -195,12 +245,13 @@ export async function buildPagesOutProjections(
       .lean();
 
     for (const doc of originalDocs) {
-      const title = (doc.t ?? (doc as any).title ?? "").trim();
+      const legacyDoc = doc as LeanOutNode;
+      const title = (legacyDoc.t ?? legacyDoc.title ?? "").trim();
       originalTitleById.set(String(doc._id), title);
     }
   }
 
-  const getNodeTitle = (n: any): string => {
+  const getNodeTitle = (n: LeanOutNode): string => {
     if (n.c) {
       const origId = String(n.c);
       if (originalTitleById.has(origId)) {
@@ -214,17 +265,16 @@ export async function buildPagesOutProjections(
     const frames = framesByPageId.get(pageId);
     if (!frames || frames.length === 0) {
       result.set(pageId, []);
-      outProjectionCache.set(getCacheKey(pageId), {
-        data: [],
-        expiresAt: nowMs + CACHE_TTL_MS,
-      });
+      setOutProjectionCache(getCacheKey(pageId), [], nowMs);
       continue;
     }
 
     const pageSubNodes = subNodesByPageId.get(pageId) || [];
-    const pageRawFrames = rawOutFrames.filter((f) => String(f.pI) === pageId);
+    const pageRawFrames: LeanOutNode[] = rawOutFrames.filter(
+      (f) => String(f.pI) === pageId,
+    );
 
-    const nodeByLID = new Map<number, any>();
+    const nodeByLID = new Map<number, LeanOutNode>();
     for (const n of pageSubNodes) {
       const lid = extractLIDFromS(n.s);
       if (lid > 0) nodeByLID.set(lid, n);
@@ -255,7 +305,7 @@ export async function buildPagesOutProjections(
     };
 
     type ParsedChild = {
-      raw: any;
+      raw: LeanOutNode;
       nodeLID: number;
       parentLID: number;
       tab: number;
@@ -328,7 +378,7 @@ export async function buildPagesOutProjections(
       pageOut.push({
         _id: String(frame._id),
         lID: outFrameLID,
-        t: frame.t ?? (frame as any).title ?? "",
+        t: frame.t ?? frame.title ?? "",
         ancestors: frameAncestors.length > 0 ? frameAncestors : undefined,
         items,
         totalItems: items.length,
@@ -336,10 +386,7 @@ export async function buildPagesOutProjections(
     }
 
     result.set(pageId, pageOut);
-    outProjectionCache.set(getCacheKey(pageId), {
-      data: pageOut,
-      expiresAt: nowMs + CACHE_TTL_MS,
-    });
+    setOutProjectionCache(getCacheKey(pageId), pageOut, nowMs);
   }
 
   return result;

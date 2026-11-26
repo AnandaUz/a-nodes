@@ -2,16 +2,8 @@ import { getUser } from "@/services/auth.service";
 import "./c-user-menu.scss";
 import Tools from "@/features/core/Tools";
 import { escapeHtml } from "@/features/core/escapeHtml";
+import { isHttpUrl } from "@/features/core/urlUtils";
 import { DisposableComponent } from "@/components/base/DisposableComponent";
-
-const isHttpUrl = (url: string): boolean => {
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === "http:" || parsed.protocol === "https:";
-  } catch {
-    return false;
-  }
-};
 
 class CUserMenu extends DisposableComponent {
   private isInitialized = false;

@@ -2,14 +2,13 @@ import api from "@/features/core/api";
 import { core, EVENTS } from "./core";
 import type { LNode } from "@/features/nodes/LNode/LNode";
 import { NODE_TYPES } from "@/features/nodes/node-registry";
-import { toDB, toDBWithDirtyFields } from "@shared/types/INodeDB";
+import { toDB, toDBWithDirtyFields, type INodeDB } from "@shared/types/INodeDB";
 import type { BreadcrumbItem } from "./interfaces";
 import { breadcrumbsService } from "@/features/breadcrumbs/breadcrumbsService";
 import { getUser } from "@services/auth.service";
 import {
   deskSnapshotStore,
   savePendingMutationsSyncBackup,
-  addQuarantinedNode,
 } from "@services/storage";
 import { PersistenceSSEClient } from "./persistenceSSE";
 import { tabSyncChannel } from "@/services/storage/tabSyncChannel";
@@ -17,6 +16,7 @@ import { syncStatus } from "./syncStatus";
 import { PersistenceQueue } from "./persistence/PersistenceQueue";
 import { PersistenceHydrator } from "./persistence/PersistenceHydrator";
 import { PersistenceDeltaSync } from "./persistence/PersistenceDeltaSync";
+import { DEBOUNCE_MS, PersistenceSaver } from "./persistence/PersistenceSaver";
 
 interface ServerPersistenceOptions {
   apiUrl: string; // например '/api/desks'
@@ -24,23 +24,18 @@ interface ServerPersistenceOptions {
   token?: string | undefined; // JWT из твоей auth-системы
 }
 
-const DEBOUNCE_MS = 1000;
-
 export class ServerPersistence {
   private opts: ServerPersistenceOptions;
 
   private queue: PersistenceQueue = new PersistenceQueue();
   private hydrator: PersistenceHydrator = new PersistenceHydrator();
   private deltaSync: PersistenceDeltaSync = new PersistenceDeltaSync();
+  private saver: PersistenceSaver;
 
-  private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private cacheTimer: ReturnType<typeof setTimeout> | null = null;
-  private isScheduleMicrotaskQueued = false;
   private unsubscribers: Array<() => void> = [];
-  private isSaving = false;
   private isBackgroundLoading = false;
   private isUnmounted = false;
-  private isFlushingUnmount = false;
 
   private readonly FOCUS_SYNC_THRESHOLD_MS = 30000;
 
@@ -49,6 +44,10 @@ export class ServerPersistence {
   private lastBreadcrumbs: BreadcrumbItem[] | null = null;
   private reconciliationTimer: ReturnType<typeof setInterval> | null = null;
 
+  get isSaving(): boolean {
+    return this.saver.isSaving;
+  }
+
   get dirtyNodes(): Set<LNode> {
     return this.queue.dirtyNodes;
   }
@@ -56,10 +55,10 @@ export class ServerPersistence {
     this.queue.dirtyNodes = v;
   }
 
-  get restoredDirtyNodes(): Map<string, any> {
+  get restoredDirtyNodes(): Map<string, INodeDB> {
     return this.queue.restoredDirtyNodes;
   }
-  set restoredDirtyNodes(v: Map<string, any>) {
+  set restoredDirtyNodes(v: Map<string, INodeDB>) {
     this.queue.restoredDirtyNodes = v;
   }
 
@@ -70,11 +69,11 @@ export class ServerPersistence {
     this.queue.pendingDeleteIds = v;
   }
 
-  get inFlightDirtyNodes(): Map<LNode, any> {
+  get inFlightDirtyNodes(): Map<LNode, INodeDB> {
     return this.queue.inFlightDirtyNodes;
   }
 
-  get inFlightRestoredNodes(): Map<string, any> {
+  get inFlightRestoredNodes(): Map<string, INodeDB> {
     return this.queue.inFlightRestoredNodes;
   }
 
@@ -119,6 +118,17 @@ export class ServerPersistence {
 
   constructor(opts: ServerPersistenceOptions) {
     this.opts = opts;
+    this.saver = new PersistenceSaver({
+      deskId: opts.deskId,
+      token: opts.token,
+      queue: this.queue,
+      deltaSync: this.deltaSync,
+      getAbortSignal: () => this.backgroundAbortController.signal,
+      isActive: () => !this.isUnmounted && core.serverPersistence === this,
+      isUnmounted: () => this.isUnmounted,
+      onRefreshSyncStatus: (extra) => this.refreshSyncStatus(extra),
+      onCacheCurrentNodes: (immediate) => this.cacheCurrentNodes(immediate),
+    });
     this.sseClient = new PersistenceSSEClient({
       deskId: opts.deskId,
       isActive: () => !this.isUnmounted && core.serverPersistence === this,
@@ -222,10 +232,6 @@ export class ServerPersistence {
             this.deltaSync.updateServerClockOffset(res.lastServerTime);
           }
           if (res.lastBreadcrumbs) this.lastBreadcrumbs = res.lastBreadcrumbs;
-          if (res.lastSyncAt) this.deltaSync.lastSyncAt = res.lastSyncAt;
-          if (res.serverClockOffsetMs !== null && res.serverClockOffsetMs !== undefined) {
-            this.deltaSync.serverClockOffsetMs = res.serverClockOffsetMs;
-          }
           if (res.lastSyncAt) this.deltaSync.lastSyncAt = res.lastSyncAt;
           if (res.serverClockOffsetMs !== null && res.serverClockOffsetMs !== undefined) {
             this.deltaSync.serverClockOffsetMs = res.serverClockOffsetMs;
@@ -353,317 +359,11 @@ export class ServerPersistence {
   }
 
   private async save(allowWhenUnmounted = false): Promise<void> {
-    if (
-      !allowWhenUnmounted &&
-      (this.isUnmounted || core.serverPersistence !== this)
-    ) {
-      return;
-    }
-    if (this.isSaving || !this.queue.hasQueuedMutations()) {
-      return;
-    }
-    this.isSaving = true;
-    this.queue.lastError = null;
-    this.refreshSyncStatus();
-
-    const { snapshot, deleteIds, itemsToSend, dirtySnapshots, restoredList } =
-      this.queue.prepareBatch();
-
-    let hasChanges = false;
-    let retryScheduled = false;
-    const signal = allowWhenUnmounted
-      ? undefined
-      : this.backgroundAbortController.signal;
-
-    try {
-      if (snapshot.length > 0) {
-        try {
-          const saveRes = await api.saveNodes(snapshot, signal);
-          this.queue.inFlightRestoredNodes.clear();
-          this.queue.inFlightDirtyNodes.clear();
-          const returnedServerTime = this.queue.applyBatchSaveSuccess(
-            itemsToSend,
-            saveRes,
-            this.isUnmounted,
-          );
-          if (returnedServerTime) {
-            this.deltaSync.updateServerClockOffset(returnedServerTime);
-            if (
-              !this.deltaSync.lastServerTime ||
-              new Date(returnedServerTime) > new Date(this.deltaSync.lastServerTime)
-            ) {
-              this.deltaSync.lastServerTime = returnedServerTime;
-            }
-          }
-          this.queue.resetRetry();
-          this.deltaSync.lastSyncAt = Date.now();
-          hasChanges = true;
-          tabSyncChannel.postMessage({
-            type: "desk_mutation",
-            deskId: this.opts.deskId,
-            senderId: api.clientId,
-            ...(returnedServerTime ? { serverTime: returnedServerTime } : {}),
-          });
-        } catch (err: unknown) {
-          this.queue.inFlightRestoredNodes.clear();
-          this.queue.inFlightDirtyNodes.clear();
-          const { isAuth, isBadRequest, isOtherTerminal, msg } =
-            this.queue.classifySaveError(err);
-
-          if (isAuth) {
-            this.queue.restoreItemsToQueue(itemsToSend, this.isUnmounted);
-            const { nodes: backupNodes, deleteIds: backupDeletes } =
-              this.queue.collectAllPendingSnapshot();
-            if (typeof savePendingMutationsSyncBackup === "function") {
-              savePendingMutationsSyncBackup(
-                this.opts.deskId,
-                backupNodes,
-                backupDeletes,
-              );
-            }
-            console.error(
-              "[ServerPersistence] Ошибка авторизации при сохранении (401):",
-              err,
-            );
-            this.queue.lastError = msg || "Сессия истекла";
-            this.queue.resetRetry();
-            this.refreshSyncStatus();
-            if (typeof window !== "undefined") {
-              window.dispatchEvent(
-                new CustomEvent("toast:error", {
-                  detail: { message: this.queue.lastError },
-                }),
-              );
-            }
-          } else if (isBadRequest) {
-            if (itemsToSend.length > 1) {
-              let quarantinedCount = 0;
-              let lastServerTimeFromSingle: string | undefined;
-              let singleLastError = msg || "Ошибка валидации ноды (400)";
-
-              for (let i = 0; i < itemsToSend.length; i++) {
-                const item = itemsToSend[i]!;
-                try {
-                  const singleRes = await api.saveNodes([item.db], signal);
-                  const returnedTime = this.queue.applyBatchSaveSuccess(
-                    [item],
-                    singleRes,
-                    this.isUnmounted,
-                  );
-                  lastServerTimeFromSingle =
-                    returnedTime ?? lastServerTimeFromSingle;
-                  if (returnedTime) {
-                    this.deltaSync.updateServerClockOffset(returnedTime);
-                  }
-                  hasChanges = true;
-                  this.deltaSync.lastSyncAt = Date.now();
-                } catch (singleErr: unknown) {
-                  const singleClass = this.queue.classifySaveError(singleErr);
-                  if (singleClass.isBadRequest) {
-                    quarantinedCount++;
-                    singleLastError =
-                      singleClass.msg || "Невалидная нода перемещена в карантин";
-                    if (typeof addQuarantinedNode === "function") {
-                      addQuarantinedNode(
-                        this.opts.deskId,
-                        item.db,
-                        singleLastError,
-                      );
-                    }
-                    console.error(
-                      "[ServerPersistence] Нода изолирована в карантин (400):",
-                      item.db._id,
-                      singleErr,
-                    );
-                  } else if (singleClass.isAuth) {
-                    this.queue.restoreItemsToQueue(
-                      itemsToSend.slice(i),
-                      this.isUnmounted,
-                    );
-                    this.queue.lastError = singleClass.msg || "Сессия истекла";
-                    this.queue.resetRetry();
-                    break;
-                  } else if (singleClass.isOtherTerminal) {
-                    singleLastError = singleClass.msg || "Ошибка сохранения";
-                    console.error(
-                      "[ServerPersistence] Терминальная ошибка сохранения ноды:",
-                      singleErr,
-                    );
-                  } else {
-                    this.queue.restoreItemsToQueue(
-                      itemsToSend.slice(i),
-                      this.isUnmounted,
-                    );
-                    this.handleRetryError();
-                    retryScheduled = true;
-                    break;
-                  }
-                }
-              }
-
-              if (hasChanges) {
-                tabSyncChannel.postMessage({
-                  type: "desk_mutation",
-                  deskId: this.opts.deskId,
-                  senderId: api.clientId,
-                  ...(lastServerTimeFromSingle
-                    ? { serverTime: lastServerTimeFromSingle }
-                    : {}),
-                });
-              }
-
-              if (quarantinedCount > 0 && !retryScheduled) {
-                this.queue.lastError = singleLastError;
-                this.queue.resetRetry();
-                this.refreshSyncStatus();
-                if (typeof window !== "undefined") {
-                  window.dispatchEvent(
-                    new CustomEvent("toast:error", {
-                      detail: { message: this.queue.lastError },
-                    }),
-                  );
-                }
-              }
-            } else {
-              const singleItem = itemsToSend[0];
-              if (singleItem && typeof addQuarantinedNode === "function") {
-                addQuarantinedNode(
-                  this.opts.deskId,
-                  singleItem.db,
-                  msg || "Ошибка сохранения (400)",
-                );
-              }
-              console.error("[ServerPersistence] Терминальная ошибка сохранения:", err);
-              this.queue.lastError = msg || "Ошибка сохранения";
-              this.queue.resetRetry();
-              this.refreshSyncStatus();
-              if (typeof window !== "undefined") {
-                window.dispatchEvent(
-                  new CustomEvent("toast:error", {
-                    detail: { message: this.queue.lastError },
-                  }),
-                );
-              }
-            }
-          } else if (isOtherTerminal) {
-            console.error("[ServerPersistence] Терминальная ошибка сохранения:", err);
-            this.queue.lastError = msg || "Ошибка сохранения";
-            this.queue.resetRetry();
-            this.refreshSyncStatus();
-            if (typeof window !== "undefined") {
-              window.dispatchEvent(
-                new CustomEvent("toast:error", {
-                  detail: { message: this.queue.lastError },
-                }),
-              );
-            }
-          } else {
-            this.queue.restoreItemsToQueue(
-              dirtySnapshots.map((s) => ({ node: s.node, db: s.db })),
-              this.isUnmounted,
-            );
-            this.queue.restoreItemsToQueue(
-              restoredList.map((db) => ({ db })),
-              this.isUnmounted,
-            );
-            console.warn("[ServerPersistence] Ошибка сохранения:", err);
-            this.handleRetryError();
-            retryScheduled = true;
-          }
-        }
-      }
-
-      if (deleteIds.length > 0) {
-        try {
-          await api.deleteNodesBatch(deleteIds);
-          this.queue.inFlightDeleteIds.clear();
-          hasChanges = true;
-          tabSyncChannel.postMessage({
-            type: "desk_mutation",
-            deskId: this.opts.deskId,
-            senderId: api.clientId,
-            removedIds: deleteIds,
-          });
-        } catch (err) {
-          this.queue.inFlightDeleteIds.clear();
-          const isNotFound =
-            err instanceof Error &&
-            (err.message.includes("404") || err.message.includes("400"));
-          if (!isNotFound) {
-            const reEditedIds = new Set(
-              Array.from(this.queue.dirtyNodes)
-                .map((n) => n._id)
-                .filter((id): id is string => Boolean(id)),
-            );
-            deleteIds.forEach((id) => {
-              if (
-                !reEditedIds.has(id) &&
-                !this.queue.restoredDirtyNodes.has(id)
-              ) {
-                this.queue.pendingDeleteIds.add(id);
-              }
-            });
-          }
-          console.warn("[ServerPersistence] Ошибка пакетного удаления нод:", err);
-        }
-      }
-
-      if (hasChanges && !this.isUnmounted && core.serverPersistence === this) {
-        this.cacheCurrentNodes();
-      }
-    } finally {
-      this.queue.clearInFlight();
-      this.queue.persistPendingMutations(this.opts.deskId);
-      this.isSaving = false;
-      if (
-        !this.isUnmounted &&
-        core.serverPersistence === this &&
-        this.queue.hasQueuedMutations()
-      ) {
-        this.refreshSyncStatus();
-        if (!this.queue.lastError && !retryScheduled) {
-          this.scheduleSave();
-        }
-      } else if (this.isFlushingUnmount && this.queue.hasQueuedMutations()) {
-        this.isFlushingUnmount = false;
-        if (hasChanges) {
-          void this.save(true);
-        }
-      } else {
-        this.refreshSyncStatus(
-          hasChanges ? { lastSyncTime: Date.now() } : undefined,
-        );
-      }
-    }
+    await this.saver.saveDirtyNodes(allowWhenUnmounted);
   }
 
-  private handleRetryError(): void {
-    if (typeof navigator !== "undefined" && !navigator.onLine) {
-      this.refreshSyncStatus();
-      return;
-    }
-    this.refreshSyncStatus();
-    const delay = this.queue.handleRetryBackoff();
-    this.scheduleSave(delay);
-  }
-
-  scheduleSave(delayMs = DEBOUNCE_MS): void {
-    if (this.isUnmounted || core.serverPersistence !== this) return;
-    this.queue.lastError = null;
-    this.refreshSyncStatus();
-    if (this.isScheduleMicrotaskQueued) return;
-    this.isScheduleMicrotaskQueued = true;
-    queueMicrotask(() => {
-      this.isScheduleMicrotaskQueued = false;
-      if (this.isUnmounted || core.serverPersistence !== this) return;
-      if (!this.queue.hasQueuedMutations()) return;
-      if (this.debounceTimer !== null) clearTimeout(this.debounceTimer);
-      this.debounceTimer = setTimeout(() => {
-        if (this.isUnmounted || core.serverPersistence !== this) return;
-        void this.save();
-        this.debounceTimer = null;
-      }, delayMs);
-    });
+  scheduleSave(delayMs = DEBOUNCE_MS, preserveError = false): void {
+    this.saver.scheduleSave(delayMs, preserveError);
   }
 
   private cacheCurrentNodes(immediate = false): void {
@@ -729,18 +429,7 @@ export class ServerPersistence {
   }
 
   private onBeforeUnload = (event?: Event) => {
-    if (this.debounceTimer !== null) {
-      clearTimeout(this.debounceTimer);
-      this.debounceTimer = null;
-    }
-
-    const { nodes, deleteIds } = this.queue.collectAllPendingSnapshot();
-    if (typeof savePendingMutationsSyncBackup === "function") {
-      savePendingMutationsSyncBackup(this.opts.deskId, nodes, deleteIds);
-    }
-    this.queue.persistPendingMutations(this.opts.deskId);
-    this.cacheCurrentNodes(true);
-    this.queue.flushSync(this.opts.token);
+    this.saver.flushSync();
 
     const currentState = syncStatus.getStatus().state;
     const isOffline =
@@ -777,10 +466,7 @@ export class ServerPersistence {
   private onOnline = () => {
     this.queue.resetRetry();
     this.queue.lastError = null;
-    if (this.debounceTimer !== null) {
-      clearTimeout(this.debounceTimer);
-      this.debounceTimer = null;
-    }
+    this.saver.cancelDebounce();
     this.refreshSyncStatus();
     void (async () => {
       if (this.queue.hasPendingMutations()) {
@@ -840,10 +526,7 @@ export class ServerPersistence {
   }
 
   unmount() {
-    if (this.debounceTimer !== null) {
-      clearTimeout(this.debounceTimer);
-      this.debounceTimer = null;
-    }
+    this.saver.cancelDebounce();
 
     this.cacheCurrentNodes(true);
     for (const node of this.queue.dirtyNodes) {
@@ -892,12 +575,6 @@ export class ServerPersistence {
       document.removeEventListener("visibilitychange", this.onVisibilityOrFocus);
     }
 
-    if (this.queue.hasQueuedMutations()) {
-      if (this.isSaving) {
-        this.isFlushingUnmount = true;
-      } else {
-        void this.save(true);
-      }
-    }
+    this.saver.flushOnUnmount();
   }
 }

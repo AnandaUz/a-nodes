@@ -1,7 +1,7 @@
 import { core } from "@features/core/core";
 import type { LNode } from "@features/nodes/LNode/LNode";
 import { SnapshotDiffCommand } from "./historyCommands";
-import { toDB } from "@shared/types/INodeDB";
+import { toDB, type INodeSnapshot } from "@shared/types/INodeDB";
 import type { UICommand } from "./types";
 import Tools from "../Tools";
 
@@ -22,7 +22,7 @@ export const transformCommands: UICommand[] = [
         execute: (e: KeyboardEvent) => {
           if (core.mode.textEditing) return;
           e.preventDefault();
-          const before = new Map<LNode, any>();
+          const before = new Map<LNode, INodeSnapshot>();
           core.selectManager.selectedNodes.forEach((node) => {
             if (node.frame) before.set(node, toDB(node));
           });
@@ -40,7 +40,7 @@ export const transformCommands: UICommand[] = [
             node.vNode?.render();
           });
 
-          const after = new Map<LNode, any>();
+          const after = new Map<LNode, INodeSnapshot>();
           before.forEach((_, node) => after.set(node, toDB(node)));
           const cmd = new SnapshotDiffCommand(before, after);
           if (cmd.hasChanges) {
@@ -63,14 +63,14 @@ export const transformCommands: UICommand[] = [
           );
           if (toHide.length > 0) {
             lastHiddenNodes = toHide;
-            const before = new Map<LNode, any>();
+            const before = new Map<LNode, INodeSnapshot>();
             toHide.forEach((node) => before.set(node, toDB(node)));
 
             toHide.forEach((node) => {
               node.hide(true, true);
             });
 
-            const after = new Map<LNode, any>();
+            const after = new Map<LNode, INodeSnapshot>();
             toHide.forEach((node) => after.set(node, toDB(node)));
             const cmd = new SnapshotDiffCommand(before, after);
             if (cmd.hasChanges && core.history) {
@@ -142,7 +142,7 @@ export const transformCommands: UICommand[] = [
           });
 
           const affected = new Set<LNode>([...toShow, ...openedParents]);
-          const before = new Map<LNode, any>();
+          const before = new Map<LNode, INodeSnapshot>();
           affected.forEach((node) => before.set(node, toDB(node)));
 
           toShow.forEach((node) => {
@@ -153,7 +153,7 @@ export const transformCommands: UICommand[] = [
             node.show(true, true);
           });
 
-          const after = new Map<LNode, any>();
+          const after = new Map<LNode, INodeSnapshot>();
           affected.forEach((node) => after.set(node, toDB(node)));
           const cmd = new SnapshotDiffCommand(before, after);
           if (cmd.hasChanges && core.history) {
@@ -165,7 +165,9 @@ export const transformCommands: UICommand[] = [
         label: "Отсортировать",
         shortcuts: ["ctrl+1"],
         execute: async () => {
-          const popup = document.querySelector("c-popup-sort") as any;
+          const popup = document.querySelector("c-popup-sort") as
+            | (Element & { open?: () => void })
+            | null;
           if (popup) {
             popup.open?.();
           }
@@ -181,19 +183,39 @@ export const transformCommands: UICommand[] = [
         children: [
           {
             label: "50%",
-            execute: () => (core.desk?.viewport as any)?.setScale?.(0.5),
+            execute: () =>
+              (
+                core.desk?.viewport as
+                  | { setScale?: (scale: number) => void }
+                  | undefined
+              )?.setScale?.(0.5),
           },
           {
             label: "100%",
-            execute: () => (core.desk?.viewport as any)?.setScale?.(1),
+            execute: () =>
+              (
+                core.desk?.viewport as
+                  | { setScale?: (scale: number) => void }
+                  | undefined
+              )?.setScale?.(1),
           },
           {
             label: "150%",
-            execute: () => (core.desk?.viewport as any)?.setScale?.(1.5),
+            execute: () =>
+              (
+                core.desk?.viewport as
+                  | { setScale?: (scale: number) => void }
+                  | undefined
+              )?.setScale?.(1.5),
           },
           {
             label: "200%",
-            execute: () => (core.desk?.viewport as any)?.setScale?.(2),
+            execute: () =>
+              (
+                core.desk?.viewport as
+                  | { setScale?: (scale: number) => void }
+                  | undefined
+              )?.setScale?.(2),
           },
         ],
       },

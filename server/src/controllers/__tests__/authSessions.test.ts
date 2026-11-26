@@ -80,6 +80,7 @@ describe("Модель сессий и авторизации (1.3)", () => {
 
       const req: any = {
         headers: { authorization: `Bearer ${accessToken}` },
+        user: { id: userId, googleId: "g-1" },
         body: { refreshToken },
       };
       const res: any = {
@@ -111,6 +112,7 @@ describe("Модель сессий и авторизации (1.3)", () => {
 
         const req: any = {
           headers: { authorization: `Bearer ${accessToken}` },
+          user: { id: userId, googleId: "g-1" },
           body: {},
         };
         const res: any = {
