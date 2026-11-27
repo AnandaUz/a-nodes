@@ -170,10 +170,10 @@ export class LNode_TextEdit extends LNode {
       this.clones.doForAll((node) => (node as LNode_TEClone).unhighlight());
   }
   highlight() {
-    this.vNode?.highlight();
+    this.vNode?.highlight?.();
   }
   unhighlight() {
-    this.vNode?.unhighlight();
+    this.vNode?.unhighlight?.();
   }
   onInput() {
     const vNode = this.vNode as VTextEdit;
@@ -181,6 +181,9 @@ export class LNode_TextEdit extends LNode {
 
     this.title = vNode.titleEl.innerText;
     this.setTitleText(this.title);
+    if (this.title?.trim()) {
+      this.save();
+    }
   }
   moveTo(
     position: { x: number | undefined; y: number | undefined },

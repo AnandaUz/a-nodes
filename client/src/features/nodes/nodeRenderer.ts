@@ -24,9 +24,6 @@ export class NodeRenderer {
     //   // core.store.on(EVENTS.node.inTrash, (node: LNode) => {
     //   //   this.removeVNode(node._id || "");
     //   // }),
-    //   // core.store.on(EVENTS.node.ok, (node) => {
-    //   //   this.removeVNode(node._id || "");
-    //   // }),
     // );
   }
 

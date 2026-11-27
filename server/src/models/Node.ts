@@ -41,7 +41,6 @@ const nodeSchema = new mongoose.Schema<INodeDocument>({
   inTrash: { type: Boolean },
   lU: { type: Date },
   t: { type: String },
-  ok: { type: Boolean },
   L: { type: Number },
   exData: {
     type: exDataSchema,

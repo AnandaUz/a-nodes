@@ -7,7 +7,6 @@ import {
   getSSETicketController,
   quickAddNodeController,
   saveNodesController,
-  toggleOkController,
 } from "../controllers/node.controller";
 import { authenticate } from "../middleware/auth.middleware";
 import { quickApiLimiter, apiLimiter } from "../middleware/rateLimiters";
@@ -38,7 +37,6 @@ router.post("/:nodeId/events-ticket", getSSETicketController); // Алиас б�
 router.get("/:nodeId/events", deskEventsController); // SSE поток событий деска
 router.get("/:nodeId", getNodesByParentNodeId); // вложенный desk
 router.put("/saveNodes", validateBody(saveNodesDtoSchema), saveNodesController); // сохранить
-router.patch("/:id/toggle-ok", toggleOkController); // переключить ok
 router.delete("/", validateBody(deleteNodesDtoSchema), deleteNodeController); // пакетное удаление
 router.delete("/:id", deleteNodeController); // удалить
 

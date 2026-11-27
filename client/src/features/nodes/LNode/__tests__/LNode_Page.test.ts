@@ -431,6 +431,89 @@ describe("LNode_Page (!нодаПайдж) и режим фрейма", () => {
     expect(btn.classList.contains("active")).toBe(false);
   });
 
+  it("после перезагрузки страницы паур-кнопка остаётся активной для ноды в сабфрейме", () => {
+    const snapshot: any = {
+      pageNode: null,
+      nodes: [
+        {
+          _id: "6a853fd36e47a98e5f93cc0f",
+          x: -650,
+          y: -1773,
+          s: 131329,
+          T: 4,
+          t: "полигон",
+          out: [
+            {
+              _id: "6ae8311cf2df6217eba22698",
+              lID: 87,
+              t: "s1234567",
+              items: [
+                {
+                  _id: "6b068fdb6f2d2f1be76df991",
+                  lID: 281,
+                  parentLID: 87,
+                  t: "2 авава",
+                  tab: 1,
+                  index: 0,
+                  c: "6af40c459e23213ce653971a",
+                  s: 281,
+                  ancestors: ["s1234567"],
+                  outNodeTitle: "s1234567",
+                },
+              ],
+            },
+          ],
+        },
+        {
+          _id: "6b052652a53cc40286267703",
+          T: 1,
+          s: 131358,
+          t: "полигон",
+          x: -350,
+          y: -1847,
+          f: [257],
+        },
+      ],
+    };
+
+    loadDeskSnapshot(core.nodeManager, snapshot);
+
+    const pageNode = core.nodeManager.getNodeById("6a853fd36e47a98e5f93cc0f") as LNode_Page;
+    const childNode = [...pageNode.list.children!][0] as LNode_TextEdit;
+    const subframe = core.nodeManager.getNodeById("6b052652a53cc40286267703") as LNode_TextEdit;
+    const btn = childNode.vNode?.body.querySelector(
+      `.el-frame-power-btns .sub .btn-${subframe.lID}`,
+    ) as HTMLElement;
+
+    btn.dispatchEvent(new MouseEvent("pointerdown", { button: 0, bubbles: true }));
+
+    const clone = [...subframe.list.children!][0] as LNode_TEClone;
+    expect(btn.classList.contains("active")).toBe(true);
+
+    const pageNodeDB = { ...toDB(pageNode), out: pageNode.out };
+    const cloneDB = toDB(clone);
+    const deskSnapshot: any = {
+      pageNode: null,
+      nodes: [pageNodeDB, toDB(subframe), cloneDB],
+    };
+
+    // Перезагрузка страницы (полная очистка памяти, как при F5 в браузере)
+    core.nodeManager.clear();
+    loadDeskSnapshot(core.nodeManager, deskSnapshot);
+
+    const reloadedPage = core.nodeManager.getNodeById("6a853fd36e47a98e5f93cc0f") as LNode_Page;
+    const reloadedChild = [...reloadedPage.list.children!][0] as LNode_TextEdit;
+    const reloadedSubframe = core.nodeManager.getNodeById("6b052652a53cc40286267703") as LNode_TextEdit;
+    const reloadedBtn = reloadedChild.vNode?.body.querySelector(
+      `.el-frame-power-btns .sub .btn-${reloadedSubframe.lID}`,
+    ) as HTMLElement;
+
+    expect(reloadedBtn).not.toBeNull();
+    const reloadedClone = [...reloadedSubframe.list.children!][0] as LNode_TEClone;
+    expect(reloadedClone.clones.mainNode).toBe(reloadedChild);
+    expect(reloadedBtn.classList.contains("active")).toBe(true);
+  });
+
   it("при наличии нескольких OUT-фреймов рендерит заголовки групп isOutGroupHeader", () => {
     const pageNode = createTestPageNode();
     pageNode.out = [

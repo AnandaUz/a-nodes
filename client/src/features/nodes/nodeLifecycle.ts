@@ -23,6 +23,8 @@ export function reInitAllNodes(manager: NodeManager): void {
     }
   });
 
+  manager.initCloneLinks();
+
   const frames = [...manager.nodes.values()].filter(
     (node: any) => node?.frame?.isFrame || node?.type === 4,
   ) as LNode_TextEdit[];

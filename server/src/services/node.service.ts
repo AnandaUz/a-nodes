@@ -51,7 +51,6 @@ const ALLOWED_NODE_FIELDS = new Set([
   "x",
   "y",
   "t",
-  "ok",
   "L",
   "s",
   "A",
@@ -68,7 +67,7 @@ const DIRTY_GROUP_FIELDS: Record<string, readonly string[]> = {
   text: ["t"],
   pos: ["x", "y"],
   structure: ["L", "f", "A", "c", "pI", "T"],
-  flags: ["s", "D", "P", "i", "o", "ok", "inTrash"],
+  flags: ["s", "D", "P", "i", "o", "inTrash"],
   styles: ["exData"],
 };
 
@@ -91,7 +90,6 @@ interface LeanExistingNode {
   c?: mongoose.Types.ObjectId | null;
   i?: unknown;
   o?: unknown;
-  ok?: boolean;
   exData?: unknown;
   [key: string]: unknown;
 }
@@ -116,7 +114,7 @@ export async function bulkSaveNodes(nodes: Array<Record<string, unknown>>, userI
   const existingDocs: LeanExistingNode[] =
     incomingIds.length > 0
       ? await Node.find({ _id: { $in: incomingIds } })
-          .select("_id pI UI T inTrash v t x y L f s A P D c i o ok exData")
+          .select("_id pI UI T inTrash v t x y L f s A P D c i o exData")
           .lean<LeanExistingNode[]>()
       : [];
   const existingMap = new Map<string, LeanExistingNode>(
@@ -638,46 +636,4 @@ export async function resolveParentDeskIds(
     parentDeskIds.add(p.pI ? String(p.pI) : "root");
   }
   return Array.from(parentDeskIds);
-}
-
-/**
- * Переключает статус ok ноды (выполнено / не выполнено) с проверкой прав,
- * инвалидацией кэша OUT-проекции и touchPagesForOutDelta.
- */
-export async function toggleNodeOk(
-  nodeId: string,
-  userId?: string,
-): Promise<{ node: Record<string, unknown>; ok: boolean; affectedPageIds: string[]; serverTime?: Date }> {
-  if (!userId || !isValidObjectId(userId) || !isValidObjectId(nodeId)) {
-    const err = new Error("Невалидный запрос или нет авторизации") as Error & { status?: number };
-    err.status = 401;
-    throw err;
-  }
-
-  const existing = await Node.findById(nodeId).select("_id pI UI ok T").lean();
-  if (!existing) {
-    const err = new Error("Нода не найдена") as Error & { status?: number };
-    err.status = 404;
-    throw err;
-  }
-
-  await assertNodeOwned(existing, userId);
-
-  const nextOk = !existing.ok;
-  const now = new Date();
-
-  await Node.updateOne(
-    { _id: new mongoose.Types.ObjectId(nodeId) },
-    { $set: { ok: nextOk, lU: now }, $inc: { v: 1 } },
-  );
-
-  const deskId = existing.pI && isValidObjectId(String(existing.pI)) ? String(existing.pI) : "root";
-  const affectedPages = await cascadeTouchAffectedPages([deskId], [nodeId], now);
-
-  return {
-    node: existing as unknown as Record<string, unknown>,
-    ok: nextOk,
-    affectedPageIds: Array.from(affectedPages),
-    serverTime: now,
-  };
 }

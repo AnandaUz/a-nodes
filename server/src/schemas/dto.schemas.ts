@@ -41,7 +41,6 @@ export const saveNodeItemSchema = z.object({
   y: coordinateSchema.optional(),
   t: z.string().max(200000).nullable().optional(),
   title: z.string().max(200000).nullable().optional(),
-  ok: z.boolean().nullable().optional(),
   L: uint32Schema.nullable().optional(),
   s: uint32Schema.nullable().optional(),
   A: uint32Schema.nullable().optional(),

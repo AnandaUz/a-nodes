@@ -55,6 +55,8 @@ export function setupNodeTestEnv(): NodeTestEnv {
         titleEl: document.createElement("div"),
         select: vi.fn(),
         unselect: vi.fn(),
+        highlight: vi.fn(),
+        unhighlight: vi.fn(),
         onStop: vi.fn(),
         refreshBodyRect: vi.fn(),
         applyPosition: vi.fn(),

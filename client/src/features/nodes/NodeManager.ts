@@ -55,6 +55,12 @@ export class NodeManager {
     this.virtualNodes.delete(node);
     this.pendingUpdatedNodes.delete(node);
     this.spatialIndex.remove(node);
+    if (node.lID && this.nodesByLID.get(node.lID) === node) {
+      this.nodesByLID.delete(node.lID);
+    }
+    if (node._id && this.nodesById.get(node._id) === node) {
+      this.nodesById.delete(node._id);
+    }
   }
 
   registerNode(node: LNode): void {
@@ -186,13 +192,18 @@ export class NodeManager {
   getNodeByLID(lID: number): LNode | undefined {
     if (!lID) return undefined;
     const cached = this.nodesByLID.get(lID);
-    if (cached && cached.lID === lID && this.nodes.has(cached)) {
+    if (
+      cached &&
+      cached.lID === lID &&
+      (this.nodes.has(cached) || this.virtualNodes.has(cached))
+    ) {
       return cached;
     }
-    const found = findNodeByLID(this.nodes, lID);
+    const found =
+      findNodeByLID(this.nodes, lID) || findNodeByLID(this.virtualNodes, lID);
     if (found) {
       this.nodesByLID.set(lID, found);
-      if (found.lID && found.lID > this.maxLID) {
+      if (found.lID && found.lID > this.maxLID && !this.virtualNodes.has(found)) {
         this.maxLID = found.lID;
       }
     }
@@ -202,11 +213,24 @@ export class NodeManager {
   getNodeById(id: string): LNode | undefined {
     if (!id) return undefined;
     const cached = this.nodesById.get(id);
-    if (cached && cached._id === id && this.nodes.has(cached)) {
+    if (
+      cached &&
+      cached._id === id &&
+      (this.nodes.has(cached) || this.virtualNodes.has(cached))
+    ) {
       return cached;
     }
     for (const node of this.nodes) {
       if (node._id === id) {
+        this.nodesById.set(id, node);
+        return node;
+      }
+    }
+    for (const node of this.virtualNodes) {
+      if (
+        node._id === id ||
+        (node as any).remoteNodeId === id
+      ) {
         this.nodesById.set(id, node);
         return node;
       }
@@ -216,7 +240,7 @@ export class NodeManager {
 
   initCloneLinks() {
     initCloneLinks(
-      this.nodes,
+      [...this.nodes, ...this.virtualNodes],
       (id) => this.getNodeByLID(id),
       (id) => this.getNodeById(id),
     );

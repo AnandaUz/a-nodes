@@ -9,7 +9,6 @@ import { LNode_OutProxy } from "../LNode_OutProxy";
 import { LNode_TextEdit } from "../LNode_TextEdit";
 import { NODE_TYPES } from "../../node-registry";
 import { CNodeContextMenu } from "@/components/c-node-context-menu";
-import api from "@/features/core/api";
 import { ServerPersistence } from "@/features/core/serverPersistence";
 
 describe("LNode_OutProxy: изоляция прокси-нод (Этап 5)", () => {
@@ -166,26 +165,6 @@ describe("LNode_OutProxy: изоляция прокси-нод (Этап 5)", ()
     expect(moreItem!.title).toContain("Ещё 3…");
   });
 
-  it("LNode_OutProxy клик по чекбоксу вызывает api.toggleNodeOk", async () => {
-    const proxy = new LNode_OutProxy();
-    proxy._id = "task-remote-1";
-    proxy.remoteNodeId = "task-remote-1";
-    core.nodeRenderer.createVNode(proxy);
-    proxy.ensureCheckbox();
-
-    const toggleSpy = vi.spyOn(api, "toggleNodeOk").mockResolvedValue({
-      success: true,
-      id: "task-remote-1",
-      ok: true,
-    });
-
-    const checkbox = proxy.vNode?.body.querySelector(".el-out-checkbox") as HTMLElement;
-    expect(checkbox).not.toBeNull();
-
-    checkbox.click();
-    expect(toggleSpy).toHaveBeenCalledWith("task-remote-1");
-  });
-
   it("контекстное меню для LNode_OutProxy отображает урезанное меню", () => {
     const menu = new CNodeContextMenu();
     document.body.appendChild(menu);
@@ -197,7 +176,6 @@ describe("LNode_OutProxy: изоляция прокси-нод (Этап 5)", ()
     menu.show(proxy, 100, 100);
 
     expect(menu.querySelector(".action-goto")).not.toBeNull();
-    expect(menu.querySelector(".action-toggle-ok")).not.toBeNull();
     expect(menu.querySelector(".action-copy-text")).not.toBeNull();
     expect(menu.querySelector(".action-copy-id")).not.toBeNull();
 

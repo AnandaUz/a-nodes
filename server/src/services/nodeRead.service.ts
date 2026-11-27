@@ -44,13 +44,9 @@ export async function getNodesAndPageByNodeId(
     nodeQuery.lU = { $gte: overlapSince };
   } else {
     nodeQuery.inTrash = { $ne: true };
-    nodeQuery.$or = [
-      { ok: { $ne: true } },
-      { "exData.repeatDay": { $lt: new Date() } },
-    ];
   }
 
-  const exStr = since ? "-__v -UI" : "-__v -inTrash -ok -UI";
+  const exStr = since ? "-__v -UI" : "-__v -inTrash -UI";
 
   const pageQuery: Record<string, unknown> | null = isRoot
     ? null

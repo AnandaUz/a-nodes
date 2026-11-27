@@ -40,6 +40,7 @@ import {
   diffDeskSnapshot,
   applyPendingRemoteUpdate,
 } from "@/features/nodes/nodeSnapshotDiff";
+import { hardDeleteNode } from "@/features/nodes/nodeTrashManager";
 
 function deferred<T>() {
   let resolve!: (v: T) => void;
@@ -315,6 +316,27 @@ describe("ServerPersistence", () => {
       mocks.api.deleteNodesBatch.mockClear();
       await vi.advanceTimersByTimeAsync(1100);
       expect(mocks.api.deleteNodesBatch).not.toHaveBeenCalled();
+    });
+
+    it("hardDeleteNode помечает ноду inTrash и не отменяет её удаление из-за save при очистке связей", async () => {
+      core.nodeManager = {
+        nodes: new Set(),
+        pageNode: null,
+        applyDeltaSnapshot,
+        unregisterNode: vi.fn(),
+        spatialIndex: { remove: vi.fn() },
+      } as any;
+      const clone = makeNode("clone_to_delete");
+
+      hardDeleteNode(core.nodeManager, clone);
+
+      expect(clone.inTrash).toBe(true);
+      expect(sp.pendingDeleteIds.has("clone_to_delete")).toBe(true);
+      expect(sp.dirtyNodes.has(clone)).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(mocks.api.deleteNodesBatch).toHaveBeenCalledWith(["clone_to_delete"]);
+      expect(mocks.api.saveNodes).not.toHaveBeenCalled();
     });
   });
 

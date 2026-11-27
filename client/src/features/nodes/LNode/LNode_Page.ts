@@ -207,6 +207,9 @@ export class LNode_Page extends LNode_TextEdit {
         if (item.D !== undefined && item.D !== null) {
           blockD.unpack(childNode, item.D);
         }
+        if (item.lID && !childNode.lID) {
+          childNode.lID = item.lID;
+        }
         childNode.list.children?.clear();
 
         const parentInGroup =
@@ -236,7 +239,6 @@ export class LNode_Page extends LNode_TextEdit {
         }
 
         childNode.vNode?.render();
-        childNode.ensureCheckbox();
         childNode.repeatMode.refreshIndicator();
       }
 
@@ -300,6 +302,9 @@ export class LNode_Page extends LNode_TextEdit {
       applyTreeVisibility(this);
       this.frame.initBtns();
       this.frame.setBtnsState();
+      this.frame.children.forEach((chFrame) => {
+        chFrame.frame?.setBtnsState();
+      });
       this.list.setPositionForChildren();
       for (const [, outNode] of this.renderedOutNodes) {
         if (core.nodeManager.virtualNodes.has(outNode)) {

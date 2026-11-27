@@ -35,7 +35,7 @@ export function loadDeskSnapshot(
     manager.clear();
 
     for (const nodeData of snapshot.nodes) {
-      if (nodeData.isLockedInOutFrame || nodeData.inTrash || nodeData.ok) continue;
+      if (nodeData.isLockedInOutFrame || nodeData.inTrash) continue;
       const { _id } = nodeData;
       if (!_id) continue;
 

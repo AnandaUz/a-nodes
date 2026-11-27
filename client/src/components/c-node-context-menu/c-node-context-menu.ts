@@ -5,7 +5,6 @@ import type { LNode } from "@/features/nodes/LNode/LNode";
 import type { LNode_OutProxy } from "@/features/nodes/LNode/LNode_OutProxy";
 import Tools from "@/features/core/Tools";
 import { router } from "@/router";
-import api from "@/features/core/api";
 
 export class CNodeContextMenu extends CPopup {
   targetNode: LNode | null = null;
@@ -36,9 +35,6 @@ export class CNodeContextMenu extends CPopup {
           <div class="menu-item action-goto" role="button" tabindex="0">
             <span class="menu-item-text">Перейти к оригиналу</span>
           </div>
-          <div class="menu-item action-toggle-ok" role="button" tabindex="0">
-            <span class="menu-item-text">Отметить выполненным</span>
-          </div>
           <div class="menu-item action-copy-text" role="button" tabindex="0">
             <span class="menu-item-text">Скопировать текст</span>
           </div>
@@ -51,17 +47,6 @@ export class CNodeContextMenu extends CPopup {
         if (proxy.targetPageId) {
           const focusId = proxy.remoteNodeId || proxy._id;
           router.navigate(`/desk/${proxy.targetPageId}?focusNode=${focusId}`);
-        }
-        this.close();
-      });
-      this.querySelector(".action-toggle-ok")?.addEventListener("click", async () => {
-        const targetId = proxy.remoteNodeId || proxy._id;
-        if (targetId) {
-          try {
-            await api.toggleNodeOk(targetId);
-          } catch (err) {
-            console.error(err);
-          }
         }
         this.close();
       });

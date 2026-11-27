@@ -20,6 +20,9 @@ export function putNodeInTrash(
   node: LNode,
   withClones: boolean = false,
 ): void {
+  if (node.type === NODE_TYPES.TEXT_EDIT_CLONE.id) {
+    (node as any).cleanupHighlight?.();
+  }
   const isOneTimeExpired =
     !node.repeatMode.mode &&
     node.repeatMode.date &&
@@ -237,6 +240,11 @@ export function removeAllClones(manager: NodeManager, node: LNode): void {
 
 export function hardDeleteNode(manager: NodeManager, node: LNode): void {
   if (node.isLockedInOutFrame) return;
+  if (node.type === NODE_TYPES.TEXT_EDIT_CLONE.id) {
+    (node as any).cleanupHighlight?.();
+  }
+  node.inTrash = true;
+  core.store.emit(EVENTS.node.inTrash, node);
   const parent = node.list?.parentNode;
   const mainParent = node.list?.mainParent;
 

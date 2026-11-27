@@ -13,7 +13,6 @@ import {
   getNodesAndPageByNodeId,
   isValidObjectId,
   resolveParentDeskIds,
-  toggleNodeOk,
 } from "../services/node.service";
 import { sseService, type SSEClient } from "../services/sse.service";
 
@@ -449,34 +448,6 @@ export const quickAddNodeController = async (req: Request, res: Response) => {
       status < 500
         ? (err instanceof Error ? err.message : "Ошибка быстрого добавления ноды")
         : "Ошибка быстрого добавления ноды";
-    res.status(status).json({ message });
-  }
-};
-
-export const toggleOkController = async (req: Request, res: Response) => {
-  try {
-    const id = req.params["id"] as string;
-    const userId = (req as AuthRequest).user?.id;
-    const senderId = (req.headers["x-client-id"] as string) || undefined;
-
-    const result = await toggleNodeOk(id, userId);
-
-    const deskId = result.node.pI ? String(result.node.pI) : "root";
-    await broadcastAffectedDesks({
-      deskIds: [deskId],
-      nodeIds: [id],
-      userId,
-      senderId,
-      serverTime: result.serverTime,
-    });
-
-    res.json({ success: true, id, ok: result.ok });
-  } catch (err: unknown) {
-    const status = (err as { status?: number })?.status || 500;
-    if (status >= 500) {
-      console.error("[toggleOk Error]:", err);
-    }
-    const message = err instanceof Error ? err.message : "Ошибка переключения статуса ноды";
     res.status(status).json({ message });
   }
 };

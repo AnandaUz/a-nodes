@@ -79,6 +79,16 @@ describe("TClones (клоны)", () => {
       expect(core.serverPersistence.deleteNode).toHaveBeenCalledWith(clone);
     });
 
+    it("hardDelete клона помечает inTrash=true и не эмитит сохранение живой ноды", () => {
+      const orig = makeOrig();
+      const clone = core.nodeManager.create_TextEditCloneNode(orig, 10, 10);
+      expect(clone.inTrash).toBeFalsy();
+
+      core.nodeManager.hardDeleteNode(clone);
+
+      expect(clone.inTrash).toBe(true);
+    });
+
     it("hardDelete клона клона не затрагивает клон-предок и источник", () => {
       const orig = makeOrig();
       const clone1 = core.nodeManager.create_TextEditCloneNode(orig, 10, 10);

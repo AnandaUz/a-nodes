@@ -192,14 +192,47 @@ export class LNode_TEClone extends LNode_TextEdit {
   }
 
   selectPost() {
-    this.clones.sourceNode?.clones.doForAll((node) =>
+    const sourceNode = (this.clones.sourceNode || this.clones.mainNode) as
+      | LNode_TextEdit
+      | undefined;
+    sourceNode?.highlight();
+    sourceNode?.clones.doForAll((node) =>
       (node as LNode_TextEdit).highlight(),
     );
   }
+
   unselect() {
     super.unselect();
-    this.clones.sourceNode?.clones.doForAll((node) =>
-      (node as LNode_TextEdit).unhighlight(),
-    );
+    this.cleanupHighlight();
+  }
+
+  override remove() {
+    this.cleanupHighlight();
+    if (core.selectManager) {
+      core.selectManager.unselectNode(this);
+    } else {
+      this.unselect();
+    }
+    super.remove();
+  }
+
+  cleanupHighlight() {
+    const sourceNode = (this.clones.sourceNode || this.clones.mainNode) as
+      | LNode_TextEdit
+      | undefined;
+    if (!sourceNode) return;
+
+    const hasOtherSelectedClone = Array.from(
+      sourceNode.clones?.nodes || [],
+    ).some((node) => node !== this && node.isSelected);
+
+    if (!sourceNode.isSelected && !hasOtherSelectedClone) {
+      sourceNode.unhighlight();
+      sourceNode.clones?.doForAll((node) => {
+        if (!node.isSelected) {
+          (node as LNode_TextEdit).unhighlight();
+        }
+      });
+    }
   }
 }

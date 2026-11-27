@@ -58,7 +58,6 @@ import {
   saveNodesController,
   deleteNodeController,
   quickAddNodeController,
-  toggleOkController,
 } from "../node.controller";
 
 describe("node.controller: SSE-рассылка на родительские дески при мутациях", () => {
@@ -213,60 +212,6 @@ describe("node.controller: SSE-рассылка на родительские д
     await quickAddNodeController(req, res);
 
     expect(res.status).toHaveBeenCalledWith(201);
-    const broadcastChannels = broadcastSpy.mock.calls.map((c: any[]) => c[0]);
-    expect(broadcastChannels).toContain(childPageId);
-    expect(broadcastChannels).toContain(parentDeskId);
-  });
-
-  it("toggleOkController проверяет права, переключает ok и рассылает nodes_updated на целевой и родительский дески", async () => {
-    const parentDeskId = new mongoose.Types.ObjectId().toString();
-    const childPageId = new mongoose.Types.ObjectId().toString();
-    const targetNodeId = new mongoose.Types.ObjectId().toString();
-    const userId = new mongoose.Types.ObjectId().toString();
-
-    const getUserOwnedPageIdsMock = vi.mocked(getUserOwnedPageIds);
-    getUserOwnedPageIdsMock.mockResolvedValue(new Set([childPageId]));
-    vi.mocked(getUserPageIds).mockResolvedValue(new Set([childPageId]));
-
-    (Node.findById as any).mockReturnValue(
-      createChainableQuery({
-        _id: new mongoose.Types.ObjectId(targetNodeId),
-        pI: new mongoose.Types.ObjectId(childPageId),
-        UI: new mongoose.Types.ObjectId(userId),
-        ok: false,
-        T: 1,
-      }),
-    );
-
-    (Node.find as any).mockImplementation((filter: any) => {
-      // resolveParentDeskIds
-      if (filter._id && filter._id.$in) {
-        return createChainableQuery([
-          {
-            _id: new mongoose.Types.ObjectId(childPageId),
-            pI: new mongoose.Types.ObjectId(parentDeskId),
-          },
-        ]);
-      }
-      return createChainableQuery([]);
-    });
-
-    const req: any = {
-      params: { id: targetNodeId },
-      user: { id: userId },
-      headers: { "x-client-id": "client-toggle" },
-    };
-
-    const res: any = {
-      json: vi.fn(),
-      status: vi.fn().mockReturnThis(),
-    };
-
-    await toggleOkController(req, res);
-
-    expect(res.json).toHaveBeenCalledWith(
-      expect.objectContaining({ success: true, id: targetNodeId, ok: true }),
-    );
     const broadcastChannels = broadcastSpy.mock.calls.map((c: any[]) => c[0]);
     expect(broadcastChannels).toContain(childPageId);
     expect(broadcastChannels).toContain(parentDeskId);

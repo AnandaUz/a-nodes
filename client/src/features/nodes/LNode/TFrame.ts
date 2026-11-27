@@ -127,6 +127,9 @@ export default class TFrame {
       }
     });
     this.setBtnsState();
+    this.children.forEach((chFrame) => {
+      chFrame.frame?.setBtnsState();
+    });
   }
   /** подключаем детей к родителям */
   init() {
@@ -322,8 +325,11 @@ export default class TFrame {
   }
   destroyConnections() {
     this.clearParentConnections();
+    const hadParents = this.parentsLID.length > 0;
     this.parentsLID = [];
-    this.owner.save();
+    if (!this.owner.inTrash && hadParents) {
+      this.owner.save();
+    }
 
     this.children.forEach((ch) => {
       if (ch.frame) {

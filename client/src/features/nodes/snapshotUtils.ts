@@ -18,7 +18,6 @@ export function areNodesEqual(a: INodeDB, b: INodeDB): boolean {
   if (a.T !== b.T) return false;
   if (a.t !== b.t) return false;
   if (Boolean(a.inTrash) !== Boolean(b.inTrash)) return false;
-  if (Boolean(a.ok) !== Boolean(b.ok)) return false;
   if ((a.x ?? 0) !== (b.x ?? 0) || (a.y ?? 0) !== (b.y ?? 0)) return false;
   if ((a.L ?? 0) !== (b.L ?? 0)) return false;
   if ((a.s ?? 0) !== (b.s ?? 0)) return false;

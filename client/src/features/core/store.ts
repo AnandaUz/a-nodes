@@ -28,7 +28,6 @@ export const EVENTS = {
     selected: "node:selected",
     unselected: "node:unselected",
     inTrash: "node:inTrash",
-    ok: "node:ok",
     selectedMoved: "nodes:selectedMoved",
   },
   vNode: {
@@ -66,7 +65,6 @@ export type DeskEvents = AssertExactEvents<{
   [EVENTS.node.selected]: LNode | null;
   [EVENTS.node.unselected]: LNode | null;
   [EVENTS.node.inTrash]: LNode;
-  [EVENTS.node.ok]: LNode;
   [EVENTS.server.loaded]: DeskSnapshot;
   [EVENTS.server.updated]: DeskSnapshot;
   [EVENTS.server.error]: Error;

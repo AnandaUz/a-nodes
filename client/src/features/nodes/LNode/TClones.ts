@@ -69,7 +69,7 @@ export default class TClones {
   set mainNode(mainNode: LNode) {
     this._mainNode = mainNode;
     this.mainNodeLID = mainNode.lID || 0;
-    if (mainNode._id) {
+    if (mainNode._id && !this.sourceNodeId) {
       this.sourceNodeId = mainNode._id;
     }
   }

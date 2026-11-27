@@ -22,23 +22,34 @@ function isNodeBeingEdited(
   dirtyNodes?: Set<LNode>,
   dirtyNodeIds?: Set<string>,
 ): boolean {
+  if (node.isEditMode) return true;
   if (dirtyNodes?.has(node)) return true;
   if (node._id && dirtyNodeIds?.has(node._id)) return true;
-  if (
-    typeof document !== "undefined" &&
-    document.activeElement &&
-    node.vNode?.body?.contains(document.activeElement)
-  ) {
+  const activeEl =
+    typeof document !== "undefined" ? document.activeElement : null;
+  if (activeEl && node.vNode?.body?.contains(activeEl)) {
     return true;
+  }
+  if (node.clones?.nodes?.size) {
+    for (const clone of node.clones.nodes) {
+      if (clone.isEditMode) return true;
+      if (activeEl && clone.vNode?.body?.contains(activeEl)) {
+        return true;
+      }
+    }
   }
   return false;
 }
 
-export function applyPendingRemoteUpdate(node: LNode, manager: NodeManager): void {
+export function applyPendingRemoteUpdate(
+  node: LNode,
+  manager: NodeManager,
+  options?: { preserveTitle?: boolean },
+): void {
   const data = node.pendingRemoteUpdate;
   if (!data) return;
   node.pendingRemoteUpdate = undefined;
-  if (data.inTrash || data.ok) {
+  if (data.inTrash) {
     core.selectManager?.selectedNodes.delete(node);
     node.unselect();
     node.remove();
@@ -46,8 +57,12 @@ export function applyPendingRemoteUpdate(node: LNode, manager: NodeManager): voi
     manager.spatialIndex.remove(node);
     return;
   }
+  const localTitle = options?.preserveTitle ? node.title : undefined;
   const oldLID = node.lID;
   fromDB(data, node);
+  if (options?.preserveTitle) {
+    node.title = localTitle;
+  }
   if (oldLID && oldLID !== node.lID && manager.nodesByLID.get(oldLID) === node) {
     manager.nodesByLID.delete(oldLID);
   }
@@ -100,11 +115,11 @@ export function diffDeskSnapshot(
 
     const freshData = snapshotMap.get(node._id);
     if (isDelta) {
-      if (removedIdsSet.has(node._id) || (freshData && (freshData.inTrash || freshData.ok))) {
+      if (removedIdsSet.has(node._id) || (freshData && freshData.inTrash)) {
         toRemove.push(node);
       }
     } else {
-      if (!freshData || freshData.inTrash || freshData.ok) {
+      if (!freshData || freshData.inTrash) {
         toRemove.push(node);
       }
     }
@@ -181,7 +196,7 @@ export function diffDeskSnapshot(
 
   // 2. Добавляем новые и обновляем изменившиеся
   for (const [id, nodeData] of snapshotMap) {
-    if (nodeData.inTrash || nodeData.ok) continue;
+    if (nodeData.inTrash) continue;
     const existing = existingMap.get(id);
 
     if (existing) {
@@ -289,7 +304,9 @@ export function diffDeskSnapshot(
     manager.spatialIndex.update(node);
     if (node.clones?.nodes && node.clones.nodes.size > 0) {
       node.clones.nodes.forEach((cloneNode) => {
-        cloneNode.vNode?.render();
+        if (!cloneNode.isEditMode) {
+          cloneNode.vNode?.render();
+        }
       });
     }
   }

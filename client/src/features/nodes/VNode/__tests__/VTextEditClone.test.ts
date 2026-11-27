@@ -47,4 +47,40 @@ describe("VTextEditClone", () => {
 
     expect(vNode.titleEl.innerHTML).toBe("Оригинальный узел");
   });
+
+  it("снимает подсветку с исходной ноды при удалении ноды-клона через putNodeInTrash", () => {
+    const origNode = new LNode_TextEdit();
+    origNode.lID = core.nodeManager.generateLID();
+    core.nodeManager.registerNode(origNode);
+    core.nodeRenderer.createVNode(origNode);
+
+    const cloneNode = core.nodeManager.create_TextEditCloneNode(origNode, 10, 10);
+    const cloneVNode = new VTextEditClone(cloneNode, env.container);
+    cloneNode.vNode = cloneVNode;
+    cloneVNode.init();
+
+    cloneNode.select();
+    expect(origNode.vNode?.body.classList.contains("highlight")).toBe(true);
+
+    core.nodeManager.putNodeInTrash(cloneNode);
+    expect(origNode.vNode?.body.classList.contains("highlight")).toBe(false);
+  });
+
+  it("снимает подсветку с исходной ноды при удалении ноды-клона через hardDeleteNode", () => {
+    const origNode = new LNode_TextEdit();
+    origNode.lID = core.nodeManager.generateLID();
+    core.nodeManager.registerNode(origNode);
+    core.nodeRenderer.createVNode(origNode);
+
+    const cloneNode = core.nodeManager.create_TextEditCloneNode(origNode, 10, 10);
+    const cloneVNode = new VTextEditClone(cloneNode, env.container);
+    cloneNode.vNode = cloneVNode;
+    cloneVNode.init();
+
+    cloneNode.select();
+    expect(origNode.vNode?.body.classList.contains("highlight")).toBe(true);
+
+    core.nodeManager.hardDeleteNode(cloneNode);
+    expect(origNode.vNode?.body.classList.contains("highlight")).toBe(false);
+  });
 });

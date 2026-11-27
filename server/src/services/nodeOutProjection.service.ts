@@ -29,7 +29,6 @@ interface LeanOutNode {
   c?: unknown;
   t?: string | null | undefined;
   title?: string | null | undefined;
-  ok?: boolean | null | undefined;
 }
 
 const MAX_OUT_CACHE_SIZE = 2000;
@@ -152,7 +151,7 @@ export async function buildPagesOutProjections(
 
   const validOutFrames = rawOutFrames.filter((f) => {
     const flags = extractFlagsFromS(f.s);
-    return flags.isFrame && !f.ok;
+    return flags.isFrame;
   });
 
   const framesByPageId = new Map<string, LeanOutNode[]>();
@@ -170,16 +169,11 @@ export async function buildPagesOutProjections(
     (id) => new mongoose.Types.ObjectId(id),
   );
 
-  const now = new Date();
   const subNodes =
     pagesWithFramesObjIds.length > 0
       ? await Node.find({
           pI: { $in: pagesWithFramesObjIds },
           inTrash: { $ne: true },
-          $or: [
-            { ok: { $ne: true } },
-            { "exData.repeatDay": { $lt: now } },
-          ],
         }).lean()
       : [];
 

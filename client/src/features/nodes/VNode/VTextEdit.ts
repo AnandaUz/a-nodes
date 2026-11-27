@@ -51,9 +51,15 @@ export default class VTextEdit extends VNode {
     });
 
     this.titleEl.addEventListener("blur", () => {
-      (this.node as LNode_TextEdit).turnOff_EditTitleMode();
+      const textNode = this.node as LNode_TextEdit;
+      const titleChanged =
+        textNode.startTitle !== undefined &&
+        textNode.startTitle !== textNode.title;
+      textNode.turnOff_EditTitleMode();
       if (this.node.pendingRemoteUpdate && core.nodeManager) {
-        applyPendingRemoteUpdate(this.node, core.nodeManager);
+        applyPendingRemoteUpdate(this.node, core.nodeManager, {
+          preserveTitle: titleChanged,
+        });
       }
     });
   }
@@ -157,7 +163,11 @@ export default class VTextEdit extends VNode {
   render(measure = true) {
     super.render(false);
     const title = this.title;
-    if (title !== undefined && title !== null) {
+    if (
+      !(this.node as LNode_TextEdit).isEditMode &&
+      title !== undefined &&
+      title !== null
+    ) {
       const str = escapeHtml(title).replace(/\n/g, "<br>");
       if (this.titleEl.innerHTML.replace(/<br\s*\/?>/gi, "<br>") !== str) {
         this.titleEl.innerHTML = str;

@@ -1,7 +1,6 @@
 import { LNode_TextEdit } from "./LNode_TextEdit";
 import { escapeHtml } from "@/features/core/escapeHtml";
 import Tools from "@/features/core/Tools";
-import api from "@/features/core/api";
 import { router } from "@/router";
 import VTextEdit from "../VNode/VTextEdit";
 import VTextEditClone from "../VNode/VTextEditClone";
@@ -67,41 +66,6 @@ export class LNode_OutProxy extends LNode_TextEdit {
           }
         });
       });
-    }
-  }
-
-  ensureCheckbox(): void {
-    if (this.isOutGroupHeader) return;
-    const vNode = this.vNode as VTextEdit | undefined;
-    if (!vNode?.body) return;
-    if (vNode.body.querySelector(".el-out-checkbox")) return;
-
-    const cb = document.createElement("div");
-    cb.className = "el-out-checkbox";
-    cb.title = "Отметить выполненным";
-    cb.addEventListener("pointerdown", (e) => {
-      if (e.button !== 0) return;
-      Tools.stopEvent(e);
-    });
-    cb.addEventListener("click", async (e) => {
-      Tools.stopEvent(e);
-      const targetId = this.remoteNodeId || this._id;
-      if (!targetId) return;
-
-      vNode.body.classList.toggle("is-done", true);
-      try {
-        await api.toggleNodeOk(targetId);
-      } catch (err) {
-        vNode.body.classList.toggle("is-done", false);
-        console.error("[OutProxy toggleOk Error]:", err);
-      }
-    });
-
-    const titleEl = vNode.titleEl;
-    if (titleEl && titleEl.parentNode) {
-      titleEl.parentNode.insertBefore(cb, titleEl);
-    } else {
-      vNode.body.prepend(cb);
     }
   }
 }

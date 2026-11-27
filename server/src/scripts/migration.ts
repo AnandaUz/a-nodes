@@ -42,7 +42,6 @@ const newSchema = new mongoose.Schema(
     inTrash: Boolean,
     lastUpdate: Date,
     title: String,
-    ok: Boolean,
     exData: {
       ownerNodesIds: {
         type: [mongoose.Schema.Types.ObjectId],

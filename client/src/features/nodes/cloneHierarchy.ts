@@ -32,9 +32,21 @@ export function initCloneLinks(
           : allNodes.find((n) => n._id === node.clones.sourceNodeId)
       ) as LNode_TextEdit | undefined;
     }
-    if (!mainNode) continue;
+    if (!mainNode || mainNode === node) continue;
+    const originalSourceId = node.clones.sourceNodeId;
     node.clones.mainNode = mainNode;
+    if (originalSourceId) {
+      node.clones.sourceNodeId = originalSourceId;
+    }
     mainNode.clones.nodes.add(node);
+
+    if (mainNode.isLockedInOutFrame) {
+      node.clones.sourceNode = mainNode;
+      if (originalSourceId) {
+        node.clones.sourceNodeId = originalSourceId;
+      }
+      node.init();
+    }
 
     let srcNode: LNode_TextEdit | undefined;
     if (node.clones.sourceNodeId) {

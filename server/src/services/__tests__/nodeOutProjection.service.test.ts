@@ -339,43 +339,6 @@ describe("nodeOutProjection.service: динамическая серверная
     expect(Node.updateMany).toHaveBeenCalled();
   });
 
-  it("включает повторяющиеся задачи с ok: true, если exData.repeatDay < now", async () => {
-    const pageId = new mongoose.Types.ObjectId().toString();
-    const pageObjId = new mongoose.Types.ObjectId(pageId);
-
-    const outFrame = {
-      _id: new mongoose.Types.ObjectId(),
-      pI: pageObjId,
-      s: patchFlagInS(patchLIDInS(0, 10), "isFrame", true),
-      t: "Фрейм задач",
-      o: true,
-      y: 0,
-      x: 0,
-    };
-
-    // Задача выполнена (ok=true), но repeatDay наступил
-    const repeatTask = {
-      _id: new mongoose.Types.ObjectId(),
-      pI: pageObjId,
-      s: patchLIDInS(0, 20),
-      L: packL(1, 0, 10),
-      t: "Повторяющаяся утренняя рутина",
-      ok: true,
-      exData: { repeatDay: new Date(Date.now() - 10000) },
-    };
-
-    (Node.find as any).mockImplementation((filter: any) => {
-      if (filter.o === true) return createChainableQuery([outFrame]);
-      return createChainableQuery([outFrame, repeatTask]);
-    });
-
-    const resultMap = await buildPagesOutProjections([pageId]);
-    const outFrames = resultMap.get(pageId)!;
-    expect(outFrames[0].items).toHaveLength(1);
-    expect(outFrames[0].items[0].lID).toBe(20);
-    expect(outFrames[0].items[0].t).toBe("Повторяющаяся утренняя рутина");
-  });
-
   it("интеграция getNodesAndPageByNodeId: исключает утечку missingSources для out-клонов и прикрепляет проекцию", async () => {
     const deskId = new mongoose.Types.ObjectId().toString();
     const childPageId = new mongoose.Types.ObjectId().toString();

@@ -46,6 +46,7 @@ import { ServerPersistence } from "../serverPersistence";
 import { syncStatus, type SyncStatus } from "../syncStatus";
 import { NodeManager } from "@/features/nodes/NodeManager";
 import { LNode_TextEdit } from "@/features/nodes/LNode/LNode_TextEdit";
+import VTextEdit from "@/features/nodes/VNode/VTextEdit";
 import { fromDB } from "@shared/types/INodeDB";
 import {
   diffDeskSnapshot,
@@ -681,5 +682,86 @@ describe("Anti-Data-Loss Suite: гарантии сохранности данн
     expect(syncStatus.getStatus().state).toBe("synced");
     expect(syncStatus.getStatus().pendingCount).toBe(0);
     expect(node.v).toBe(2);
+  });
+
+  it("8. Нода с isEditMode = true (даже без фокуса DOM) защищена от перезаписи входящей дельтой", () => {
+    const node = makeSyncedNode("n-edit-mode", "Набираемый текст", 50, 60, 1);
+    node.isEditMode = true;
+    manager.registerNode(node);
+
+    diffDeskSnapshot(
+      manager,
+      {
+        nodes: [
+          {
+            _id: "n-edit-mode",
+            T: 1,
+            t: "",
+            x: 150,
+            y: 160,
+            v: 2,
+          },
+        ],
+        pageNode: null,
+      },
+      { isDelta: true },
+    );
+
+    expect(node.title).toBe("Набираемый текст");
+    expect(node.x).toBe(50);
+    expect(node.pendingRemoteUpdate).toBeDefined();
+    expect(node.pendingRemoteUpdate?.t).toBe("");
+    expect(node.pendingRemoteUpdate?.x).toBe(150);
+  });
+
+  it("9. При applyPendingRemoteUpdate с preserveTitle: true не-текстовые поля применяются, а локальный title сохраняется", () => {
+    const node = makeSyncedNode("n-preserve-title", "Новый локальный текст", 10, 20, 1);
+    manager.registerNode(node);
+    node.pendingRemoteUpdate = {
+      _id: "n-preserve-title",
+      T: 1,
+      t: "",
+      x: 420,
+      y: 330,
+      v: 4,
+    };
+
+    applyPendingRemoteUpdate(node, manager, { preserveTitle: true });
+
+    expect(node.pendingRemoteUpdate).toBeUndefined();
+    expect(node.title).toBe("Новый локальный текст");
+    expect(node.x).toBe(420);
+    expect(node.y).toBe(330);
+    expect(node.v).toBe(4);
+  });
+
+  it("10. VTextEdit.render() не перезаписывает titleEl.innerHTML во время активного редактирования (isEditMode === true)", () => {
+    const node = makeSyncedNode("n-render-edit", "Исходный текст", 0, 0, 1);
+    manager.registerNode(node);
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const vNode = new VTextEdit(node, container);
+    node.vNode = vNode;
+    vNode.init();
+    vNode.render(false);
+
+    try {
+      expect(vNode.titleEl.innerHTML).toBe("Исходный текст");
+
+      node.isEditMode = true;
+      vNode.titleEl.innerHTML = "Текст в процессе ввода";
+      node.title = "Устаревшее значение";
+
+      vNode.render(false);
+      expect(vNode.titleEl.innerHTML).toBe("Текст в процессе ввода");
+
+      node.isEditMode = false;
+      vNode.render(false);
+      expect(vNode.titleEl.innerHTML).toBe("Устаревшее значение");
+    } finally {
+      vNode.unbind();
+      container.remove();
+    }
   });
 });

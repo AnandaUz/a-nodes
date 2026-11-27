@@ -203,7 +203,6 @@ export interface INodeDB {
   x?: number | null | undefined;
   y?: number | null | undefined;
   t?: string | undefined;
-  ok?: boolean | undefined;
   L?: number | null | undefined; //list - разные переменные
   s?: number | null | undefined; //lID - разные переменные
   A?: number | null | undefined; //переменные для клонов LNode_TEClone,
@@ -475,7 +474,6 @@ export function toDB(node: ILNode): INodeSnapshot {
     t: node.title,
     v: node.v,
     baseV: node.baseV ?? node.v,
-    // ok: this.ok,
   };
   // родители фреймов
   if (node.frame) {
@@ -575,7 +573,6 @@ export function computeDirtyFieldGroups(
     (baseline.P ?? null) !== (current.P ?? null) ||
     Boolean(baseline.i) !== Boolean(current.i) ||
     Boolean(baseline.o) !== Boolean(current.o) ||
-    Boolean(baseline.ok) !== Boolean(current.ok) ||
     Boolean(baseline.inTrash) !== Boolean(current.inTrash)
   ) {
     dirty.push("flags");
@@ -637,7 +634,6 @@ export function fromDB(db: INodeSnapshot | INodeDB, node: ILNode) {
     node.clones.mainNodeLID = undefined;
   }
 
-  // this.ok = db.ok;
   // распаковываем list
   if (node.list) {
     node.list.parentLID = undefined;
