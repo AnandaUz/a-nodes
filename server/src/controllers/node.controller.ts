@@ -61,22 +61,30 @@ export async function broadcastAffectedDesks({
 
   const serverTimeIso = typeof serverTime === "string" ? serverTime : serverTime.toISOString();
 
+  const targetUserIds = new Set<string>();
+  if (userId) {
+    targetUserIds.add(userId);
+  }
+
   for (const deskId of affectedDesks) {
     if (deskId === "root" && !userId) continue;
     const channelId = deskId === "root" && userId ? `root:${userId}` : deskId;
     const removedForThisDesk = removedOutIdsByDesk?.get(deskId);
 
-    sseService.broadcastToDesk(
-      channelId,
-      {
-        type: "nodes_updated",
-        senderId,
-        serverTime: serverTimeIso,
-        ...(removedForThisDesk && removedForThisDesk.length > 0 ? { removedIds: removedForThisDesk } : {}),
-        ...extraPayload,
-      },
+    const payload = {
+      type: "nodes_updated",
+      deskId,
       senderId,
-    );
+      serverTime: serverTimeIso,
+      ...(removedForThisDesk && removedForThisDesk.length > 0 ? { removedIds: removedForThisDesk } : {}),
+      ...extraPayload,
+    };
+
+    sseService.broadcastToDesk(channelId, payload, senderId);
+
+    for (const uid of targetUserIds) {
+      sseService.broadcastToDesk(`user:${uid}`, payload, senderId);
+    }
   }
 }
 
@@ -116,6 +124,77 @@ export const getSSETicketController = (req: Request, res: Response) => {
   }
   const ticket = sseService.createTicket(userId);
   res.json({ ticket });
+};
+
+export const userEventsController = async (req: Request, res: Response) => {
+  const userId = (req as AuthRequest).user?.id;
+  const clientId =
+    (req.query["clientId"] as string) ||
+    (req.headers["x-client-id"] as string) ||
+    undefined;
+
+  if (!userId) {
+    return res.status(401).json({ message: "Требуется авторизация" });
+  }
+
+  if (res.writableEnded || Boolean((res as unknown as { destroyed?: boolean }).destroyed)) return;
+
+  let closed = false;
+  let cleanup = () => {};
+
+  req.on("close", () => {
+    closed = true;
+    cleanup();
+  });
+  res.on("error", () => {
+    closed = true;
+    cleanup();
+  });
+
+  try {
+    const channelId = `user:${userId}`;
+
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache, no-transform");
+    res.setHeader("Connection", "keep-alive");
+    res.setHeader("X-Accel-Buffering", "no");
+    res.flushHeaders?.();
+
+    if (closed || res.writableEnded) return;
+    res.write(": connected\n\n");
+
+    const sseClient: SSEClient = {
+      id: `${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
+      clientId,
+      userId,
+      res,
+    };
+
+    const unsubscribe = sseService.subscribe(channelId, sseClient);
+
+    const pingInterval = setInterval(() => {
+      if (closed || res.writableEnded) {
+        cleanup();
+        return;
+      }
+      try {
+        res.write(": ping\n\n");
+        res.write("event: ping\ndata: {}\n\n");
+      } catch {
+        cleanup();
+      }
+    }, 25000);
+
+    cleanup = () => {
+      clearInterval(pingInterval);
+      unsubscribe();
+    };
+  } catch (err) {
+    cleanup();
+    if (!res.headersSent && !res.writableEnded) {
+      res.status(500).json({ message: "Ошибка подключения к событиям" });
+    }
+  }
 };
 
 export const deskEventsController = async (req: Request, res: Response) => {

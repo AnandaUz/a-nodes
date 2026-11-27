@@ -223,7 +223,7 @@ describe("multiBrowserSync: Комплексные сценарии синхро
     expect(syncStatus.getStatus().pendingCount).toBeGreaterThan(0);
   });
 
-  it("сценарий 7: Web Locks лидер-выборка держит ровно 1 EventSource на деск между вкладками", async () => {
+  it("сценарий 7: Web Locks лидер-выборка держит ровно 1 EventSource на пользователя между вкладками разных десков", async () => {
     let releaseLeader: (() => void) | null = null;
     const mockLocks = {
       request: vi.fn().mockImplementation(async (_name: string, _opts: any, callback: () => Promise<void>) => {
@@ -240,15 +240,20 @@ describe("multiBrowserSync: Комплексные сценарии синхро
 
     await (sp as any).initSSE();
     expect(FakeEventSource.instances.length).toBe(1);
+    expect(mockLocks.request).toHaveBeenCalledWith(
+      "anodes_sse_user_user-1",
+      expect.any(Object),
+      expect.any(Function),
+    );
 
     const sp2 = new ServerPersistence({
       apiUrl: "/nodes",
-      deskId: "desk-test-1",
+      deskId: "desk-test-2",
       token: "mock-token",
     });
     await (sp2 as any).initSSE();
 
-    // Второй клиент ждёт блокировку и не открывает сетевой сокет
+    // Второй клиент ждёт блокировку и не открывает сетевой сокет, даже будучи на другом деске
     expect(FakeEventSource.instances.length).toBe(1);
 
     sp2.unmount();
@@ -278,5 +283,53 @@ describe("multiBrowserSync: Комплексные сценарии синхро
       Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
       vi.useRealTimers();
     }
+  });
+
+  it("сценарий 9: фоновая вкладка откладывает fetch дельты до активации", async () => {
+    const loadSpy = vi.spyOn(api, "loadNodes").mockResolvedValue({
+      nodes: [],
+      pageNode: null,
+      serverTime: "2026-11-26T15:00:00.000Z",
+    });
+
+    try {
+      Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+
+      // Приходит сообщение от другой вкладки о мутации
+      tabSyncChannel.dispatchMessage({
+        type: "desk_mutation",
+        deskId: "desk-test-1",
+        senderId: "other-tab",
+        serverTime: "2026-11-26T15:00:00.000Z",
+      });
+
+      // В скрытом состоянии сеть не тревожится
+      expect(loadSpy).not.toHaveBeenCalled();
+
+      // Вкладка становится активной
+      Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+
+      // Дельта подгружается немедленно
+      expect(loadSpy).toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    }
+  });
+
+  it("сценарий 10: sse_reconnected через TabSyncChannel инициирует сверку видимой вкладки", async () => {
+    const loadSpy = vi.spyOn(api, "loadNodes").mockResolvedValue({
+      nodes: [],
+      pageNode: null,
+      serverTime: "2026-11-26T15:30:00.000Z",
+    });
+
+    tabSyncChannel.dispatchMessage({
+      type: "sse_reconnected",
+      senderId: "leader-tab",
+      userId: "user-1",
+    });
+
+    expect(loadSpy).toHaveBeenCalled();
   });
 });

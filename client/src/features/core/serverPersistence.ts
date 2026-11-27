@@ -43,6 +43,8 @@ export class ServerPersistence {
   private backgroundAbortController: AbortController = new AbortController();
   private lastBreadcrumbs: BreadcrumbItem[] | null = null;
   private reconciliationTimer: ReturnType<typeof setInterval> | null = null;
+  private hasPendingRemoteSync = false;
+  private pendingRemoteServerTime: string | undefined = undefined;
 
   get isSaving(): boolean {
     return this.saver.isSaving;
@@ -136,22 +138,51 @@ export class ServerPersistence {
         if (removedIds) {
           this.deltaSync.addPendingRemovedIds(removedIds);
         }
-        void this.applyDelta(serverTime);
+        if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+          this.hasPendingRemoteSync = true;
+          if (serverTime) {
+            this.pendingRemoteServerTime = serverTime;
+          }
+        } else {
+          void this.applyDelta(serverTime);
+        }
       },
       onReconnect: () => {
-        void this.applyDelta();
+        if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+          this.hasPendingRemoteSync = true;
+        } else {
+          void this.applyDelta();
+        }
       },
     });
 
     const unsubTabSync = tabSyncChannel.subscribe((msg) => {
       if (this.isUnmounted || core.serverPersistence !== this) return;
+
+      if (msg.type === "sse_reconnected") {
+        if (msg.senderId === api.clientId) return;
+        if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+          this.hasPendingRemoteSync = true;
+        } else {
+          void this.applyDelta();
+        }
+        return;
+      }
+
       if (msg.deskId !== this.opts.deskId || msg.senderId === api.clientId) return;
 
       if (msg.type === "desk_mutation") {
         if (msg.removedIds) {
           this.deltaSync.addPendingRemovedIds(msg.removedIds);
         }
-        void this.applyDelta(msg.serverTime);
+        if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+          this.hasPendingRemoteSync = true;
+          if (msg.serverTime) {
+            this.pendingRemoteServerTime = msg.serverTime;
+          }
+        } else {
+          void this.applyDelta(msg.serverTime);
+        }
       }
     });
 
@@ -475,7 +506,11 @@ export class ServerPersistence {
       if (this.sseClient.isClosed()) {
         void this.initSSE();
       }
-      await this.applyDelta();
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        await this.applyDelta();
+      } else {
+        this.hasPendingRemoteSync = true;
+      }
     })();
   };
 
@@ -487,6 +522,14 @@ export class ServerPersistence {
     const sseClosed = this.sseClient.isClosed();
     if (sseClosed) {
       void this.initSSE();
+    }
+
+    if (this.hasPendingRemoteSync) {
+      this.hasPendingRemoteSync = false;
+      const targetTime = this.pendingRemoteServerTime;
+      this.pendingRemoteServerTime = undefined;
+      void this.applyDelta(targetTime);
+      return;
     }
 
     const now = Date.now();

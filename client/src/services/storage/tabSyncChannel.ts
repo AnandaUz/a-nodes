@@ -10,6 +10,11 @@ export type TabSyncMessage =
       type: "desk_cache_updated";
       deskId: string;
       senderId: string;
+    }
+  | {
+      type: "sse_reconnected";
+      senderId: string;
+      userId?: string | undefined;
     };
 
 const BC =

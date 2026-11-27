@@ -7,6 +7,7 @@ import {
   getSSETicketController,
   quickAddNodeController,
   saveNodesController,
+  userEventsController,
 } from "../controllers/node.controller";
 import { authenticate } from "../middleware/auth.middleware";
 import { quickApiLimiter, apiLimiter } from "../middleware/rateLimiters";
@@ -34,6 +35,7 @@ router.use(authenticate);
 
 router.post("/sse-ticket", getSSETicketController); // Одноразовый короткоживущий билет для безопасного SSE
 router.post("/:nodeId/events-ticket", getSSETicketController); // Алиас билета для деска
+router.get("/events", userEventsController); // SSE поток событий пользователя (единое соединение на браузер)
 router.get("/:nodeId/events", deskEventsController); // SSE поток событий деска
 router.get("/:nodeId", getNodesByParentNodeId); // вложенный desk
 router.put("/saveNodes", validateBody(saveNodesDtoSchema), saveNodesController); // сохранить

@@ -1,5 +1,6 @@
 import api from "@/features/core/api";
 import { tabSyncChannel } from "@/services/storage/tabSyncChannel";
+import { getUser } from "@/services/auth.service";
 
 export interface PersistenceSSECallbacks {
   deskId: string;
@@ -24,10 +25,33 @@ export class PersistenceSSEClient {
   private isLeader = false;
   private isConnectingOrHolding = false;
   private boundVisibilityHandler: (() => void) | null = null;
+  private boundAuthLogoutHandler: (() => void) | null = null;
+  private boundAuthLoginHandler: (() => void) | null = null;
 
   constructor(callbacks: PersistenceSSECallbacks) {
     this.callbacks = callbacks;
     this.bindVisibility();
+    this.bindAuthEvents();
+  }
+
+  private bindAuthEvents(): void {
+    if (typeof window === "undefined") return;
+    this.boundAuthLogoutHandler = () => {
+      this.close();
+    };
+    this.boundAuthLoginHandler = () => {
+      if (this.callbacks.isActive()) {
+        void this.connect();
+      }
+    };
+    window.addEventListener("auth:logout", this.boundAuthLogoutHandler);
+    window.addEventListener("auth:login", this.boundAuthLoginHandler);
+  }
+
+  private getLockName(): string {
+    const user = getUser();
+    const uid = user?.id || (user as any)?._id || "anon";
+    return `anodes_sse_user_${uid}`;
   }
 
   private bindVisibility(): void {
@@ -127,7 +151,7 @@ export class PersistenceSSEClient {
     if (hasWebLocks) {
       this.lockAbortController = new AbortController();
       const signal = this.lockAbortController.signal;
-      const lockName = `anodes_sse_desk_${this.callbacks.deskId}`;
+      const lockName = this.getLockName();
 
       void navigator.locks
         .request(lockName, { signal }, async () => {
@@ -147,6 +171,9 @@ export class PersistenceSSEClient {
           // AbortError штатен при смене лидера/unmount
         });
     } else {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        return;
+      }
       this.isLeader = true;
       await this.openDirectConnection();
     }
@@ -157,7 +184,7 @@ export class PersistenceSSEClient {
     this.closeDirectEventSource();
 
     const clientIdParam = `clientId=${encodeURIComponent(api.clientId)}`;
-    let sseUrl = `${import.meta.env.VITE_API_URL}/nodes/${this.callbacks.deskId}/events?${clientIdParam}`;
+    let sseUrl = `${import.meta.env.VITE_API_URL}/nodes/events?${clientIdParam}`;
 
     try {
       const ticketRes = await api.post<{ ticket: string }>("/nodes/sse-ticket");
@@ -184,6 +211,12 @@ export class PersistenceSSEClient {
       this.resetWatchdog();
       if (wasReconnect) {
         this.callbacks.onReconnect?.();
+        const currentUserId = getUser()?.id;
+        tabSyncChannel.postMessage({
+          type: "sse_reconnected",
+          senderId: api.clientId,
+          ...(currentUserId ? { userId: currentUserId } : {}),
+        });
       }
     };
 
@@ -204,17 +237,23 @@ export class PersistenceSSEClient {
             ...(Array.isArray(data.removedIds) ? data.removedIds : []),
           ];
           const serverTime = typeof data.serverTime === "string" ? data.serverTime : undefined;
-          this.callbacks.onNodesUpdated(
-            serverTime,
-            removed.length > 0 ? (removed as string[]) : undefined,
-          );
-          tabSyncChannel.postMessage({
-            type: "desk_mutation",
-            deskId: this.callbacks.deskId,
-            senderId: typeof data.senderId === "string" ? data.senderId : api.clientId,
-            ...(serverTime ? { serverTime } : {}),
-            ...(removed.length > 0 ? { removedIds: removed as string[] } : {}),
-          });
+          const deskId = typeof data.deskId === "string" ? data.deskId : undefined;
+
+          if (!deskId || deskId === this.callbacks.deskId) {
+            this.callbacks.onNodesUpdated(
+              serverTime,
+              removed.length > 0 ? (removed as string[]) : undefined,
+            );
+          }
+          if (deskId) {
+            tabSyncChannel.postMessage({
+              type: "desk_mutation",
+              deskId,
+              senderId: typeof data.senderId === "string" ? data.senderId : api.clientId,
+              ...(serverTime ? { serverTime } : {}),
+              ...(removed.length > 0 ? { removedIds: removed as string[] } : {}),
+            });
+          }
         }
       } catch {
         // Пропускаем служебные SSE-сообщения (например ": ping")
@@ -272,6 +311,14 @@ export class PersistenceSSEClient {
     if (this.boundVisibilityHandler && typeof document !== "undefined") {
       document.removeEventListener("visibilitychange", this.boundVisibilityHandler);
       this.boundVisibilityHandler = null;
+    }
+    if (this.boundAuthLogoutHandler && typeof window !== "undefined") {
+      window.removeEventListener("auth:logout", this.boundAuthLogoutHandler);
+      this.boundAuthLogoutHandler = null;
+    }
+    if (this.boundAuthLoginHandler && typeof window !== "undefined") {
+      window.removeEventListener("auth:login", this.boundAuthLoginHandler);
+      this.boundAuthLoginHandler = null;
     }
   }
 }

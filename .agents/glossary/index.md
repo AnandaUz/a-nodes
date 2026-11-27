@@ -32,3 +32,4 @@
 | `!сервер`, `!server` | [.agents/glossary/server.md](file:///a:/a-node_2.0/.agents/glossary/server.md) |
 | `!аутНода`, `!аутНод`, `!outNode` | [.agents/glossary/out-node.md](file:///a:/a-node_2.0/.agents/glossary/out-node.md) |
 | `!миниИконкаДозагрузки`, `!miniLoading`, `!миниЛоадер` | [.agents/glossary/mini-loading.md](file:///a:/a-node_2.0/.agents/glossary/mini-loading.md) |
+| `!пПрод`, `!pProd`, `!предпрод` | [.agents/glossary/pprod.md](file:///a:/a-node_2.0/.agents/glossary/pprod.md) |

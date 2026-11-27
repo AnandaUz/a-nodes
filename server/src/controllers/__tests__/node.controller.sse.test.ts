@@ -58,6 +58,7 @@ import {
   saveNodesController,
   deleteNodeController,
   quickAddNodeController,
+  userEventsController,
 } from "../node.controller";
 
 describe("node.controller: SSE-рассылка на родительские дески при мутациях", () => {
@@ -353,5 +354,77 @@ describe("node.controller: SSE-рассылка на родительские д
     const broadcastChannels = broadcastSpy.mock.calls.map((c: any[]) => c[0]);
     expect(broadcastChannels).toContain(`root:${userId}`);
     expect(broadcastChannels).not.toContain("root");
+  });
+
+  it("userEventsController подключает клиента к пользовательскому каналу user:${userId}", async () => {
+    const userId = new mongoose.Types.ObjectId().toString();
+    const subscribeSpy = vi.spyOn(sseService, "subscribe").mockReturnValue(() => {});
+
+    const req: any = {
+      user: { id: userId },
+      query: { clientId: "tab-leader-1" },
+      on: vi.fn(),
+    };
+    const written: string[] = [];
+    const headers: Record<string, string> = {};
+    const res: any = {
+      setHeader: vi.fn((k: string, v: string) => {
+        headers[k] = v;
+      }),
+      flushHeaders: vi.fn(),
+      write: vi.fn((chunk: string) => {
+        written.push(chunk);
+      }),
+      on: vi.fn(),
+      status: vi.fn().mockReturnThis(),
+      json: vi.fn(),
+    };
+
+    await userEventsController(req, res);
+
+    expect(headers["Content-Type"]).toBe("text/event-stream");
+    expect(subscribeSpy).toHaveBeenCalledWith(
+      `user:${userId}`,
+      expect.objectContaining({ userId, clientId: "tab-leader-1" }),
+    );
+    expect(written).toContain(": connected\n\n");
+  });
+
+  it("saveNodesController включает deskId и рассылает событие в канал user:${userId}", async () => {
+    const deskId = new mongoose.Types.ObjectId().toString();
+    const nodeId = new mongoose.Types.ObjectId().toString();
+    const userId = new mongoose.Types.ObjectId().toString();
+
+    vi.mocked(getUserOwnedPageIds).mockResolvedValue(new Set([deskId]));
+    vi.mocked(getUserPageIds).mockResolvedValue(new Set([deskId]));
+    (Node.find as any).mockImplementation(() => createChainableQuery([]));
+
+    const req: any = {
+      body: {
+        nodes: [
+          {
+            _id: nodeId,
+            pI: deskId,
+            t: "Новая нода",
+          },
+        ],
+      },
+      user: { id: userId },
+      headers: { "x-client-id": "client-test-user" },
+    };
+
+    const res: any = {
+      json: vi.fn(),
+      status: vi.fn().mockReturnThis(),
+    };
+
+    await saveNodesController(req, res);
+
+    const userCalls = broadcastSpy.mock.calls.filter((c: any[]) => c[0] === `user:${userId}`);
+    expect(userCalls.length).toBeGreaterThan(0);
+    expect(userCalls[0][1]).toMatchObject({
+      type: "nodes_updated",
+      deskId,
+    });
   });
 });
