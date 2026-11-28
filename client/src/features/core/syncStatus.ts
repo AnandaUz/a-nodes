@@ -23,6 +23,7 @@ class SyncStatusManager {
     const unchanged =
       prev.state === next.state &&
       prev.pendingCount === next.pendingCount &&
+      prev.quarantinedCount === next.quarantinedCount &&
       prev.errorMessage === next.errorMessage &&
       prev.lastSyncTime === next.lastSyncTime;
     if (unchanged) return;

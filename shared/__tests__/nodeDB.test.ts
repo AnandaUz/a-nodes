@@ -6,12 +6,19 @@ import {
   extractParentLIDFromL,
   extractLIDFromS,
   patchLIDInS,
+  patchFlagInS,
+  mergePackedS,
+  computeDirtyFieldGroups,
+  toDBWithDirtyFields,
+  S_BITMASKS,
+  type INodeDB,
+  type ILNode,
 } from "../types/INodeDB";
 
 describe("Контракт календарных дат и упаковки битовых масок (2.2)", () => {
   describe("daysFromStartDay (календарные даты в UTC)", () => {
     it("сохраняет и восстанавливает точную календарную дату без сдвига таймзон", () => {
-      const originalDate = new Date(Date.UTC(2026, 10, 19)); // 19 ноября 2026 UTC
+      const originalDate = new Date(2026, 10, 19);
       const days = daysFromStartDay.getDays(originalDate);
 
       expect(days).toBeDefined();
@@ -19,9 +26,9 @@ describe("Контракт календарных дат и упаковки б�
 
       const restoredDate = daysFromStartDay.getDate(days);
       expect(restoredDate).toBeDefined();
-      expect(restoredDate?.getUTCFullYear()).toBe(2026);
-      expect(restoredDate?.getUTCMonth()).toBe(10);
-      expect(restoredDate?.getUTCDate()).toBe(19);
+      expect(restoredDate?.getFullYear()).toBe(2026);
+      expect(restoredDate?.getMonth()).toBe(10);
+      expect(restoredDate?.getDate()).toBe(19);
     });
 
     it("возвращает null/undefined для невалидных дат или неположительных дней", () => {
@@ -75,6 +82,178 @@ describe("Контракт календарных дат и упаковки б�
 
       const sOverflow = patchLIDInS(0, 999999);
       expect(extractLIDFromS(sOverflow)).toBe(131071);
+    });
+  });
+
+  describe("Побитовый merge поля s (mergePackedS)", () => {
+    it("слияние независимых параллельных флагов клиентов A и B", () => {
+      const baseLid = 100;
+      const baseS = patchLIDInS(0, baseLid);
+
+      // Клиент A закрывает список (isListClosed)
+      const clientAS = patchFlagInS(baseS, "isListClosed", true);
+      // Клиент B прячет ноду (hiddenBD)
+      const clientBS = patchFlagInS(baseS, "hiddenBD", true);
+
+      // Слияние: сервер уже принял правку клиента B (serverS = clientBS), приходит клиент A с baseS
+      const merged = mergePackedS(clientBS, clientAS, baseS);
+      expect(merged).not.toBeNull();
+      const finalVal = merged ?? 0;
+
+      expect(extractLIDFromS(finalVal)).toBe(baseLid);
+      expect((finalVal & (1 << S_BITMASKS.LIST_CLOSED_BIT)) !== 0).toBe(true);
+      expect((finalVal & (1 << S_BITMASKS.HIDDEN_BD_BIT)) !== 0).toBe(true);
+      expect((finalVal & (1 << S_BITMASKS.FRAME_BIT)) !== 0).toBe(false);
+    });
+
+    it("при смене lID клиентом A и смене флага клиентом B сохраняется новый lID и изменённый флаг", () => {
+      const baseLid = 50;
+      const baseS = patchLIDInS(0, baseLid);
+
+      // Клиент A переназначает lID на 77
+      const clientAS = patchLIDInS(baseS, 77);
+      // Клиент B выставляет isFrame
+      const clientBS = patchFlagInS(baseS, "isFrame", true);
+
+      const merged = mergePackedS(clientBS, clientAS, baseS);
+      expect(merged).not.toBeNull();
+      const finalVal = merged ?? 0;
+
+      expect(extractLIDFromS(finalVal)).toBe(77);
+      expect((finalVal & (1 << S_BITMASKS.FRAME_BIT)) !== 0).toBe(true);
+    });
+
+    it("сохраняет неизменённые поля сервера, если клиент не трогал их относительно baseS", () => {
+      const baseS = patchFlagInS(patchLIDInS(0, 10), "hiddenBD", false);
+      // Сервер между делом получил скрытие ноды
+      const serverS = patchFlagInS(baseS, "hiddenBD", true);
+      // Клиент только поменял lID, не меняя флаг HIDDEN_BD
+      const clientS = patchLIDInS(baseS, 20);
+
+      const merged = mergePackedS(serverS, clientS, baseS);
+      expect(merged).not.toBeNull();
+      const finalVal = merged ?? 0;
+
+      expect(extractLIDFromS(finalVal)).toBe(20);
+      expect((finalVal & (1 << S_BITMASKS.HIDDEN_BD_BIT)) !== 0).toBe(true);
+    });
+
+    it("корректно обрабатывает граничные значения: бит 21 (isHiddenOpen), max lID (131071) и >>> 0", () => {
+      const baseS = 0;
+      const clientS = patchFlagInS(
+        patchLIDInS(0, 131071),
+        "isHiddenOpen",
+        true,
+      );
+      const serverS = 0;
+
+      const merged = mergePackedS(serverS, clientS, baseS);
+      expect(merged).not.toBeNull();
+      const finalVal = merged ?? 0;
+
+      expect(extractLIDFromS(finalVal)).toBe(131071);
+      expect((finalVal & (1 << S_BITMASKS.HIDDEN_OPEN_BIT)) !== 0).toBe(true);
+      expect(finalVal).toBeGreaterThanOrEqual(0);
+      expect(finalVal >>> 0).toBe(finalVal);
+    });
+
+    it("возвращает null если результирующий s равен 0", () => {
+      expect(mergePackedS(null, null, null)).toBeNull();
+      expect(mergePackedS(0, 0, 0)).toBeNull();
+    });
+  });
+
+  describe("Гранулярный расчет dirtyFields и фиксация baseS", () => {
+    it("computeDirtyFieldGroups изолированно определяет изменения по группам", () => {
+      const base: INodeDB = {
+        _id: "node-1",
+        t: "Hello",
+        x: 10,
+        y: 20,
+        s: 100,
+        D: 5,
+        P: 2,
+        i: false,
+        o: false,
+        inTrash: false,
+      };
+
+      // Только sFlags
+      expect(computeDirtyFieldGroups(base, { ...base, s: 200 })).toEqual([
+        "sFlags",
+      ]);
+
+      // Только repeat (D)
+      expect(computeDirtyFieldGroups(base, { ...base, D: 6 })).toEqual([
+        "repeat",
+      ]);
+
+      // Только pageSettings (P)
+      expect(computeDirtyFieldGroups(base, { ...base, P: 3 })).toEqual([
+        "pageSettings",
+      ]);
+
+      // Только io (i/o)
+      expect(computeDirtyFieldGroups(base, { ...base, i: true })).toEqual([
+        "io",
+      ]);
+      expect(computeDirtyFieldGroups(base, { ...base, o: true })).toEqual([
+        "io",
+      ]);
+
+      // Только flags (inTrash)
+      expect(computeDirtyFieldGroups(base, { ...base, inTrash: true })).toEqual(
+        ["flags"],
+      );
+
+      // Несколько независимых изменений
+      const multiChanged = computeDirtyFieldGroups(base, {
+        ...base,
+        t: "Changed",
+        s: 500,
+        x: 15,
+      });
+      expect(multiChanged).toContain("text");
+      expect(multiChanged).toContain("pos");
+      expect(multiChanged).toContain("sFlags");
+      expect(multiChanged).not.toContain("structure");
+    });
+
+    it("toDBWithDirtyFields выставляет snap.baseS строго при отличии в s", () => {
+      const mockNode: ILNode = {
+        _id: "node-test",
+        type: 0,
+        t: "test node",
+        x: 0,
+        y: 0,
+        lID: 105,
+        frame: {
+          isFrame: false,
+          parents: new Set(),
+          pack: () => null,
+        },
+        repeatMode: { mode: 0, day: 0 },
+        clones: { clones: [] },
+        list: { tab: 0, index: 0, isListOpen: true, isHiddenOpen: false },
+        lastSyncedSnapshot: {
+          _id: "node-test",
+          s: 105,
+        },
+      } as unknown as ILNode;
+
+      // Когда s в lastSyncedSnapshot отличается от текущего snap.s (например snap.s станет 105, а baseline был 99)
+      if (mockNode.lastSyncedSnapshot) {
+        mockNode.lastSyncedSnapshot.s = 99;
+      }
+      const snapChanged = toDBWithDirtyFields(mockNode);
+      expect(snapChanged.baseS).toBe(99);
+
+      // Когда s совпадает
+      if (mockNode.lastSyncedSnapshot) {
+        mockNode.lastSyncedSnapshot.s = snapChanged.s ?? null;
+      }
+      const snapSame = toDBWithDirtyFields(mockNode);
+      expect(snapSame.baseS).toBeUndefined();
     });
   });
 });

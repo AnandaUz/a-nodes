@@ -11,7 +11,7 @@ import {
 import type { LNode } from "@/features/nodes/LNode/LNode";
 
 export class PersistenceHydrator {
-  private readonly BG_LOAD_TIMEOUT_MS = 3500;
+  private readonly BG_LOAD_TIMEOUT_MS = 8000;
 
   isRestoredNodeStale(
     restored: INodeDB,
@@ -57,12 +57,15 @@ export class PersistenceHydrator {
     try {
       const [cached, idbPending] = await Promise.all([
         deskSnapshotStore.getSnapshot(deskId),
-        getPendingMutations(deskId),
+        getPendingMutations(deskId, {
+          excludeAliveOtherTabs: true,
+          currentClientId: api.clientId,
+        }),
       ]);
 
       const syncBackupPending =
         typeof getPendingMutationsSyncBackup === "function"
-          ? getPendingMutationsSyncBackup(deskId)
+          ? getPendingMutationsSyncBackup(deskId, api.clientId)
           : null;
 
       const pendingSources = [idbPending, syncBackupPending]
@@ -80,6 +83,13 @@ export class PersistenceHydrator {
         }
         for (const id of pending.deletedIds) {
           pendingDeleteIds.add(id);
+        }
+      }
+
+      const cleanCachedById = new Map<string, INodeDB>();
+      if (cached && Array.isArray(cached.nodes)) {
+        for (const n of cached.nodes) {
+          if (n._id) cleanCachedById.set(n._id, n);
         }
       }
 
@@ -118,6 +128,14 @@ export class PersistenceHydrator {
         hasCache = true;
         cachedSnapshot = effectiveCached;
         core.store.emit(EVENTS.server.loaded, effectiveCached);
+
+        if (core.nodeManager?.nodes && restoredDirtyNodes.size > 0) {
+          for (const node of core.nodeManager.nodes) {
+            if (node._id && restoredDirtyNodes.has(node._id)) {
+              node.lastSyncedSnapshot = cleanCachedById.get(node._id);
+            }
+          }
+        }
       }
     } catch (e) {
       console.warn("[ServerPersistence] Ошибка чтения кэша:", e);

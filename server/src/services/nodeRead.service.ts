@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import { Node } from "../models/Node";
 import { User } from "../models/User";
+import { DeskChange } from "../models/DeskChange";
 import {
   isValidObjectId,
   PUBLIC_READONLY_PAGE_IDS,
@@ -62,6 +63,41 @@ export async function getNodesAndPageByNodeId(
   }
 
   const isDelta = Boolean(since && !isNaN(since.getTime()));
+  let removedIds: string[] = [];
+
+  if (isDelta) {
+    const OVERLAP_MS = 1000;
+    const overlapSince = new Date(Math.max(0, since!.getTime() - OVERLAP_MS));
+    const scopedDeskKey = isRoot ? `root:${userId}` : nodeId;
+    try {
+      const changes = await DeskChange.find({
+        deskId: scopedDeskKey,
+        at: { $gte: overlapSince },
+      })
+        .select("nodeId")
+        .lean();
+      if (changes && changes.length > 0) {
+        removedIds = Array.from(
+          new Set(changes.map((c: any) => c.nodeId?.toString()).filter(Boolean)),
+        );
+      }
+    } catch {}
+
+    const isPageUnchanged =
+      Boolean(pageNode) &&
+      (!pageNode?.lU || new Date(pageNode.lU).getTime() < overlapSince.getTime());
+
+    if (nodes.length === 0 && removedIds.length === 0 && isPageUnchanged) {
+      return {
+        nodes: [],
+        pageNode: null,
+        serverTime,
+        breadcrumbs: undefined,
+        removedIds: [],
+        unchanged: true,
+      };
+    }
+  }
 
   // Подгрузка оригиналов для клонов (поле `c`), если оригиналы находятся на других страницах
   const loadedIds = new Set(nodes.map((n) => String(n._id)));
@@ -131,7 +167,13 @@ export async function getNodesAndPageByNodeId(
   }
 
   if (isDelta) {
-    return { nodes, pageNode, serverTime, breadcrumbs: undefined };
+    return {
+      nodes,
+      pageNode,
+      serverTime,
+      breadcrumbs: undefined,
+      ...(removedIds.length > 0 ? { removedIds } : {}),
+    };
   }
 
   const breadcrumbs: { id: string; title: string }[] = [];
@@ -266,4 +308,34 @@ export async function getNodesAndPageByNodeId(
   }
 
   return { nodes, pageNode, serverTime, breadcrumbs };
+}
+
+export async function getDeskManifest(
+  nodeId: string,
+  userId?: string,
+): Promise<{ versions: Record<string, number>; serverTime: string }> {
+  const isRoot = nodeId === "root";
+  const now = new Date();
+  const pageFilter = isRoot ? null : new mongoose.Types.ObjectId(nodeId);
+
+  const query: Record<string, unknown> = {
+    pI: pageFilter,
+    inTrash: { $ne: true },
+  };
+  if (isRoot && userId && isValidObjectId(userId)) {
+    query.UI = new mongoose.Types.ObjectId(userId);
+  }
+
+  const docs = await Node.find(query).select("_id v").lean();
+  const versions: Record<string, number> = {};
+  for (const doc of docs) {
+    if (doc._id) {
+      versions[doc._id.toString()] = typeof doc.v === "number" ? doc.v : 1;
+    }
+  }
+
+  return {
+    versions,
+    serverTime: now.toISOString(),
+  };
 }

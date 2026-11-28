@@ -2,6 +2,7 @@ import { Router } from "express";
 import {
   deleteNodeController,
   deskEventsController,
+  getDeskManifestController,
   getNodesByParentNodeId,
   getQuickTargetsController,
   getSSETicketController,
@@ -37,6 +38,7 @@ router.post("/sse-ticket", getSSETicketController); // Одноразовый к
 router.post("/:nodeId/events-ticket", getSSETicketController); // Алиас билета для деска
 router.get("/events", userEventsController); // SSE поток событий пользователя (единое соединение на браузер)
 router.get("/:nodeId/events", deskEventsController); // SSE поток событий деска
+router.get("/:nodeId/manifest", getDeskManifestController); // Манифест версий деска
 router.get("/:nodeId", getNodesByParentNodeId); // вложенный desk
 router.put("/saveNodes", validateBody(saveNodesDtoSchema), saveNodesController); // сохранить
 router.delete("/", validateBody(deleteNodesDtoSchema), deleteNodeController); // пакетное удаление

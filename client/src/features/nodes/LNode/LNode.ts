@@ -42,6 +42,7 @@ export class LNode implements ILNode {
   list = new TList(this);
   v?: number | undefined;
   baseV?: number | undefined;
+  pendingRestore?: boolean | undefined;
   pendingRemoteUpdate?: import("@shared/types/INodeDB").INodeSnapshot | undefined;
   lastSyncedSnapshot?: import("@shared/types/INodeDB").INodeSnapshot | undefined;
 

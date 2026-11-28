@@ -83,12 +83,24 @@ export class PersistenceSaver {
           queue.resetRetry();
           deltaSync.lastSyncAt = Date.now();
           hasChanges = true;
-          tabSyncChannel.postMessage({
-            type: "desk_mutation",
-            deskId,
-            senderId: api.clientId,
-            ...(returnedServerTime ? { serverTime: returnedServerTime } : {}),
-          });
+
+          const affectedPageIds: string[] =
+            (!Array.isArray(saveRes) && saveRes?.affectedPageIds) || [deskId];
+          const movedOutIdsByDesk: Record<string, string[]> =
+            (!Array.isArray(saveRes) && saveRes?.movedOutIdsByDesk) || {};
+
+          const allDesksToNotify = new Set<string>([deskId, ...affectedPageIds]);
+          for (const targetDeskId of allDesksToNotify) {
+            tabSyncChannel.postMessage({
+              type: "desk_mutation",
+              deskId: targetDeskId,
+              senderId: api.clientId,
+              ...(returnedServerTime ? { serverTime: returnedServerTime } : {}),
+              ...(movedOutIdsByDesk[targetDeskId]
+                ? { removedIds: movedOutIdsByDesk[targetDeskId] }
+                : {}),
+            });
+          }
         } catch (err: unknown) {
           queue.inFlightRestoredNodes.clear();
           queue.inFlightDirtyNodes.clear();
@@ -110,11 +122,11 @@ export class PersistenceSaver {
             queue.resetRetry();
             this.ctx.onRefreshSyncStatus();
             this.dispatchErrorToast(queue.lastError);
-          } else if (isBadRequest) {
+          } else if (isBadRequest || isOtherTerminal) {
             if (itemsToSend.length > 1) {
               let quarantinedCount = 0;
               let lastServerTimeFromSingle: string | undefined;
-              let singleLastError = msg || "Ошибка валидации ноды (400)";
+              let singleLastError = msg || "Ошибка сохранения";
 
               for (let i = 0; i < itemsToSend.length; i++) {
                 const item = itemsToSend[i]!;
@@ -134,15 +146,15 @@ export class PersistenceSaver {
                   deltaSync.lastSyncAt = Date.now();
                 } catch (singleErr: unknown) {
                   const singleClass = queue.classifySaveError(singleErr);
-                  if (singleClass.isBadRequest) {
+                  if (singleClass.isBadRequest || singleClass.isOtherTerminal) {
                     quarantinedCount++;
                     singleLastError =
-                      singleClass.msg || "Невалидная нода перемещена в карантин";
+                      singleClass.msg || "Ошибка сохранения ноды";
                     if (typeof addQuarantinedNode === "function") {
                       addQuarantinedNode(deskId, item.db, singleLastError);
                     }
                     console.error(
-                      "[ServerPersistence] Нода изолирована в карантин (400):",
+                      "[ServerPersistence] Нода изолирована в карантин:",
                       item.db._id,
                       singleErr,
                     );
@@ -154,12 +166,6 @@ export class PersistenceSaver {
                     queue.lastError = singleClass.msg || "Сессия истекла";
                     queue.resetRetry();
                     break;
-                  } else if (singleClass.isOtherTerminal) {
-                    singleLastError = singleClass.msg || "Ошибка сохранения";
-                    console.error(
-                      "[ServerPersistence] Терминальная ошибка сохранения ноды:",
-                      singleErr,
-                    );
                   } else {
                     queue.restoreItemsToQueue(
                       itemsToSend.slice(i),
@@ -195,7 +201,7 @@ export class PersistenceSaver {
                 addQuarantinedNode(
                   deskId,
                   singleItem.db,
-                  msg || "Ошибка сохранения (400)",
+                  msg || "Ошибка сохранения",
                 );
               }
               console.error(
@@ -207,15 +213,6 @@ export class PersistenceSaver {
               this.ctx.onRefreshSyncStatus();
               this.dispatchErrorToast(queue.lastError);
             }
-          } else if (isOtherTerminal) {
-            console.error(
-              "[ServerPersistence] Терминальная ошибка сохранения:",
-              err,
-            );
-            queue.lastError = msg || "Ошибка сохранения";
-            queue.resetRetry();
-            this.ctx.onRefreshSyncStatus();
-            this.dispatchErrorToast(queue.lastError);
           } else {
             queue.restoreItemsToQueue(
               dirtySnapshots.map((s) => ({ node: s.node, db: s.db })),
@@ -234,15 +231,28 @@ export class PersistenceSaver {
 
       if (deleteIds.length > 0) {
         try {
-          await api.deleteNodesBatch(deleteIds);
+          const delRes = await api.deleteNodesBatch(deleteIds);
           queue.inFlightDeleteIds.clear();
           hasChanges = true;
-          tabSyncChannel.postMessage({
-            type: "desk_mutation",
-            deskId,
-            senderId: api.clientId,
-            removedIds: deleteIds,
-          });
+          const delServerTime =
+            delRes && typeof delRes === "object" ? delRes.serverTime : undefined;
+          if (delServerTime) {
+            deltaSync.lastServerTime = delServerTime;
+          }
+          const delAffectedDesks =
+            (delRes && typeof delRes === "object" && delRes.affectedPageIds) || [
+              deskId,
+            ];
+          const allDelDesks = new Set<string>([deskId, ...delAffectedDesks]);
+          for (const targetDeskId of allDelDesks) {
+            tabSyncChannel.postMessage({
+              type: "desk_mutation",
+              deskId: targetDeskId,
+              senderId: api.clientId,
+              removedIds: deleteIds,
+              ...(delServerTime ? { serverTime: delServerTime } : {}),
+            });
+          }
         } catch (err: unknown) {
           queue.inFlightDeleteIds.clear();
           const isNotFound =

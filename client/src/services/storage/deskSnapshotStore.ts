@@ -1,6 +1,24 @@
 import type { INodeDB } from "@shared/types/INodeDB";
 import type { DeskSnapshot } from "../../features/core/interfaces";
-import { LEGACY_STORAGE_KEYS, getScopedDeskId } from "./storageKeys";
+import {
+  STORAGE_KEYS,
+  LEGACY_STORAGE_KEYS,
+  getScopedDeskId,
+} from "./storageKeys";
+
+function getCurrentUserId(): string | undefined {
+  if (typeof localStorage === "undefined") return undefined;
+  try {
+    const raw =
+      localStorage.getItem(STORAGE_KEYS.AUTH_USER) ??
+      localStorage.getItem(LEGACY_STORAGE_KEYS.AUTH_USER);
+    if (raw) {
+      const u = JSON.parse(raw);
+      return u?.id || u?._id || undefined;
+    }
+  } catch {}
+  return undefined;
+}
 
 export interface PendingMutations {
   nodes: INodeDB[];
@@ -13,6 +31,15 @@ export interface QuarantinedNodeEntry {
   node: INodeDB;
   error: string;
   quarantinedAt: number;
+}
+
+export interface PendingMutationEntry {
+  storageKey: string;
+  deskId: string;
+  clientId: string;
+  nodes: INodeDB[];
+  deletedIds: string[];
+  updatedAt?: number;
 }
 
 const SYNC_BACKUP_PREFIX = "anodes_pending_backup_";
@@ -32,12 +59,71 @@ interface StoredMutationsRecord {
   updatedAt: number;
 }
 
+interface StoredMutationsRecordV2 {
+  storageKey: string;
+  deskId: string;
+  clientId: string;
+  userId?: string;
+  nodes: INodeDB[];
+  deletedIds: string[];
+  updatedAt: number;
+}
+
 const DB_NAME = "anodes_storage";
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const STORE_NAME = "desk_snapshots";
 const MUTATIONS_STORE_NAME = "pending_mutations";
+const MUTATIONS_STORE_NAME_V2 = "pending_mutations_v2";
 const MAX_SNAPSHOTS = 50;
 const MAX_MEMORY_FALLBACK = 20;
+
+let tabAliveLockRelease: (() => void) | null = null;
+
+export function releaseTabAliveLock(): void {
+  if (tabAliveLockRelease) {
+    tabAliveLockRelease();
+    tabAliveLockRelease = null;
+  }
+}
+
+export function acquireTabAliveLock(clientId: string): void {
+  if (
+    typeof navigator === "undefined" ||
+    !("locks" in navigator) ||
+    typeof navigator.locks?.request !== "function"
+  ) {
+    return;
+  }
+  navigator.locks
+    .request(`anodes_tab_alive_${clientId}`, () => {
+      return new Promise<void>((resolve) => {
+        tabAliveLockRelease = resolve;
+      });
+    })
+    .catch(() => {});
+}
+
+export async function getAliveTabClientIds(): Promise<Set<string>> {
+  const result = new Set<string>();
+  if (
+    typeof navigator === "undefined" ||
+    !("locks" in navigator) ||
+    typeof navigator.locks?.query !== "function"
+  ) {
+    return result;
+  }
+  try {
+    const snapshot = await navigator.locks.query();
+    const held = snapshot.held || [];
+    const prefix = "anodes_tab_alive_";
+    for (const lock of held) {
+      if (lock.name && lock.name.startsWith(prefix)) {
+        result.add(lock.name.slice(prefix.length));
+      }
+    }
+  } catch {}
+  return result;
+}
 
 async function withStorageLock<T>(
   lockKey: string,
@@ -112,11 +198,21 @@ class DeskSnapshotStore {
         req.onupgradeneeded = () => {
           const db = req.result;
           if (!db.objectStoreNames.contains(STORE_NAME)) {
-            const store = db.createObjectStore(STORE_NAME, { keyPath: "deskId" });
+            const store = db.createObjectStore(STORE_NAME, {
+              keyPath: "deskId",
+            });
             store.createIndex("updatedAt", "updatedAt");
           }
           if (!db.objectStoreNames.contains(MUTATIONS_STORE_NAME)) {
             db.createObjectStore(MUTATIONS_STORE_NAME, { keyPath: "deskId" });
+          }
+          if (!db.objectStoreNames.contains(MUTATIONS_STORE_NAME_V2)) {
+            const storeV2 = db.createObjectStore(MUTATIONS_STORE_NAME_V2, {
+              keyPath: "storageKey",
+            });
+            storeV2.createIndex("deskId", "deskId");
+            storeV2.createIndex("userId", "userId");
+            storeV2.createIndex("updatedAt", "updatedAt");
           }
         };
         req.onblocked = () => {
@@ -133,7 +229,10 @@ class DeskSnapshotStore {
           resolve(db);
         };
         req.onerror = () => {
-          console.warn("[DeskSnapshotStore] Ошибка открытия IndexedDB, используется fallback:", req.error);
+          console.warn(
+            "[DeskSnapshotStore] Ошибка открытия IndexedDB, используется fallback:",
+            req.error,
+          );
           this.dbPromise = null;
           resolve(null);
         };
@@ -173,14 +272,17 @@ class DeskSnapshotStore {
           } else if (key !== deskId) {
             const legacyReq = store.get(deskId);
             legacyReq.onsuccess = () => {
-              const legRecord = legacyReq.result as StoredSnapshotRecord | undefined;
+              const legRecord = legacyReq.result as
+                | StoredSnapshotRecord
+                | undefined;
               if (legRecord && legRecord.snapshot) {
                 resolve(legRecord.snapshot);
               } else {
                 resolve(this.readAndMigrateLegacy(deskId));
               }
             };
-            legacyReq.onerror = () => resolve(this.readAndMigrateLegacy(deskId));
+            legacyReq.onerror = () =>
+              resolve(this.readAndMigrateLegacy(deskId));
           } else {
             resolve(this.readAndMigrateLegacy(deskId));
           }
@@ -199,10 +301,15 @@ class DeskSnapshotStore {
   }
 
   async setSnapshot(deskId: string, snapshot: DeskSnapshot): Promise<void> {
-    return this.enqueueWrite(deskId, () => this.writeSnapshotToDB(deskId, snapshot));
+    return this.enqueueWrite(deskId, () =>
+      this.writeSnapshotToDB(deskId, snapshot),
+    );
   }
 
-  private async writeSnapshotToDB(deskId: string, snapshot: DeskSnapshot): Promise<void> {
+  private async writeSnapshotToDB(
+    deskId: string,
+    snapshot: DeskSnapshot,
+  ): Promise<void> {
     const key = getScopedDeskId(deskId);
     this.removeLegacyKey(deskId);
 
@@ -276,13 +383,18 @@ class DeskSnapshotStore {
 
     return new Promise((resolve) => {
       try {
-        const stores = db.objectStoreNames.contains(MUTATIONS_STORE_NAME)
-          ? [STORE_NAME, MUTATIONS_STORE_NAME]
-          : [STORE_NAME];
+        const stores = [
+          STORE_NAME,
+          ...(db.objectStoreNames.contains(MUTATIONS_STORE_NAME)
+            ? [MUTATIONS_STORE_NAME]
+            : []),
+          ...(db.objectStoreNames.contains(MUTATIONS_STORE_NAME_V2)
+            ? [MUTATIONS_STORE_NAME_V2]
+            : []),
+        ];
         const tx = db.transaction(stores, "readwrite");
-        tx.objectStore(STORE_NAME).clear();
-        if (stores.includes(MUTATIONS_STORE_NAME)) {
-          tx.objectStore(MUTATIONS_STORE_NAME).clear();
+        for (const s of stores) {
+          tx.objectStore(s).clear();
         }
         tx.oncomplete = () => resolve();
         tx.onerror = () => resolve();
@@ -297,9 +409,10 @@ class DeskSnapshotStore {
     deskId: string,
     nodes: INodeDB[],
     deletedIds: string[],
+    clientId: string = "default",
   ): Promise<void> {
     return this.enqueueWrite(deskId, () =>
-      this.writePendingMutationsToDB(deskId, nodes, deletedIds),
+      this.writePendingMutationsToDB(deskId, nodes, deletedIds, clientId),
     );
   }
 
@@ -307,35 +420,79 @@ class DeskSnapshotStore {
     deskId: string,
     nodes: INodeDB[],
     deletedIds: string[],
+    clientId: string = "default",
   ): Promise<void> {
     const key = getScopedDeskId(deskId);
+    const storageKey = `${key}::${clientId}`;
     const isEmpty = nodes.length === 0 && deletedIds.length === 0;
+
     if (isEmpty) {
-      this.mutationsFallback.delete(key);
-      if (key !== deskId) this.mutationsFallback.delete(deskId);
+      this.mutationsFallback.delete(storageKey);
+      if (clientId === "default") {
+        this.mutationsFallback.delete(key);
+        if (key !== deskId) this.mutationsFallback.delete(deskId);
+      }
     } else {
-      this.mutationsFallback.set(key, { nodes, deletedIds, updatedAt: Date.now() });
+      this.mutationsFallback.set(storageKey, {
+        nodes,
+        deletedIds,
+        updatedAt: Date.now(),
+      });
     }
 
     const db = await this.getDB();
-    if (!db || !db.objectStoreNames.contains(MUTATIONS_STORE_NAME)) return;
+    if (!db) return;
 
     return new Promise((resolve) => {
       try {
-        const tx = db.transaction(MUTATIONS_STORE_NAME, "readwrite");
-        const store = tx.objectStore(MUTATIONS_STORE_NAME);
-        if (isEmpty) {
-          store.delete(key);
-          if (key !== deskId) store.delete(deskId);
-        } else {
-          const record: StoredMutationsRecord = {
-            deskId: key,
-            nodes,
-            deletedIds,
-            updatedAt: Date.now(),
-          };
-          store.put(record);
+        const storeNames = [
+          ...(db.objectStoreNames.contains(MUTATIONS_STORE_NAME_V2)
+            ? [MUTATIONS_STORE_NAME_V2]
+            : []),
+          ...(db.objectStoreNames.contains(MUTATIONS_STORE_NAME)
+            ? [MUTATIONS_STORE_NAME]
+            : []),
+        ];
+        if (storeNames.length === 0) return resolve();
+
+        const tx = db.transaction(storeNames, "readwrite");
+        if (db.objectStoreNames.contains(MUTATIONS_STORE_NAME_V2)) {
+          const storeV2 = tx.objectStore(MUTATIONS_STORE_NAME_V2);
+          if (isEmpty) {
+            storeV2.delete(storageKey);
+          } else {
+            const userId = getCurrentUserId();
+            const record: StoredMutationsRecordV2 = {
+              storageKey,
+              deskId: key,
+              clientId,
+              ...(userId ? { userId: String(userId) } : {}),
+              nodes,
+              deletedIds,
+              updatedAt: Date.now(),
+            };
+            storeV2.put(record);
+          }
         }
+
+        if (
+          db.objectStoreNames.contains(MUTATIONS_STORE_NAME) &&
+          clientId === "default"
+        ) {
+          const store = tx.objectStore(MUTATIONS_STORE_NAME);
+          if (isEmpty) {
+            store.delete(key);
+            if (key !== deskId) store.delete(deskId);
+          } else {
+            store.put({
+              deskId: key,
+              nodes,
+              deletedIds,
+              updatedAt: Date.now(),
+            });
+          }
+        }
+
         tx.oncomplete = () => resolve();
         tx.onerror = () => resolve();
         tx.onabort = () => resolve();
@@ -345,65 +502,168 @@ class DeskSnapshotStore {
     });
   }
 
-  async getPendingMutations(deskId: string): Promise<PendingMutations | null> {
+  async getPendingMutations(
+    deskId: string,
+    options?: { excludeAliveOtherTabs?: boolean; currentClientId?: string },
+  ): Promise<PendingMutations | null> {
     const key = getScopedDeskId(deskId);
     const db = await this.getDB();
-    if (!db || !db.objectStoreNames.contains(MUTATIONS_STORE_NAME)) {
-      return this.mutationsFallback.get(key) ?? (key !== deskId ? this.mutationsFallback.get(deskId) ?? null : null);
+
+    const aliveTabs = options?.excludeAliveOtherTabs
+      ? await getAliveTabClientIds()
+      : new Set<string>();
+
+    const currentClientId = options?.currentClientId || "default";
+
+    // 1. Попытка чтения из IndexedDB v2
+    if (db && db.objectStoreNames.contains(MUTATIONS_STORE_NAME_V2)) {
+      const records = await new Promise<StoredMutationsRecordV2[]>(
+        (resolve) => {
+          try {
+            const tx = db.transaction(MUTATIONS_STORE_NAME_V2, "readonly");
+            const store = tx.objectStore(MUTATIONS_STORE_NAME_V2);
+            const index = store.index("deskId");
+            const req = index.getAll(key);
+            req.onsuccess = () =>
+              resolve((req.result as StoredMutationsRecordV2[]) || []);
+            req.onerror = () => resolve([]);
+          } catch {
+            resolve([]);
+          }
+        },
+      );
+
+      if (records.length > 0) {
+        return this.mergeMutationRecords(
+          records,
+          key,
+          currentClientId,
+          aliveTabs,
+          options?.excludeAliveOtherTabs,
+        );
+      }
     }
 
-    return new Promise((resolve) => {
-      try {
-        const tx = db.transaction(MUTATIONS_STORE_NAME, "readonly");
-        const store = tx.objectStore(MUTATIONS_STORE_NAME);
-        const req = store.get(key);
-
-        req.onsuccess = () => {
-          const record = req.result as StoredMutationsRecord | undefined;
-          if (
-            record &&
-            ((Array.isArray(record.nodes) && record.nodes.length > 0) ||
-              (Array.isArray(record.deletedIds) && record.deletedIds.length > 0))
-          ) {
-            resolve({
-              nodes: record.nodes ?? [],
-              deletedIds: record.deletedIds ?? [],
-              updatedAt: record.updatedAt,
-            });
-          } else if (key !== deskId) {
-            const legReq = store.get(deskId);
-            legReq.onsuccess = () => {
-              const legRecord = legReq.result as StoredMutationsRecord | undefined;
-              if (
-                legRecord &&
-                ((Array.isArray(legRecord.nodes) && legRecord.nodes.length > 0) ||
-                  (Array.isArray(legRecord.deletedIds) && legRecord.deletedIds.length > 0))
-              ) {
-                resolve({
-                  nodes: legRecord.nodes ?? [],
-                  deletedIds: legRecord.deletedIds ?? [],
-                  updatedAt: legRecord.updatedAt,
-                });
-              } else {
-                resolve(this.mutationsFallback.get(key) ?? this.mutationsFallback.get(deskId) ?? null);
-              }
-            };
-            legReq.onerror = () => resolve(this.mutationsFallback.get(key) ?? null);
-          } else {
-            resolve(this.mutationsFallback.get(key) ?? null);
-          }
-        };
-
-        req.onerror = () => {
-          resolve(this.mutationsFallback.get(key) ?? null);
-        };
-        tx.onabort = () => {
-          resolve(this.mutationsFallback.get(key) ?? null);
-        };
-      } catch {
-        resolve(this.mutationsFallback.get(key) ?? null);
+    // 2. Fallback из memoryFallback
+    const memoryRecords: StoredMutationsRecordV2[] = [];
+    for (const [sKey, val] of this.mutationsFallback.entries()) {
+      if (sKey.startsWith(`${key}::`)) {
+        const clientId = sKey.slice(`${key}::`.length);
+        memoryRecords.push({
+          storageKey: sKey,
+          deskId: key,
+          clientId,
+          nodes: val.nodes,
+          deletedIds: val.deletedIds,
+          updatedAt: val.updatedAt ?? Date.now(),
+        });
+      } else if (sKey === key || sKey === deskId) {
+        memoryRecords.push({
+          storageKey: `${key}::legacy`,
+          deskId: key,
+          clientId: "legacy",
+          nodes: val.nodes,
+          deletedIds: val.deletedIds,
+          updatedAt: val.updatedAt ?? Date.now(),
+        });
       }
+    }
+
+    if (memoryRecords.length > 0) {
+      return this.mergeMutationRecords(
+        memoryRecords,
+        key,
+        currentClientId,
+        aliveTabs,
+        options?.excludeAliveOtherTabs,
+      );
+    }
+
+    // 3. Legacy store fallback
+    if (db && db.objectStoreNames.contains(MUTATIONS_STORE_NAME)) {
+      const legacyRecord = await new Promise<StoredMutationsRecord | null>(
+        (resolve) => {
+          try {
+            const tx = db.transaction(MUTATIONS_STORE_NAME, "readonly");
+            const store = tx.objectStore(MUTATIONS_STORE_NAME);
+            const req = store.get(key);
+            req.onsuccess = () =>
+              resolve((req.result as StoredMutationsRecord) || null);
+            req.onerror = () => resolve(null);
+          } catch {
+            resolve(null);
+          }
+        },
+      );
+
+      if (
+        legacyRecord &&
+        (legacyRecord.nodes?.length > 0 || legacyRecord.deletedIds?.length > 0)
+      ) {
+        return {
+          nodes: legacyRecord.nodes || [],
+          deletedIds: legacyRecord.deletedIds || [],
+          updatedAt: legacyRecord.updatedAt,
+        };
+      }
+    }
+
+    return null;
+  }
+
+  private mergeMutationRecords(
+    records: StoredMutationsRecordV2[],
+    scopedDeskId: string,
+    currentClientId: string,
+    aliveTabs: Set<string>,
+    excludeAliveOtherTabs?: boolean,
+  ): PendingMutations | null {
+    const validRecords = records.filter((rec) => {
+      if (
+        excludeAliveOtherTabs &&
+        rec.clientId !== currentClientId &&
+        rec.clientId !== "legacy" &&
+        rec.clientId !== "default" &&
+        aliveTabs.has(rec.clientId)
+      ) {
+        return false;
+      }
+      return (
+        (Array.isArray(rec.nodes) && rec.nodes.length > 0) ||
+        (Array.isArray(rec.deletedIds) && rec.deletedIds.length > 0)
+      );
     });
+
+    if (validRecords.length === 0) return null;
+
+    validRecords.sort((a, b) => (a.updatedAt ?? 0) - (b.updatedAt ?? 0));
+
+    const nodesMap = new Map<string, INodeDB>();
+    const deletedIdsSet = new Set<string>();
+    let maxUpdatedAt = 0;
+    const consumedOrphanKeys: string[] = [];
+    const activeKey = `${scopedDeskId}::${currentClientId}`;
+
+    for (const rec of validRecords) {
+      if (rec.storageKey !== activeKey && rec.storageKey) {
+        consumedOrphanKeys.push(rec.storageKey);
+      }
+      maxUpdatedAt = Math.max(maxUpdatedAt, rec.updatedAt ?? 0);
+      for (const n of rec.nodes || []) {
+        const id = n._id || String(n.s ?? "");
+        if (id) nodesMap.set(id, n);
+      }
+      for (const dId of rec.deletedIds || []) {
+        deletedIdsSet.add(dId);
+      }
+    }
+
+    return {
+      nodes: Array.from(nodesMap.values()),
+      deletedIds: Array.from(deletedIdsSet),
+      updatedAt: maxUpdatedAt,
+      ...(consumedOrphanKeys.length > 0 ? { consumedOrphanKeys } : {}),
+    };
   }
 
   private readAndMigrateLegacy(deskId: string): DeskSnapshot | null {
@@ -437,7 +697,9 @@ class DeskSnapshotStore {
 
       countReq.onsuccess = () => {
         const count = countReq.result;
-        const targetLimit = aggressive ? Math.max(10, Math.floor(MAX_SNAPSHOTS / 2)) : MAX_SNAPSHOTS;
+        const targetLimit = aggressive
+          ? Math.max(10, Math.floor(MAX_SNAPSHOTS / 2))
+          : MAX_SNAPSHOTS;
         if (count <= targetLimit) return;
 
         const toDeleteCount = count - targetLimit;
@@ -456,19 +718,111 @@ class DeskSnapshotStore {
       };
     } catch {}
   }
+
+  async listPendingMutationEntriesForUser(
+    userId: string,
+  ): Promise<PendingMutationEntry[]> {
+    const entries: PendingMutationEntry[] = [];
+    const db = await this.getDB();
+    if (db && db.objectStoreNames.contains(MUTATIONS_STORE_NAME_V2)) {
+      try {
+        const tx = db.transaction(MUTATIONS_STORE_NAME_V2, "readonly");
+        const store = tx.objectStore(MUTATIONS_STORE_NAME_V2);
+        const index = store.index("userId");
+        const records = await new Promise<StoredMutationsRecordV2[]>((resolve) => {
+          try {
+            const req = index.getAll(userId);
+            req.onsuccess = () => resolve((req.result as StoredMutationsRecordV2[]) || []);
+            req.onerror = () => resolve([]);
+          } catch {
+            resolve([]);
+          }
+        });
+        for (const rec of records) {
+          if (
+            (Array.isArray(rec.nodes) && rec.nodes.length > 0) ||
+            (Array.isArray(rec.deletedIds) && rec.deletedIds.length > 0)
+          ) {
+            const deskId = rec.deskId.replace(new RegExp(`^${userId}:`), "");
+            entries.push({
+              storageKey: rec.storageKey,
+              deskId,
+              clientId: rec.clientId,
+              nodes: rec.nodes || [],
+              deletedIds: rec.deletedIds || [],
+              updatedAt: rec.updatedAt,
+            });
+          }
+        }
+      } catch {}
+    }
+
+    for (const [sKey, val] of this.mutationsFallback.entries()) {
+      if (
+        (Array.isArray(val.nodes) && val.nodes.length > 0) ||
+        (Array.isArray(val.deletedIds) && val.deletedIds.length > 0)
+      ) {
+        if (!entries.some((e) => e.storageKey === sKey)) {
+          const parts = sKey.split("::");
+          const scopedDesk = parts[0] || "";
+          const clientId = parts[1] || "default";
+          const deskId = scopedDesk.replace(new RegExp(`^${userId}:`), "");
+          entries.push({
+            storageKey: sKey,
+            deskId,
+            clientId,
+            nodes: val.nodes || [],
+            deletedIds: val.deletedIds || [],
+            ...(val.updatedAt !== undefined ? { updatedAt: val.updatedAt } : {}),
+          });
+        }
+      }
+    }
+
+    return entries;
+  }
+
+  async removePendingMutationEntry(storageKey: string): Promise<void> {
+    this.mutationsFallback.delete(storageKey);
+    const db = await this.getDB();
+    if (db && db.objectStoreNames.contains(MUTATIONS_STORE_NAME_V2)) {
+      try {
+        const tx = db.transaction(MUTATIONS_STORE_NAME_V2, "readwrite");
+        const store = tx.objectStore(MUTATIONS_STORE_NAME_V2);
+        await new Promise<void>((resolve) => {
+          try {
+            const req = store.delete(storageKey);
+            req.onsuccess = () => resolve();
+            req.onerror = () => resolve();
+          } catch {
+            resolve();
+          }
+        });
+      } catch {}
+    }
+  }
 }
 
 export const deskSnapshotStore = new DeskSnapshotStore();
+
+export const listPendingMutationEntriesForUser = (userId: string) =>
+  deskSnapshotStore.listPendingMutationEntriesForUser(userId);
+export const removePendingMutationEntry = (storageKey: string) =>
+  deskSnapshotStore.removePendingMutationEntry(storageKey);
 
 export const savePendingMutations = (
   deskId: string,
   nodes: INodeDB[],
   deletedIds: string[],
-): Promise<void> => deskSnapshotStore.savePendingMutations(deskId, nodes, deletedIds);
+  clientId: string = "default",
+): Promise<void> =>
+  deskSnapshotStore.savePendingMutations(deskId, nodes, deletedIds, clientId);
 
 export const getPendingMutations = (
   deskId: string,
-): Promise<PendingMutations | null> => deskSnapshotStore.getPendingMutations(deskId);
+  options?: { excludeAliveOtherTabs?: boolean; currentClientId?: string },
+): Promise<PendingMutations | null> =>
+  deskSnapshotStore.getPendingMutations(deskId, options);
 
 const quarantineMemoryFallback = new Map<string, QuarantinedNodeEntry[]>();
 
@@ -476,14 +830,20 @@ export function savePendingMutationsSyncBackup(
   deskId: string,
   nodes: INodeDB[],
   deletedIds: string[],
+  clientId: string = "default",
 ): void {
   if (typeof localStorage === "undefined") return;
-  const key = `${SYNC_BACKUP_PREFIX}${getScopedDeskId(deskId)}`;
+  const scopedId = getScopedDeskId(deskId);
+  const key = `${SYNC_BACKUP_PREFIX}${scopedId}::${clientId}`;
+  const legacyKey = `${SYNC_BACKUP_PREFIX}${scopedId}`;
   try {
     if (nodes.length === 0 && deletedIds.length === 0) {
       localStorage.removeItem(key);
-      const rawKey = `${SYNC_BACKUP_PREFIX}${deskId}`;
-      if (rawKey !== key) localStorage.removeItem(rawKey);
+      if (clientId === "default") {
+        localStorage.removeItem(legacyKey);
+        if (deskId !== scopedId)
+          localStorage.removeItem(`${SYNC_BACKUP_PREFIX}${deskId}`);
+      }
       return;
     }
     const payload: PendingMutations = {
@@ -493,20 +853,28 @@ export function savePendingMutationsSyncBackup(
     };
     localStorage.setItem(key, JSON.stringify(payload));
   } catch (err) {
-    console.warn("[DeskSnapshotStore] Ошибка записи sync-бэкапа в localStorage:", err);
+    console.warn(
+      "[DeskSnapshotStore] Ошибка записи sync-бэкапа в localStorage:",
+      err,
+    );
   }
 }
 
 export function getPendingMutationsSyncBackup(
   deskId: string,
+  clientId: string = "default",
 ): PendingMutations | null {
   if (typeof localStorage === "undefined") return null;
   const scopedKey = `${SYNC_BACKUP_PREFIX}${getScopedDeskId(deskId)}`;
+  const key = `${scopedKey}::${clientId}`;
   const rawKey = `${SYNC_BACKUP_PREFIX}${deskId}`;
   try {
     const raw =
-      localStorage.getItem(scopedKey) ??
-      (rawKey !== scopedKey ? localStorage.getItem(rawKey) : null);
+      localStorage.getItem(key) ??
+      (clientId === "default"
+        ? (localStorage.getItem(scopedKey) ??
+          (rawKey !== scopedKey ? localStorage.getItem(rawKey) : null))
+        : null);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as PendingMutations;
     if (
@@ -517,20 +885,32 @@ export function getPendingMutationsSyncBackup(
       return {
         nodes: Array.isArray(parsed.nodes) ? parsed.nodes : [],
         deletedIds: Array.isArray(parsed.deletedIds) ? parsed.deletedIds : [],
-        ...(typeof parsed.updatedAt === "number" ? { updatedAt: parsed.updatedAt } : {}),
+        ...(typeof parsed.updatedAt === "number"
+          ? { updatedAt: parsed.updatedAt }
+          : {}),
       };
     }
   } catch {}
   return null;
 }
 
-export function clearPendingMutationsSyncBackup(deskId: string): void {
+export function clearPendingMutationsSyncBackup(
+  deskId: string,
+  clientId: string = "default",
+): void {
   if (typeof localStorage === "undefined") return;
-  const scopedKey = `${SYNC_BACKUP_PREFIX}${getScopedDeskId(deskId)}`;
+  const scopedDeskId = getScopedDeskId(deskId);
+  const scopedKey = `${SYNC_BACKUP_PREFIX}${scopedDeskId}`;
+  const key = `${scopedKey}::${clientId}`;
   const rawKey = `${SYNC_BACKUP_PREFIX}${deskId}`;
   try {
+    localStorage.removeItem(key);
     localStorage.removeItem(scopedKey);
-    if (rawKey !== scopedKey) localStorage.removeItem(rawKey);
+    localStorage.removeItem(`${scopedKey}::default`);
+    if (rawKey !== scopedKey) {
+      localStorage.removeItem(rawKey);
+      localStorage.removeItem(`${rawKey}::default`);
+    }
   } catch {}
 }
 
@@ -557,8 +937,32 @@ export function addQuarantinedNode(
   quarantineMemoryFallback.set(scopedId, next);
   if (typeof localStorage !== "undefined") {
     try {
-      localStorage.setItem(`${QUARANTINE_PREFIX}${scopedId}`, JSON.stringify(next));
+      localStorage.setItem(
+        `${QUARANTINE_PREFIX}${scopedId}`,
+        JSON.stringify(next),
+      );
     } catch {}
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("quarantine:updated"));
+  }
+}
+
+export function removeQuarantinedNode(deskId: string, nodeId: string): void {
+  const scopedId = getScopedDeskId(deskId);
+  const existing = getQuarantinedNodes(deskId);
+  const next = existing.filter((e) => e.node._id !== nodeId);
+  quarantineMemoryFallback.set(scopedId, next);
+  if (typeof localStorage !== "undefined") {
+    try {
+      localStorage.setItem(
+        `${QUARANTINE_PREFIX}${scopedId}`,
+        JSON.stringify(next),
+      );
+    } catch {}
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("quarantine:updated"));
   }
 }
 
@@ -587,6 +991,7 @@ export function clearQuarantinedNodes(deskId: string): void {
       localStorage.removeItem(`${QUARANTINE_PREFIX}${scopedId}`);
     } catch {}
   }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("quarantine:updated"));
+  }
 }
-
-

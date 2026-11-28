@@ -27,6 +27,10 @@ export const dirtyFieldGroupSchema = z.enum([
   "structure",
   "flags",
   "styles",
+  "sFlags",
+  "repeat",
+  "pageSettings",
+  "io",
 ]);
 
 export const saveNodeItemSchema = z.object({
@@ -53,7 +57,8 @@ export const saveNodeItemSchema = z.object({
   o: z.union([z.boolean(), finiteNumberSchema, z.null()]).optional(),
   v: z.number().int().min(0).nullable().optional(),
   baseV: z.number().int().min(0).nullable().optional(),
-  dirtyFields: z.array(dirtyFieldGroupSchema).max(5).nullable().optional(),
+  baseS: uint32Schema.nullable().optional(),
+  dirtyFields: z.array(dirtyFieldGroupSchema).max(10).nullable().optional(),
   restore: z.boolean().nullable().optional(),
   w: finiteNumberSchema.nullable().optional(),
   h: finiteNumberSchema.nullable().optional(),

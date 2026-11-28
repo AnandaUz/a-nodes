@@ -47,12 +47,16 @@ export function getRefreshToken(): string | null {
   );
 }
 
-export async function removeTokens(): Promise<void> {
+export function clearAuthTokensOnly(): void {
   localStorage.removeItem(STORAGE_KEYS.AUTH_TOKEN);
   localStorage.removeItem(STORAGE_KEYS.AUTH_REFRESH_TOKEN);
   localStorage.removeItem(LEGACY_STORAGE_KEYS.AUTH_TOKEN);
   localStorage.removeItem(LEGACY_STORAGE_KEYS.AUTH_REFRESH_TOKEN);
   clearUsersCache();
+}
+
+export async function removeTokens(): Promise<void> {
+  clearAuthTokensOnly();
   await clearAllAppData();
 }
 
@@ -93,23 +97,34 @@ export async function refreshAccessToken(): Promise<string | null> {
     return refreshPromise;
   }
 
-  const refreshToken = getRefreshToken();
-
-  if (!refreshToken) {
+  const initialRefreshToken = getRefreshToken();
+  if (!initialRefreshToken) {
     return null;
   }
 
-  refreshPromise = (async () => {
+  const performRefresh = async (): Promise<string | null> => {
+    const currentRefreshToken = getRefreshToken();
+    const currentToken = getToken();
+    if (
+      currentRefreshToken &&
+      currentRefreshToken !== initialRefreshToken &&
+      currentToken
+    ) {
+      return currentToken;
+    }
+
     try {
       const response = await fetch(`${API_URL}/api/auth/refresh`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ refreshToken }),
+        body: JSON.stringify({
+          refreshToken: currentRefreshToken || initialRefreshToken,
+        }),
       });
 
       if (!response.ok) {
         if (response.status === 401 || response.status === 403) {
-          await removeTokens();
+          clearAuthTokensOnly();
           if (typeof window !== "undefined") {
             window.dispatchEvent(new CustomEvent("auth:logout"));
           }
@@ -126,6 +141,19 @@ export async function refreshAccessToken(): Promise<string | null> {
     } catch (e) {
       console.error("ошибка refresh запроса:", e);
       return null;
+    }
+  };
+
+  refreshPromise = (async () => {
+    try {
+      if (
+        typeof navigator !== "undefined" &&
+        "locks" in navigator &&
+        typeof navigator.locks?.request === "function"
+      ) {
+        return await navigator.locks.request("anodes_auth_refresh", performRefresh);
+      }
+      return await performRefresh();
     } finally {
       refreshPromise = null;
     }
@@ -191,7 +219,15 @@ export function removeUser(): void {
 export async function handleCredential(response: {
   credential: string;
 }): Promise<void> {
+  const prevUser = getUser();
+  const prevUserId = prevUser?.id ?? (prevUser as any)?._id;
   const result = await googleAuth(response.credential);
+  const newUserId = result.user?.id ?? (result.user as any)?._id;
+
+  if (prevUserId && newUserId && prevUserId !== newUserId) {
+    await clearAllAppData();
+  }
+
   saveTokens(result.token, result.refreshToken);
   saveUser(result.user);
 

@@ -22,6 +22,7 @@ export type SyncState = "synced" | "saving" | "syncing" | "offline" | "error";
 export interface SyncStatus {
   state: SyncState;
   pendingCount: number;
+  quarantinedCount?: number | undefined;
   lastSyncTime?: number | undefined;
   errorMessage?: string | undefined;
 }

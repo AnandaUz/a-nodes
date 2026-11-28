@@ -110,6 +110,14 @@ class API {
     }
   }
 
+  async get<T = unknown>(path: string, init?: RequestInit): Promise<T> {
+    const res = await this.fetchWithAuth(path, { ...init, method: "GET" });
+    if (!res.ok) {
+      throw new Error(`GET ${path} failed with HTTP ${res.status}`);
+    }
+    return (await res.json()) as T;
+  }
+
   async post<T = unknown>(path: string, body?: unknown): Promise<T> {
     const opts: RequestInit = { method: "POST" };
     if (body !== undefined) {
@@ -120,6 +128,16 @@ class API {
       throw new Error(`POST ${path} failed with HTTP ${res.status}`);
     }
     return (await res.json()) as T;
+  }
+
+  async loadManifest(
+    deskId: string,
+    signal?: AbortSignal,
+  ): Promise<{ versions: Record<string, number>; serverTime: string }> {
+    return this.get<{ versions: Record<string, number>; serverTime: string }>(
+      `/nodes/${deskId}/manifest`,
+      signal ? { signal } : undefined,
+    );
   }
 
   async loadNodes(parentId?: string, since?: string | Date, signal?: AbortSignal) {
@@ -181,6 +199,10 @@ class API {
           versions?: Record<string, number>;
           serverTime?: string;
           rejectedDeletedIds?: string[];
+          mergedNodes?: INodeDB[];
+          reassignedLIDs?: Record<string, number>;
+          affectedPageIds?: string[];
+          movedOutIdsByDesk?: Record<string, string[]>;
         }
       | string[];
     return result;
@@ -196,7 +218,7 @@ class API {
     return response.ok;
   }
   async deleteNodesBatch(ids: string[], signal?: AbortSignal) {
-    if (!ids || ids.length === 0) return;
+    if (!ids || ids.length === 0) return { ok: true, ids: [] };
     const opts: RequestInit = {
       method: "DELETE",
       body: JSON.stringify({ ids }),
@@ -206,7 +228,18 @@ class API {
     if (!response.ok) {
       throw new Error(`Ошибка пакетного удаления нод: HTTP ${response.status}`);
     }
-    return response.ok;
+    const json = (await response.json()) as {
+      success?: boolean;
+      ids?: string[];
+      serverTime?: string;
+      affectedPageIds?: string[];
+    };
+    return {
+      ok: true,
+      serverTime: json?.serverTime,
+      affectedPageIds: json?.affectedPageIds,
+      ids: json?.ids ?? ids,
+    };
   }
 }
 

@@ -18,7 +18,7 @@ vi.mock("../../models/Node", () => {
   });
   MockNode.find = vi.fn();
   MockNode.findById = vi.fn();
-  MockNode.findOne = vi.fn();
+  MockNode.findOne = vi.fn().mockImplementation(() => createChainableQuery(null));
   MockNode.distinct = vi.fn().mockResolvedValue([]);
   MockNode.findOneAndUpdate = vi.fn();
   MockNode.updateOne = vi.fn().mockResolvedValue({ acknowledged: true, modifiedCount: 1 });
@@ -38,6 +38,19 @@ vi.mock("../../models/User", () => ({
   },
 }));
 
+vi.mock("../../models/DeskChange", () => {
+  const MockDeskChange: any = vi.fn().mockImplementation(function (this: any, data: any) {
+    Object.assign(this, data);
+    this.save = vi.fn().mockResolvedValue(this);
+  });
+  MockDeskChange.find = vi.fn().mockImplementation(() => createChainableQuery([]));
+  MockDeskChange.insertMany = vi.fn().mockResolvedValue([]);
+  MockDeskChange.create = vi.fn().mockResolvedValue({});
+  return {
+    DeskChange: MockDeskChange,
+  };
+});
+
 vi.mock("../../services/nodeAccess.service", async (importOriginal) => {
   const actual: any = await importOriginal();
   const mockGetPages = vi.fn().mockResolvedValue(new Set());
@@ -52,13 +65,15 @@ vi.mock("../../services/nodeAccess.service", async (importOriginal) => {
 });
 
 import { Node } from "../../models/Node";
-import { getUserOwnedPageIds, getUserPageIds } from "../../services/nodeAccess.service";
+import { DeskChange } from "../../models/DeskChange";
+import { getUserOwnedPageIds, getUserPageIds, canUserAccessPage } from "../../services/nodeAccess.service";
 import {
   getNodesByParentNodeId,
   saveNodesController,
   deleteNodeController,
   quickAddNodeController,
   userEventsController,
+  getDeskManifestController,
 } from "../node.controller";
 
 describe("node.controller: SSE-рассылка на родительские дески при мутациях", () => {
@@ -66,6 +81,7 @@ describe("node.controller: SSE-рассылка на родительские д
 
   beforeEach(() => {
     vi.clearAllMocks();
+    (DeskChange.find as any).mockImplementation(() => createChainableQuery([]));
     broadcastSpy = vi.spyOn(sseService, "broadcastToDesk").mockImplementation(() => {});
   });
 
@@ -115,6 +131,10 @@ describe("node.controller: SSE-рассылка на родительские д
     await saveNodesController(req, res);
 
     expect(res.json).toHaveBeenCalled();
+    const saveJson = res.json.mock.calls[0][0];
+    expect(saveJson.affectedPageIds).toBeDefined();
+    expect(saveJson.movedOutIdsByDesk).toBeDefined();
+    expect(saveJson.serverTime).toBeDefined();
     const broadcastChannels = broadcastSpy.mock.calls.map((c: any[]) => c[0]);
     // Должен оповестить и дочерний деск childPageId, и родительский деск parentDeskId
     expect(broadcastChannels).toContain(childPageId);
@@ -170,6 +190,9 @@ describe("node.controller: SSE-рассылка на родительские д
     await deleteNodeController(req, res);
 
     expect(res.json).toHaveBeenCalled();
+    const delJson = res.json.mock.calls[0][0];
+    expect(delJson.affectedPageIds).toBeDefined();
+    expect(delJson.serverTime).toBeDefined();
     const broadcastChannels = broadcastSpy.mock.calls.map((c: any[]) => c[0]);
     expect(broadcastChannels).toContain(childPageId);
     expect(broadcastChannels).toContain(parentDeskId);
@@ -250,6 +273,9 @@ describe("node.controller: SSE-рассылка на родительские д
     await deleteNodeController(req, res);
 
     expect(res.json).toHaveBeenCalled();
+    const delJson = res.json.mock.calls[0][0];
+    expect(delJson.affectedPageIds).toBeDefined();
+    expect(delJson.serverTime).toBeDefined();
     const broadcastChannels = broadcastSpy.mock.calls.map((c: any[]) => c[0]);
     expect(broadcastChannels).toContain(`root:${userId}`);
   });
@@ -426,5 +452,244 @@ describe("node.controller: SSE-рассылка на родительские д
       type: "nodes_updated",
       deskId,
     });
+  });
+
+  it("перенос pI: A -> B пишет tombstone DeskChange (move_out), а GET /nodes/deskA?since= возвращает removedIds", async () => {
+    const deskA = new mongoose.Types.ObjectId().toString();
+    const deskB = new mongoose.Types.ObjectId().toString();
+    const nodeId = new mongoose.Types.ObjectId().toString();
+    const userId = new mongoose.Types.ObjectId().toString();
+
+    vi.mocked(getUserOwnedPageIds).mockResolvedValue(new Set([deskA, deskB]));
+    vi.mocked(getUserPageIds).mockResolvedValue(new Set([deskA, deskB]));
+
+    // Исходно нода была на deskA
+    (Node.find as any).mockImplementation((filter: any) => {
+      if (filter._id && filter._id.$in) {
+        return createChainableQuery([
+          {
+            _id: new mongoose.Types.ObjectId(nodeId),
+            pI: new mongoose.Types.ObjectId(deskA),
+            UI: new mongoose.Types.ObjectId(userId),
+            v: 1,
+            T: 1,
+          },
+        ]);
+      }
+      return createChainableQuery([]);
+    });
+
+    const saveReq: any = {
+      body: {
+        nodes: [{ _id: nodeId, pI: deskB, t: "Перемещенная нода" }],
+      },
+      user: { id: userId },
+      headers: {},
+    };
+    const saveRes: any = { json: vi.fn(), status: vi.fn().mockReturnThis() };
+    await saveNodesController(saveReq, saveRes);
+
+    // Проверяем, что зафиксирован tombstone move_out в DeskChange
+    expect(DeskChange.insertMany).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({
+          deskId: deskA,
+          nodeId: new mongoose.Types.ObjectId(nodeId),
+          op: "move_out",
+        }),
+      ]),
+      expect.anything(),
+    );
+
+    // Теперь запрашиваем дельту по deskA
+    (DeskChange.find as any).mockImplementation(() =>
+      createChainableQuery([{ nodeId: new mongoose.Types.ObjectId(nodeId) }]),
+    );
+
+    const getReq: any = {
+      params: { nodeId: deskA },
+      query: { since: new Date(Date.now() - 5000).toISOString() },
+      user: { id: userId },
+    };
+    const getRes: any = { json: vi.fn(), status: vi.fn().mockReturnThis() };
+    await getNodesByParentNodeId(getReq, getRes);
+
+    expect(getRes.json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        removedIds: [nodeId],
+      }),
+    );
+  });
+
+  it("удаление оригинала мастер-ноды обновляет lU у всех зависимых клонов", async () => {
+    const masterId = new mongoose.Types.ObjectId().toString();
+    const userId = new mongoose.Types.ObjectId().toString();
+
+    vi.mocked(getUserOwnedPageIds).mockResolvedValue(new Set(["root"]));
+    (Node.find as any).mockImplementation(() =>
+      createChainableQuery([{ _id: new mongoose.Types.ObjectId(masterId), pI: null, UI: new mongoose.Types.ObjectId(userId) }]),
+    );
+
+    const req: any = {
+      body: { ids: [masterId] },
+      user: { id: userId },
+      headers: {},
+    };
+    const res: any = { json: vi.fn(), status: vi.fn().mockReturnThis() };
+
+    await deleteNodeController(req, res);
+
+    expect(Node.updateMany).toHaveBeenCalledWith(
+      { c: { $in: [new mongoose.Types.ObjectId(masterId)] } },
+      expect.objectContaining({ $set: expect.objectContaining({ lU: expect.any(Date) }) }),
+    );
+  });
+
+  it("роут GET /nodes/:nodeId/manifest возвращает карту версий и проверяет права доступа", async () => {
+    const pageId = new mongoose.Types.ObjectId().toString();
+    const userId = new mongoose.Types.ObjectId().toString();
+    const node1Id = new mongoose.Types.ObjectId().toString();
+    const node2Id = new mongoose.Types.ObjectId().toString();
+
+    // 1. Проверка отказа в доступе (403)
+    vi.mocked(canUserAccessPage).mockResolvedValueOnce(false);
+    const deniedReq: any = {
+      params: { nodeId: pageId },
+      user: { id: userId },
+    };
+    const deniedRes: any = { json: vi.fn(), status: vi.fn().mockReturnThis() };
+    await getDeskManifestController(deniedReq, deniedRes);
+    expect(deniedRes.status).toHaveBeenCalledWith(403);
+
+    // 2. Успешный возврат манифеста
+    vi.mocked(canUserAccessPage).mockResolvedValueOnce(true);
+    (Node.find as any).mockImplementation(() =>
+      createChainableQuery([
+        { _id: new mongoose.Types.ObjectId(node1Id), v: 2 },
+        { _id: new mongoose.Types.ObjectId(node2Id), v: 5 },
+      ]),
+    );
+
+    const allowReq: any = {
+      params: { nodeId: pageId },
+      user: { id: userId },
+    };
+    const allowRes: any = { json: vi.fn(), status: vi.fn().mockReturnThis() };
+    await getDeskManifestController(allowReq, allowRes);
+
+    expect(allowRes.json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        versions: {
+          [node1Id]: 2,
+          [node2Id]: 5,
+        },
+        serverTime: expect.any(String),
+      }),
+    );
+  });
+
+  it("идемпотентность по X-Mutation-Id: повторный запрос возвращает кэш без повторного bulkWrite", async () => {
+    const nodeId = new mongoose.Types.ObjectId().toString();
+    const userId = new mongoose.Types.ObjectId().toString();
+    const mutationId = "mutation-uuid-12345";
+
+    (Node.find as any).mockImplementation(() => createChainableQuery([]));
+
+    const req: any = {
+      body: {
+        nodes: [{ _id: nodeId, pI: "root", t: "Идемпотентная нода" }],
+      },
+      user: { id: userId },
+      header: (name: string) => (name.toLowerCase() === "x-mutation-id" ? mutationId : undefined),
+      headers: { "x-mutation-id": mutationId },
+    };
+    const res1: any = { json: vi.fn(), status: vi.fn().mockReturnThis() };
+
+    // Первый вызов
+    await saveNodesController(req, res1);
+    expect(Node.bulkWrite).toHaveBeenCalledTimes(1);
+
+    // Повторный вызов с тем же X-Mutation-Id
+    const res2: any = { json: vi.fn(), status: vi.fn().mockReturnThis() };
+    await saveNodesController(req, res2);
+
+    // Повторного bulkWrite не произошло, возвращен идентичный результат
+    expect(Node.bulkWrite).toHaveBeenCalledTimes(1);
+    expect(res2.json).toHaveBeenCalledWith(res1.json.mock.calls[0][0]);
+  });
+
+  it("оптимизация пустых дельт: при неизменном pageNode.lU возвращает pageNode: null", async () => {
+    const pageId = new mongoose.Types.ObjectId().toString();
+    const userId = new mongoose.Types.ObjectId().toString();
+    const oldDate = new Date("2026-01-01T00:00:00.000Z");
+
+    (Node.find as any).mockImplementation(() => createChainableQuery([]));
+    (Node.findOne as any).mockImplementation(() =>
+      createChainableQuery({ _id: new mongoose.Types.ObjectId(pageId), lU: oldDate, T: 4 }),
+    );
+
+    const req: any = {
+      params: { nodeId: pageId },
+      query: { since: "2026-01-02T00:00:00.000Z" },
+      user: { id: userId },
+    };
+    const res: any = { json: vi.fn(), status: vi.fn().mockReturnThis() };
+
+    await getNodesByParentNodeId(req, res);
+
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        nodes: [],
+        pageNode: null,
+        unchanged: true,
+      }),
+    );
+  });
+
+  it("малый батч (<= 10 нод) включает inlineNodes без UI в SSE", async () => {
+    const deskId = new mongoose.Types.ObjectId().toString();
+    const nodeId = new mongoose.Types.ObjectId().toString();
+    const userId = new mongoose.Types.ObjectId().toString();
+
+    vi.mocked(getUserOwnedPageIds).mockResolvedValue(new Set([deskId]));
+    vi.mocked(getUserPageIds).mockResolvedValue(new Set([deskId]));
+    (Node.find as any).mockImplementation(() => createChainableQuery([]));
+
+    const req: any = {
+      body: {
+        nodes: [
+          {
+            _id: nodeId,
+            pI: deskId,
+            t: "Маленький батч",
+            T: 1,
+            UI: userId,
+          },
+        ],
+      },
+      user: { id: userId },
+      header: () => undefined,
+      headers: {},
+    };
+    const res: any = { json: vi.fn(), status: vi.fn().mockReturnThis() };
+
+    await saveNodesController(req, res);
+
+    expect(broadcastSpy).toHaveBeenCalledWith(
+      deskId,
+      expect.objectContaining({
+        type: "nodes_updated",
+        inlineNodes: expect.arrayContaining([
+          expect.objectContaining({
+            _id: nodeId,
+            t: "Маленький батч",
+          }),
+        ]),
+      }),
+      undefined,
+    );
+    // Проверяем безопасность: UI вырезан из inlineNodes
+    const callArgs = broadcastSpy.mock.calls.find((c: any[]) => c[0] === deskId);
+    expect(callArgs[1].inlineNodes[0].UI).toBeUndefined();
   });
 });

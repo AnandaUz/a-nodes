@@ -10,6 +10,7 @@ import {
   deleteNodeById,
   deleteNodesByIds,
   findQuickTargets,
+  getDeskManifest,
   getNodesAndPageByNodeId,
   isValidObjectId,
   resolveParentDeskIds,
@@ -34,11 +35,17 @@ export async function broadcastAffectedDesks({
   serverTime = new Date(),
   extraPayload,
   removedOutIdsByDesk,
-}: BroadcastAffectedDesksOptions): Promise<void> {
+}: BroadcastAffectedDesksOptions): Promise<string[]> {
   const affectedDesks = new Set<string>(deskIds);
 
   const validObjIds = nodeIds
-    .map((id) => (typeof id === "string" ? (isValidObjectId(id) ? new mongoose.Types.ObjectId(id) : null) : id))
+    .map((id) =>
+      typeof id === "string"
+        ? isValidObjectId(id)
+          ? new mongoose.Types.ObjectId(id)
+          : null
+        : id,
+    )
     .filter((id): id is mongoose.Types.ObjectId => Boolean(id));
 
   if (validObjIds.length > 0) {
@@ -59,7 +66,8 @@ export async function broadcastAffectedDesks({
     affectedDesks.add(pd);
   }
 
-  const serverTimeIso = typeof serverTime === "string" ? serverTime : serverTime.toISOString();
+  const serverTimeIso =
+    typeof serverTime === "string" ? serverTime : serverTime.toISOString();
 
   const targetUserIds = new Set<string>();
   if (userId) {
@@ -76,17 +84,44 @@ export async function broadcastAffectedDesks({
       deskId,
       senderId,
       serverTime: serverTimeIso,
-      ...(removedForThisDesk && removedForThisDesk.length > 0 ? { removedIds: removedForThisDesk } : {}),
+      ...(removedForThisDesk && removedForThisDesk.length > 0
+        ? { removedIds: removedForThisDesk }
+        : {}),
       ...extraPayload,
     };
 
     sseService.broadcastToDesk(channelId, payload, senderId);
 
     for (const uid of targetUserIds) {
-      sseService.broadcastToDesk(`user:${uid}`, payload, senderId);
+      sseService.broadcastToDesk(`user:${uid}`, payload, undefined);
     }
   }
+  return Array.from(affectedDesks);
 }
+
+export const getDeskManifestController = async (req: Request, res: Response) => {
+  try {
+    const nodeId = req.params["nodeId"] as string;
+    const userId = (req as AuthRequest).user?.id;
+
+    if (!nodeId) {
+      return res.status(400).json({ message: "Не указан nodeId" });
+    }
+
+    if (nodeId !== "root") {
+      const hasAccess = await canUserAccessPage(nodeId, userId, "read");
+      if (!hasAccess) {
+        return res.status(403).json({ error: "Access denied" });
+      }
+    }
+
+    const manifest = await getDeskManifest(nodeId, userId);
+    return res.json(manifest);
+  } catch (err: unknown) {
+    console.error("[getDeskManifest Error]:", err);
+    return res.status(500).json({ message: "Ошибка получения манифеста" });
+  }
+};
 
 export const getNodesByParentNodeId = async (req: Request, res: Response) => {
   try {
@@ -101,12 +136,8 @@ export const getNodesByParentNodeId = async (req: Request, res: Response) => {
     }
     const userId = (req as AuthRequest).user?.id;
 
-    const { nodes, pageNode, serverTime, breadcrumbs } = await getNodesAndPageByNodeId(
-      nodeId,
-      userId,
-      since,
-    );
-    res.json({ nodes, pageNode, serverTime, breadcrumbs });
+    const result = await getNodesAndPageByNodeId(nodeId, userId, since);
+    res.json(result);
   } catch (err: unknown) {
     const status = (err as { status?: number })?.status || 500;
     if (status >= 500) {
@@ -137,7 +168,11 @@ export const userEventsController = async (req: Request, res: Response) => {
     return res.status(401).json({ message: "Требуется авторизация" });
   }
 
-  if (res.writableEnded || Boolean((res as unknown as { destroyed?: boolean }).destroyed)) return;
+  if (
+    res.writableEnded ||
+    Boolean((res as unknown as { destroyed?: boolean }).destroyed)
+  )
+    return;
 
   let closed = false;
   let cleanup = () => {};
@@ -205,7 +240,11 @@ export const deskEventsController = async (req: Request, res: Response) => {
     undefined;
   const userId = (req as AuthRequest).user?.id;
 
-  if (res.writableEnded || Boolean((res as unknown as { destroyed?: boolean }).destroyed)) return;
+  if (
+    res.writableEnded ||
+    Boolean((res as unknown as { destroyed?: boolean }).destroyed)
+  )
+    return;
 
   let closed = false;
   let cleanup = () => {};
@@ -224,7 +263,9 @@ export const deskEventsController = async (req: Request, res: Response) => {
     if (closed || res.writableEnded) return;
 
     if (!hasAccess) {
-      return res.status(403).json({ message: "Доступ к событиям страницы запрещён" });
+      return res
+        .status(403)
+        .json({ message: "Доступ к событиям страницы запрещён" });
     }
 
     const channelId = nodeId === "root" && userId ? `root:${userId}` : nodeId;
@@ -272,8 +313,31 @@ export const deskEventsController = async (req: Request, res: Response) => {
   }
 };
 
+const mutationCache = new Map<string, { response: any; timestamp: number }>();
+const MUTATION_CACHE_TTL_MS = 5 * 60 * 1000;
+
+function cleanupMutationCache() {
+  const now = Date.now();
+  for (const [key, entry] of mutationCache.entries()) {
+    if (now - entry.timestamp > MUTATION_CACHE_TTL_MS) {
+      mutationCache.delete(key);
+    }
+  }
+}
+
 export const saveNodesController = async (req: Request, res: Response) => {
   try {
+    const mutationId =
+      typeof req.header === "function"
+        ? req.header("X-Mutation-Id")
+        : (req.headers?.["x-mutation-id"] as string | undefined);
+    if (mutationId) {
+      const cached = mutationCache.get(mutationId);
+      if (cached && Date.now() - cached.timestamp < MUTATION_CACHE_TTL_MS) {
+        return res.json(cached.response);
+      }
+    }
+
     const { nodes } = req.body;
     const userId = (req as AuthRequest).user?.id;
     const senderId = (req.headers["x-client-id"] as string) || undefined;
@@ -292,44 +356,103 @@ export const saveNodesController = async (req: Request, res: Response) => {
 
     for (const n of nodes) {
       const pid = n.pI ?? n.pageId;
-      if (pid === "root" || pid === null || pid === "" || (pid === undefined && !n._id)) {
+      if (
+        pid === "root" ||
+        pid === null ||
+        pid === "" ||
+        (pid === undefined && !n._id)
+      ) {
         affectedDesks.add("root");
         break;
       }
     }
 
-    const movedOutMap =
-      !Array.isArray(saveResult) ? saveResult.movedOutIdsByDesk : undefined;
+    const movedOutMap = !Array.isArray(saveResult)
+      ? saveResult.movedOutIdsByDesk
+      : undefined;
 
-    const savedIds = (Array.isArray(saveResult) ? saveResult : saveResult.ids).filter(
-      (id): id is string => typeof id === "string",
-    );
+    const savedIds = (
+      Array.isArray(saveResult) ? saveResult : saveResult.ids
+    ).filter((id): id is string => typeof id === "string");
 
-    await broadcastAffectedDesks({
+    let inlineNodes: any[] | undefined = undefined;
+    if (nodes.length > 0 && nodes.length <= 10) {
+      const eligible = nodes.every(
+        (n: any) => n.T !== 4 && !n.c && !n.isPage && (n.pI === undefined || n.pI === nodes[0].pI),
+      );
+      if (eligible) {
+        inlineNodes = nodes.map((n: any, idx: number) => {
+          const { UI: _ui, __v: _v, ...rest } = n;
+          const assignedId =
+            (Array.isArray(saveResult) ? saveResult[idx] : saveResult.ids?.[idx]) || n._id;
+          const assignedV =
+            (!Array.isArray(saveResult) && saveResult.versions?.[assignedId]) || n.v || 1;
+          return {
+            ...rest,
+            _id: assignedId,
+            v: assignedV,
+            lU: serverTime,
+          };
+        });
+        const jsonStr = JSON.stringify(inlineNodes);
+        if (jsonStr.length > 16 * 1024) {
+          inlineNodes = undefined;
+        }
+      }
+    }
+
+    const affected = await broadcastAffectedDesks({
       deskIds: affectedDesks,
       nodeIds: savedIds,
       userId,
       senderId,
       serverTime,
       removedOutIdsByDesk: movedOutMap,
+      extraPayload: inlineNodes ? { inlineNodes } : undefined,
     });
+
+    const finalAffectedDesks = Array.from(
+      new Set([...(affected || []), ...affectedDesks]),
+    );
+    const movedOutObj: Record<string, string[]> = {};
+    if (movedOutMap) {
+      for (const [k, v] of movedOutMap.entries()) {
+        movedOutObj[k] = v;
+      }
+    }
 
     const rejectedDeletedIds =
       (!Array.isArray(saveResult) && saveResult.rejectedDeletedIds) || [];
-    const versions =
-      (!Array.isArray(saveResult) && saveResult.versions) || {};
-    res.json({
+    const versions = (!Array.isArray(saveResult) && saveResult.versions) || {};
+    const mergedNodes =
+      (!Array.isArray(saveResult) && (saveResult as any).mergedNodes) ||
+      undefined;
+    const reassignedLIDs =
+      (!Array.isArray(saveResult) && (saveResult as any).reassignedLIDs) ||
+      undefined;
+    const responsePayload = {
       ids,
       versions,
       serverTime,
       updatedAt: serverTime,
       rejectedDeletedIds,
-    });
+      affectedPageIds: finalAffectedDesks,
+      movedOutIdsByDesk: movedOutObj,
+      ...(mergedNodes && mergedNodes.length > 0 ? { mergedNodes } : {}),
+      ...(reassignedLIDs && Object.keys(reassignedLIDs).length > 0
+        ? { reassignedLIDs }
+        : {}),
+    };
+
+    if (mutationId) {
+      if (mutationCache.size > 1000) cleanupMutationCache();
+      mutationCache.set(mutationId, { response: responsePayload, timestamp: Date.now() });
+    }
+
+    res.json(responsePayload);
   } catch (err: unknown) {
     console.error("[saveNodes Error]:", err);
-    res
-      .status(500)
-      .json({ message: "Ошибка сохранения нод" });
+    res.status(500).json({ message: "Ошибка сохранения нод" });
   }
 };
 
@@ -337,7 +460,9 @@ export const deleteNodeController = async (req: Request, res: Response) => {
   try {
     const userId = (req as AuthRequest).user?.id;
     const senderId = (req.headers["x-client-id"] as string) || undefined;
-    const bodyIds = Array.isArray(req.body?.ids) ? (req.body.ids as string[]) : null;
+    const bodyIds = Array.isArray(req.body?.ids)
+      ? (req.body.ids as string[])
+      : null;
 
     if (bodyIds) {
       const validIds = bodyIds.filter(
@@ -347,7 +472,7 @@ export const deleteNodeController = async (req: Request, res: Response) => {
         return res.status(400).json({ message: "Невалидный список ids" });
       }
       const deleteResult = await deleteNodesByIds(validIds, userId);
-      await broadcastAffectedDesks({
+      const affected = await broadcastAffectedDesks({
         deskIds: deleteResult.affectedPageIds || [],
         nodeIds: deleteResult.allowedIds || [],
         userId,
@@ -355,7 +480,18 @@ export const deleteNodeController = async (req: Request, res: Response) => {
         serverTime: deleteResult.serverTime,
         extraPayload: { deletedIds: deleteResult.allowedIds },
       });
-      return res.json({ success: true, ids: deleteResult.allowedIds || [] });
+      const st =
+        typeof deleteResult.serverTime === "string"
+          ? deleteResult.serverTime
+          : (deleteResult.serverTime as Date)?.toISOString?.() ||
+            new Date().toISOString();
+      return res.json({
+        success: true,
+        ids: deleteResult.allowedIds || [],
+        serverTime: st,
+        affectedPageIds:
+          affected || Array.from(deleteResult.affectedPageIds || []),
+      });
     }
 
     const id = req.params["id"] as string;
@@ -364,12 +500,15 @@ export const deleteNodeController = async (req: Request, res: Response) => {
     }
     const deletedNode = await deleteNodeById(id, userId);
     if (!deletedNode) {
-      return res.status(404).json({ error: "Нода не найдена или нет прав для удаления" });
+      return res
+        .status(404)
+        .json({ error: "Нода не найдена или нет прав для удаления" });
     }
 
     const deskId = deletedNode.pI ? String(deletedNode.pI) : "root";
-    const serverTime = (deletedNode as { lU?: Date | string | null })?.lU || new Date();
-    await broadcastAffectedDesks({
+    const serverTime =
+      (deletedNode as { lU?: Date | string | null })?.lU || new Date();
+    const affected = await broadcastAffectedDesks({
       deskIds: [deskId],
       nodeIds: [id],
       userId,
@@ -377,12 +516,19 @@ export const deleteNodeController = async (req: Request, res: Response) => {
       serverTime,
       extraPayload: { deletedIds: [id] },
     });
-    res.json({ success: true, id });
+    const st =
+      typeof serverTime === "string"
+        ? serverTime
+        : (serverTime as Date)?.toISOString?.() || new Date().toISOString();
+    res.json({
+      success: true,
+      id,
+      serverTime: st,
+      affectedPageIds: affected || [deskId],
+    });
   } catch (err: unknown) {
     console.error("[deleteNode Error]:", err);
-    res
-      .status(500)
-      .json({ message: "Ошибка удаления ноды" });
+    res.status(500).json({ message: "Ошибка удаления ноды" });
   }
 };
 
@@ -430,9 +576,7 @@ export const getQuickTargetsController = async (
     res.json({ success: true, targets });
   } catch (err: unknown) {
     console.error("[getQuickTargets Error]:", err);
-    res
-      .status(500)
-      .json({ message: "Ошибка получения списка целей" });
+    res.status(500).json({ message: "Ошибка получения списка целей" });
   }
 };
 
@@ -450,15 +594,21 @@ export const quickAddNodeController = async (req: Request, res: Response) => {
     let customIndex: number | undefined;
     let customUserId: string | undefined =
       (req as AuthRequest).user?.id ||
-      (typeof req.headers["x-user-id"] === "string" ? req.headers["x-user-id"] : undefined);
+      (typeof req.headers["x-user-id"] === "string"
+        ? req.headers["x-user-id"]
+        : undefined);
     let customS: number | undefined;
 
     if (typeof req.body === "string") {
       rawText = req.body.trim();
     } else if (req.body && typeof req.body === "object") {
-      rawText = (req.body.text || req.body.t || req.body.title || "").toString().trim();
+      rawText = (req.body.text || req.body.t || req.body.title || "")
+        .toString()
+        .trim();
       customParentTitle =
-        typeof req.body.parentTitle === "string" ? req.body.parentTitle.trim() : undefined;
+        typeof req.body.parentTitle === "string"
+          ? req.body.parentTitle.trim()
+          : undefined;
       customPageId =
         typeof req.body.pI === "string"
           ? req.body.pI
@@ -519,15 +669,19 @@ export const quickAddNodeController = async (req: Request, res: Response) => {
       node,
     });
   } catch (err: unknown) {
-    const status = typeof (err as { status?: number })?.status === "number" ? (err as { status: number }).status : 500;
+    const status =
+      typeof (err as { status?: number })?.status === "number"
+        ? (err as { status: number }).status
+        : 500;
     if (status >= 500) {
       console.error("[quickAddNode Error]:", err);
     }
     const message =
       status < 500
-        ? (err instanceof Error ? err.message : "Ошибка быстрого добавления ноды")
+        ? err instanceof Error
+          ? err.message
+          : "Ошибка быстрого добавления ноды"
         : "Ошибка быстрого добавления ноды";
     res.status(status).json({ message });
   }
 };
-

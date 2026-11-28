@@ -107,7 +107,7 @@ function checkTypeScriptRules(): void {
 
   const packedAssignRegex = /\b[A-Za-z_$][\w$]*\.(s|L|A|D|P)\s*=(?!=)\s*([^;]+)/;
   const allowedPackedRhsRegex =
-    /^(null|undefined|patchLIDInS\(|patchFlagInS\(|packL\(|packP\()/;
+    /^(null|undefined|patchLIDInS\(|patchFlagInS\(|mergePackedS\(|packL\(|packP\(|patchMainNodeLIDInA\()/;
   const enumRegex = /^\s*(export\s+)?(const\s+)?enum\s+\w+/;
 
   for (const file of tsFiles) {

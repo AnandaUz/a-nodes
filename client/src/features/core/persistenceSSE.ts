@@ -6,6 +6,11 @@ export interface PersistenceSSECallbacks {
   deskId: string;
   isActive: () => boolean;
   onNodesUpdated: (serverTime?: string, removedIds?: string[]) => void;
+  onInlineNodesUpdated?: (
+    inlineNodes: import("@shared/types/INodeDB").INodeDB[],
+    serverTime?: string,
+    removedIds?: string[],
+  ) => void;
   onReconnect?: () => void;
 }
 
@@ -139,6 +144,9 @@ export class PersistenceSSEClient {
       return;
     }
     if (!this.callbacks.isActive()) return;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+      return;
+    }
 
     this.close();
     this.isConnectingOrHolding = true;
@@ -152,12 +160,25 @@ export class PersistenceSSEClient {
       this.lockAbortController = new AbortController();
       const signal = this.lockAbortController.signal;
       const lockName = this.getLockName();
+      const requestStartTime = Date.now();
 
       void navigator.locks
         .request(lockName, { signal }, async () => {
           if (signal.aborted || !this.callbacks.isActive()) return;
+          const waitDuration = Date.now() - requestStartTime;
+          const isHandover = waitDuration > 1000 || this.hasConnectedOnce;
           this.isLeader = true;
           await this.openDirectConnection();
+
+          if (isHandover) {
+            this.callbacks.onReconnect?.();
+            const currentUserId = getUser()?.id;
+            tabSyncChannel.postMessage({
+              type: "sse_reconnected",
+              senderId: api.clientId,
+              ...(currentUserId ? { userId: currentUserId } : {}),
+            });
+          }
 
           await new Promise<void>((resolve) => {
             this.releaseLockResolve = resolve;
@@ -231,19 +252,28 @@ export class PersistenceSSEClient {
       try {
         const data = JSON.parse(event.data);
         if (data?.type === "nodes_updated") {
-          if (data.senderId && data.senderId === api.clientId) return;
           const removed = [
             ...(Array.isArray(data.deletedIds) ? data.deletedIds : []),
             ...(Array.isArray(data.removedIds) ? data.removedIds : []),
           ];
           const serverTime = typeof data.serverTime === "string" ? data.serverTime : undefined;
           const deskId = typeof data.deskId === "string" ? data.deskId : undefined;
+          const inlineNodes = Array.isArray(data.inlineNodes) ? data.inlineNodes : undefined;
 
-          if (!deskId || deskId === this.callbacks.deskId) {
-            this.callbacks.onNodesUpdated(
-              serverTime,
-              removed.length > 0 ? (removed as string[]) : undefined,
-            );
+          const isOwnEcho = data.senderId && data.senderId === api.clientId;
+          if (!isOwnEcho && (!deskId || deskId === this.callbacks.deskId)) {
+            if (inlineNodes && this.callbacks.onInlineNodesUpdated) {
+              this.callbacks.onInlineNodesUpdated(
+                inlineNodes,
+                serverTime,
+                removed.length > 0 ? (removed as string[]) : undefined,
+              );
+            } else {
+              this.callbacks.onNodesUpdated(
+                serverTime,
+                removed.length > 0 ? (removed as string[]) : undefined,
+              );
+            }
           }
           if (deskId) {
             tabSyncChannel.postMessage({
@@ -252,6 +282,7 @@ export class PersistenceSSEClient {
               senderId: typeof data.senderId === "string" ? data.senderId : api.clientId,
               ...(serverTime ? { serverTime } : {}),
               ...(removed.length > 0 ? { removedIds: removed as string[] } : {}),
+              ...(inlineNodes && inlineNodes.length > 0 ? { inlineNodes } : {}),
             });
           }
         }

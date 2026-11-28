@@ -44,6 +44,7 @@ export interface ILNode {
   exData?: IExData | undefined;
   clones?: IClones | undefined;
   repeatMode: IRepeatMode;
+  pendingRestore?: boolean | undefined;
   isLockedInOutFrame?: boolean | undefined;
   outFrameLID?: number | undefined;
   outFrameTitle?: string | undefined;

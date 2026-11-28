@@ -33,6 +33,7 @@ import api from "@/features/core/api";
 import { core } from "../core";
 import { Store } from "../store";
 import { ServerPersistence } from "../serverPersistence";
+import { PersistenceSSEClient } from "../persistenceSSE";
 import { NodeManager } from "@/features/nodes/NodeManager";
 import { LNode_TextEdit } from "@/features/nodes/LNode/LNode_TextEdit";
 import { tabSyncChannel } from "@/services/storage/tabSyncChannel";
@@ -67,6 +68,9 @@ describe("multiBrowserSync: Комплексные сценарии синхро
 
   beforeEach(() => {
     vi.clearAllMocks();
+    if (typeof localStorage !== "undefined") {
+      localStorage.clear();
+    }
     FakeEventSource.instances = [];
     (globalThis as any).EventSource = FakeEventSource;
 
@@ -331,5 +335,328 @@ describe("multiBrowserSync: Комплексные сценарии синхро
     });
 
     expect(loadSpy).toHaveBeenCalled();
+  });
+
+  it("сценарий 11: клиент B после конфликтного сохранения применяет mergedNodes и при втором сохранении НЕ затирает правки клиента A", async () => {
+    const node = new LNode_TextEdit();
+    node._id = "node-conflict-1";
+    node.title = "Локальный текст B";
+    node.v = 2;
+    node.baseV = 2;
+    core.nodeManager?.registerNode(node);
+
+    // Сервер возвращает mergedNodes при первом сохранении (где сервер имел текст "Текст A" и v = 3)
+    const mergedNodeData = {
+      _id: "node-conflict-1",
+      t: "Текст A",
+      x: 100,
+      y: 100,
+      v: 4,
+    };
+
+    vi.spyOn(api, "saveNodes").mockResolvedValueOnce({
+      ids: ["node-conflict-1"],
+      versions: { "node-conflict-1": 4 },
+      serverTime: "2026-11-26T16:00:00.000Z",
+      mergedNodes: [mergedNodeData],
+    });
+
+    // Добавляем ноду в очередь на сохранение
+    (sp as any).queue.dirtyNodes.add(node);
+    await (sp as any).saver.saveDirtyNodes();
+
+    // Проверяем, что клиент применил смерженные данные и обновил lastSyncedSnapshot
+    expect(node.lastSyncedSnapshot).toBeDefined();
+    expect(node.lastSyncedSnapshot?.v).toBe(4);
+    expect(node.title).toBe("Текст A");
+
+    // Второе сохранение: клиент меняет только координаты
+    node.x = 250;
+    (sp as any).queue.dirtyNodes.add(node);
+
+    let secondSavePayload: any = null;
+    vi.spyOn(api, "saveNodes").mockImplementationOnce(async (payload: any) => {
+      secondSavePayload = payload;
+      return {
+        ids: ["node-conflict-1"],
+        versions: { "node-conflict-1": 5 },
+        serverTime: "2026-11-26T16:01:00.000Z",
+      };
+    });
+
+    await (sp as any).saver.saveDirtyNodes();
+
+    // Проверяем, что во втором сохранении baseV = 4 и текст остался "Текст A" (не затер старым)
+    expect(secondSavePayload).toBeDefined();
+    const secondNodeItem = secondSavePayload.find((n: any) => n._id === "node-conflict-1");
+    expect(secondNodeItem.baseV).toBe(4);
+    expect(secondNodeItem.t).toBe("Текст A");
+  });
+
+  it("сценарий 12: клиент применяет reassignedLIDs из ответа saveNodes и обновляет nodesByLID", async () => {
+    const node = new LNode_TextEdit();
+    node._id = "node-reassign-1";
+    node.v = 1;
+    node.baseV = 1;
+    node.lID = 42;
+    core.nodeManager?.registerNode(node);
+    const oldLID = node.lID;
+    expect(oldLID).toBe(42);
+    expect(manager.nodesByLID.get(oldLID)).toBe(node);
+
+    const newLID = 99;
+    const item = { node, db: { _id: "node-reassign-1", v: 1, s: oldLID } as any };
+
+    (sp as any).queue.applyBatchSaveSuccess(
+      [item],
+      {
+        ids: ["node-reassign-1"],
+        versions: { "node-reassign-1": 2 },
+        serverTime: "2026-11-26T16:05:00.000Z",
+        reassignedLIDs: { "node-reassign-1": newLID },
+      },
+      false,
+    );
+
+    expect(node.lID).toBe(newLID);
+    expect(manager.nodesByLID.get(newLID)).toBe(node);
+    expect(manager.nodesByLID.get(oldLID!)).toBeUndefined();
+    expect(node.lastSyncedSnapshot?.s).toBeDefined();
+  });
+
+  it("сценарий 13: кросс-десковые события через вкладку-лидер SSE — вкладка на деске B получает desk_mutation и обновляет граф без блокировки по senderId", async () => {
+    const node = manager.addNode(1) as LNode_TextEdit;
+    node._id = "node-clone-b";
+    node.lID = 30;
+    manager.registerNode(node);
+    expect(manager.getNodeById("node-clone-b")).toBeDefined();
+
+    const loadSpy = vi.spyOn(api, "loadNodes").mockResolvedValue({
+      nodes: [],
+      pageNode: null,
+      serverTime: "2026-11-26T17:00:00.000Z",
+    });
+
+    // Вкладка-лидер на деске A сохраняет ноду, изменяющую клон на деске B
+    // и рассылает desk_mutation для деска B c senderId отличным от api.clientId
+    tabSyncChannel.dispatchMessage({
+      type: "desk_mutation",
+      deskId: "desk-test-1",
+      senderId: "leader-tab-desk-a",
+      serverTime: "2026-11-26T17:00:00.000Z",
+      removedIds: ["node-clone-b"],
+    });
+
+    await vi.waitFor(() => {
+      expect(loadSpy).toHaveBeenCalled();
+      expect(manager.getNodeById("node-clone-b")).toBeUndefined();
+    });
+  });
+
+  it("сценарий 14: передача лидерства Web Lock (handover) — закрытие лидера передает lock фолловеру, вызывая добор дельты и sse_reconnected", async () => {
+    const postMessageSpy = vi.spyOn(tabSyncChannel, "postMessage");
+
+    let lock1Resolve: (() => void) | null = null;
+    let lock2Cb: (() => Promise<void>) | null = null;
+    let lockCall = 0;
+
+    const mockLocks = {
+      request: vi.fn().mockImplementation((_name: string, options: any, callback?: any) => {
+        const cb = typeof options === "function" ? options : callback;
+        lockCall++;
+        if (lockCall === 1) {
+          // Первый клиент (лидер) сразу получает лок
+          return new Promise<void>((resolve) => {
+            lock1Resolve = () => {
+              resolve();
+              // После освобождения лока первым клиентом запускаем ожидающего фолловера
+              if (lock2Cb) {
+                const nowSpy = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 2000);
+                void lock2Cb().finally(() => {
+                  nowSpy.mockRestore();
+                });
+              }
+            };
+            void cb();
+          });
+        } else {
+          // Второй клиент (фолловер) ждет освобождения
+          return new Promise<void>((resolve) => {
+            lock2Cb = async () => {
+              await cb();
+              resolve();
+            };
+          });
+        }
+      }),
+    };
+    vi.stubGlobal("navigator", { ...navigator, locks: mockLocks });
+
+    try {
+      const reconnect1Spy = vi.fn();
+      const client1 = new PersistenceSSEClient({
+        deskId: "desk-test-1",
+        isActive: () => true,
+        onNodesUpdated: vi.fn(),
+        onReconnect: reconnect1Spy,
+      });
+
+      const reconnect2Spy = vi.fn();
+      const client2 = new PersistenceSSEClient({
+        deskId: "desk-test-1",
+        isActive: () => true,
+        onNodesUpdated: vi.fn(),
+        onReconnect: reconnect2Spy,
+      });
+
+      // Лидер подключается и захватывает лок
+      await client1.connect();
+      expect(client1.isClosed()).toBe(false);
+
+      // Фолловер подключается и встает в очередь
+      void client2.connect();
+      expect(reconnect2Spy).not.toHaveBeenCalled();
+
+      // Закрытие лидера передает лок фолловеру (handover)
+      client1.close();
+      if (lock1Resolve) {
+        (lock1Resolve as () => void)();
+      }
+
+      await vi.waitFor(() => {
+        expect(reconnect2Spy).toHaveBeenCalled();
+        expect(postMessageSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: "sse_reconnected",
+          }),
+        );
+      });
+
+      client2.destroy();
+      client1.destroy();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("сценарий 15: бесшовные inline-дельты — событие с inlineNodes <= 10 применяет изменения без вызова api.loadNodes", async () => {
+    const node = manager.addNode(1) as LNode_TextEdit;
+    node._id = "node-inline-1";
+    node.lID = 50;
+    node.title = "До обновления";
+    node.x = 50;
+    node.y = 50;
+    manager.registerNode(node);
+
+    const loadSpy = vi.spyOn(api, "loadNodes");
+
+    const inlineNodeData = {
+      _id: "node-inline-1",
+      T: 1,
+      s: 50,
+      t: "Обновлено через inline delta",
+      x: 180,
+      y: 220,
+      v: 2,
+    };
+
+    tabSyncChannel.dispatchMessage({
+      type: "desk_mutation",
+      deskId: "desk-test-1",
+      senderId: "remote-client-peer",
+      serverTime: "2026-11-26T17:30:00.000Z",
+      inlineNodes: [inlineNodeData as any],
+    });
+
+    // HTTP-запрос loadNodes НЕ вызывается
+    expect(loadSpy).not.toHaveBeenCalled();
+
+    // Изменения применились синхронно в модель
+    expect(node.title).toBe("Обновлено через inline delta");
+    expect(node.x).toBe(180);
+    expect(node.y).toBe(220);
+  });
+
+  it("сценарий 16: очистка призраков по манифесту — сверка с loadManifest удаляет ноды, отсутствующие на сервере", async () => {
+    const activeNode = manager.addNode(1) as LNode_TextEdit;
+    activeNode._id = "node-active-1";
+    activeNode.lID = 60;
+    activeNode.v = 1;
+    manager.registerNode(activeNode);
+
+    const ghostNode = manager.addNode(1) as LNode_TextEdit;
+    ghostNode._id = "node-ghost-1";
+    ghostNode.lID = 61;
+    ghostNode.v = 1;
+    manager.registerNode(ghostNode);
+
+    expect(manager.getNodeById("node-active-1")).toBeDefined();
+    expect(manager.getNodeById("node-ghost-1")).toBeDefined();
+
+    vi.spyOn(api, "loadManifest").mockResolvedValueOnce({
+      versions: {
+        "node-active-1": 1,
+      },
+      serverTime: "2026-11-26T18:00:00.000Z",
+    });
+
+    await sp.reconcileWithManifest();
+
+    expect(manager.getNodeById("node-active-1")).toBeDefined();
+    expect(manager.getNodeById("node-ghost-1")).toBeUndefined();
+  });
+
+  it("сценарий 17: поштучный разбор 403/404 и карантин — валидные ноды сохраняются, битая изолируется, retryQuarantinedNodes возвращает в очередь", async () => {
+    const validNode = manager.addNode(1) as LNode_TextEdit;
+    validNode._id = "node-valid-1";
+    validNode.lID = 70;
+    validNode.title = "Валидная нода";
+    manager.registerNode(validNode);
+
+    const forbiddenNode = manager.addNode(1) as LNode_TextEdit;
+    forbiddenNode._id = "node-forbidden-1";
+    forbiddenNode.lID = 71;
+    forbiddenNode.title = "Чужая нода 403";
+    manager.registerNode(forbiddenNode);
+
+    (sp as any).queue.dirtyNodes.add(validNode);
+    (sp as any).queue.dirtyNodes.add(forbiddenNode);
+
+    vi.spyOn(api, "saveNodes").mockImplementation(async (payload: any) => {
+      // Первый вызов — общий батч из 2 нод, падает с 403
+      if (payload.length > 1) {
+        const err: any = new Error("Forbidden");
+        err.status = 403;
+        throw err;
+      }
+      // Поштучные повторы:
+      const single = payload[0];
+      if (single._id === "node-valid-1") {
+        return {
+          ids: ["node-valid-1"],
+          versions: { "node-valid-1": 2 },
+          serverTime: "2026-11-26T18:30:00.000Z",
+        };
+      }
+      if (single._id === "node-forbidden-1") {
+        const err: any = new Error("Forbidden 403");
+        err.status = 403;
+        throw err;
+      }
+      return { ids: [] };
+    });
+
+    await (sp as any).saver.saveDirtyNodes();
+
+    // Валидная нода сохранена (lastSyncedSnapshot обновлен)
+    expect(validNode.lastSyncedSnapshot).toBeDefined();
+
+    // Битая нода изолирована в карантин
+    expect(syncStatus.getStatus().quarantinedCount).toBe(1);
+
+    // Вызов retryQuarantinedNodes возвращает ноду из карантина в очередь
+    sp.retryQuarantinedNodes();
+    expect((sp as any).queue.restoredDirtyNodes.has("node-forbidden-1")).toBe(true);
+    vi.spyOn(api, "saveNodes").mockResolvedValue({ ids: [] } as any);
   });
 });

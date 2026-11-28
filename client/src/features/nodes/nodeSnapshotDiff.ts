@@ -61,6 +61,7 @@ export function applyPendingRemoteUpdate(
   const oldLID = node.lID;
   fromDB(data, node);
   if (options?.preserveTitle) {
+    node.lastSyncedSnapshot = { ...data, t: data.t ?? "" };
     node.title = localTitle;
   }
   if (oldLID && oldLID !== node.lID && manager.nodesByLID.get(oldLID) === node) {
@@ -69,6 +70,9 @@ export function applyPendingRemoteUpdate(
   manager.registerNode(node);
   node.vNode?.applyPosition(true);
   node.vNode?.refreshIndicators();
+  node.vNode?.render();
+  node.vNode?.renderSVG();
+  manager.spatialIndex?.update?.(node);
 }
 
 export function diffDeskSnapshot(
@@ -109,19 +113,20 @@ export function diffDeskSnapshot(
     if (!node._id) continue;
     existingMap.set(node._id, node);
 
+    const freshData = snapshotMap.get(node._id);
+    const isNodeRemoved = isDelta
+      ? removedIdsSet.has(node._id) || Boolean(freshData && freshData.inTrash)
+      : (!freshData || Boolean(freshData.inTrash));
+
     if (isNodeBeingEdited(node, dirtyNodes, dirtyNodeIds)) {
+      if (isNodeRemoved) {
+        node.pendingRemoteUpdate = freshData ?? { _id: node._id, inTrash: true };
+      }
       continue;
     }
 
-    const freshData = snapshotMap.get(node._id);
-    if (isDelta) {
-      if (removedIdsSet.has(node._id) || (freshData && freshData.inTrash)) {
-        toRemove.push(node);
-      }
-    } else {
-      if (!freshData || freshData.inTrash) {
-        toRemove.push(node);
-      }
+    if (isNodeRemoved) {
+      toRemove.push(node);
     }
   }
 

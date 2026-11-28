@@ -476,6 +476,34 @@ describe("ServerPersistence", () => {
       sp2.unmount();
     });
 
+    it("таймаут фоновой загрузки планирует backoff-повторы (5с -> 15с) и отменяет таймеры при unmount", async () => {
+      mocks.getSnapshot.mockResolvedValueOnce({
+        nodes: [{ _id: "cached1" }],
+        pageNode: null,
+      });
+      mocks.api.loadNodes.mockReturnValue(new Promise(() => {}));
+
+      const sp2 = new ServerPersistence({ apiUrl: "/api/desks", deskId: "root" });
+      core.serverPersistence = sp2;
+      await sp2.init();
+
+      // До первого таймаута (8000мс)
+      await vi.advanceTimersByTimeAsync(8100);
+      expect(sp2.bgRetryAttempts).toBe(1);
+      expect(sp2.bgRetryTimer).not.toBeNull();
+
+      // Через 5000мс срабатывает первая попытка ретрая
+      await vi.advanceTimersByTimeAsync(5100);
+      // Она снова зависает и через 8000мс планирует 2-ю попытку (15с)
+      await vi.advanceTimersByTimeAsync(8100);
+      expect(sp2.bgRetryAttempts).toBe(2);
+      expect(sp2.bgRetryTimer).not.toBeNull();
+
+      // unmount очищает таймер
+      sp2.unmount();
+      expect(sp2.bgRetryTimer).toBeNull();
+    });
+
     it("синхронизирует серверное время и обновляет node.lastUpdate после сохранения", async () => {
       const node1 = makeNode("n1");
       const sTime = "2026-11-26T12:00:00.000Z";
@@ -539,7 +567,7 @@ describe("ServerPersistence", () => {
         nodesByLID: new Map(),
         registerNode: vi.fn(),
         unregisterNode: vi.fn(),
-        spatialIndex: { remove: vi.fn(), insert: vi.fn() },
+        spatialIndex: { remove: vi.fn(), insert: vi.fn(), update: vi.fn() },
         initCloneLinks: vi.fn(),
         setPositionForAllLinkedChildNodes: vi.fn(),
       } as any;

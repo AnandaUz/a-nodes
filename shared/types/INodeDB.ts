@@ -58,6 +58,47 @@ export function patchFlagInS(
   return (value ? current | mask : current & ~mask) >>> 0;
 }
 
+export function mergePackedS(
+  serverS: number | null | undefined,
+  clientS: number | null | undefined,
+  baseS: number | null | undefined,
+): number | null {
+  const sVal = (serverS ?? 0) >>> 0;
+  const cVal = (clientS ?? 0) >>> 0;
+  const bVal = (baseS ?? 0) >>> 0;
+
+  const sLid = sVal & S_BITMASKS.LID_MASK;
+  const cLid = cVal & S_BITMASKS.LID_MASK;
+  const bLid = bVal & S_BITMASKS.LID_MASK;
+  const finalLid = cLid !== bLid && cLid > 0 ? cLid : sLid;
+
+  const flagBits = [
+    S_BITMASKS.FRAME_BIT,
+    S_BITMASKS.HIDDEN_BD_BIT,
+    S_BITMASKS.LIST_CLOSED_BIT,
+    S_BITMASKS.HIDDEN_OPEN_BIT,
+  ];
+
+  let resultFlags = 0;
+  for (const bit of flagBits) {
+    const mask = 1 << bit;
+    const cBit = (cVal & mask) !== 0;
+    const bBit = (bVal & mask) !== 0;
+    const sBit = (sVal & mask) !== 0;
+    const chosenBit = cBit !== bBit ? cBit : sBit;
+    if (chosenBit) {
+      resultFlags = (resultFlags | mask) >>> 0;
+    }
+  }
+
+  const knownMask =
+    (flagBits.reduce((acc, b) => acc | (1 << b), 0) | S_BITMASKS.LID_MASK) >>> 0;
+  const otherServerBits = (sVal & ~knownMask) >>> 0;
+
+  const finalS = (otherServerBits | resultFlags | finalLid) >>> 0;
+  return finalS === 0 ? null : finalS;
+}
+
 export const L_BITMASKS = {
   TAB_MASK: 0x7,
   INDEX_MASK: 0xfff,
@@ -110,6 +151,33 @@ export function packL(
   const clampedParent = Math.max(0, Math.min(L_BITMASKS.PARENT_LID_MASK, rawParent));
   const p = (clampedParent & L_BITMASKS.PARENT_LID_MASK) >>> 0;
   return (t | (idx << 3) | (p << 15)) >>> 0;
+}
+
+export const A_BITMASKS = {
+  MAIN_NODE_LID_MASK: 0x1ffff,
+} as const;
+
+export function extractMainNodeLIDFromA(
+  A: number | null | undefined,
+): number | undefined {
+  if (A === undefined || A === null) return undefined;
+  const unsigned = A >>> 0;
+  const mainLID = (unsigned & A_BITMASKS.MAIN_NODE_LID_MASK) >>> 0;
+  return mainLID > 0 ? mainLID : undefined;
+}
+
+export function patchMainNodeLIDInA(
+  A: number | null | undefined,
+  mainNodeLID: number | undefined,
+): number | null {
+  const current = (A ?? 0) >>> 0;
+  const otherBits = (current & ~A_BITMASKS.MAIN_NODE_LID_MASK) >>> 0;
+  const targetLID =
+    mainNodeLID !== undefined && Number.isFinite(mainNodeLID)
+      ? Math.max(0, Math.min(A_BITMASKS.MAIN_NODE_LID_MASK, Math.floor(mainNodeLID)))
+      : 0;
+  const result = (otherBits | targetLID) >>> 0;
+  return result === 0 ? null : result;
 }
 
 export const P_BITMASKS = {
@@ -191,7 +259,16 @@ export interface IOutFrameData {
   totalItems?: number | undefined;
 }
 
-export type DirtyFieldGroup = "text" | "pos" | "structure" | "flags" | "styles";
+export type DirtyFieldGroup =
+  | "text"
+  | "pos"
+  | "structure"
+  | "flags"
+  | "styles"
+  | "sFlags"
+  | "repeat"
+  | "pageSettings"
+  | "io";
 
 export interface INodeDB {
   _id?: string | undefined;
@@ -216,6 +293,7 @@ export interface INodeDB {
   o?: boolean | null | undefined;
   v?: number | undefined;
   baseV?: number | undefined;
+  baseS?: number | null | undefined;
   dirtyFields?: DirtyFieldGroup[] | undefined;
   restore?: boolean | undefined;
 }
@@ -475,6 +553,10 @@ export function toDB(node: ILNode): INodeSnapshot {
     v: node.v,
     baseV: node.baseV ?? node.v,
   };
+  if (node.pendingRestore) {
+    res.restore = true;
+    res.inTrash = false;
+  }
   // родители фреймов
   if (node.frame) {
     res.f = node.frame.parents.size > 0 ? node.frame.pack() : null;
@@ -567,14 +649,26 @@ export function computeDirtyFieldGroups(
     dirty.push("structure");
   }
 
+  if ((baseline.s ?? null) !== (current.s ?? null)) {
+    dirty.push("sFlags");
+  }
+
+  if ((baseline.D ?? null) !== (current.D ?? null)) {
+    dirty.push("repeat");
+  }
+
+  if ((baseline.P ?? null) !== (current.P ?? null)) {
+    dirty.push("pageSettings");
+  }
+
   if (
-    (baseline.s ?? null) !== (current.s ?? null) ||
-    (baseline.D ?? null) !== (current.D ?? null) ||
-    (baseline.P ?? null) !== (current.P ?? null) ||
     Boolean(baseline.i) !== Boolean(current.i) ||
-    Boolean(baseline.o) !== Boolean(current.o) ||
-    Boolean(baseline.inTrash) !== Boolean(current.inTrash)
+    Boolean(baseline.o) !== Boolean(current.o)
   ) {
+    dirty.push("io");
+  }
+
+  if (Boolean(baseline.inTrash) !== Boolean(current.inTrash)) {
     dirty.push("flags");
   }
 
@@ -594,6 +688,9 @@ export function toDBWithDirtyFields(node: ILNode): INodeSnapshot {
     const dirtyFields = computeDirtyFieldGroups(node.lastSyncedSnapshot, snap);
     if (dirtyFields.length > 0) {
       snap.dirtyFields = dirtyFields;
+    }
+    if ((node.lastSyncedSnapshot.s ?? null) !== (snap.s ?? null)) {
+      snap.baseS = node.lastSyncedSnapshot.s ?? 0;
     }
   }
   return snap;

@@ -1,9 +1,17 @@
 import type { LNode } from "@/features/nodes/LNode/LNode";
-import { toDBWithDirtyFields, type INodeDB } from "@shared/types/INodeDB";
+import { applyPendingRemoteUpdate } from "@/features/nodes/nodeSnapshotDiff";
+import {
+  fromDB,
+  toDBWithDirtyFields,
+  patchLIDInS,
+  type INodeDB,
+} from "@shared/types/INodeDB";
 import Tools from "../Tools";
 import { core } from "../core";
+import api from "../api";
 import {
   savePendingMutations,
+  savePendingMutationsSyncBackup,
   clearPendingMutationsSyncBackup,
 } from "@services/storage";
 import { flushPendingViaKeepalive } from "../persistenceKeepalive";
@@ -127,13 +135,16 @@ export class PersistenceQueue {
   persistPendingMutations(deskId: string): void {
     try {
       const { nodes, deleteIds } = this.collectAllPendingSnapshot();
-      void savePendingMutations(deskId, nodes, deleteIds);
+      void savePendingMutations(deskId, nodes, deleteIds, api.clientId);
+      if (typeof savePendingMutationsSyncBackup === "function") {
+        savePendingMutationsSyncBackup(deskId, nodes, deleteIds, api.clientId);
+      }
       if (
         nodes.length === 0 &&
         deleteIds.length === 0 &&
         typeof clearPendingMutationsSyncBackup === "function"
       ) {
-        clearPendingMutationsSyncBackup(deskId);
+        clearPendingMutationsSyncBackup(deskId, api.clientId);
       }
     } catch {}
   }
@@ -208,9 +219,9 @@ export class PersistenceQueue {
     const liveDirtyIds = new Set(
       dirtyList.map((n) => n._id).filter((id): id is string => Boolean(id)),
     );
-    const restoredEntries = Array.from(this.restoredDirtyNodes.entries()).filter(
-      ([, db]) => !db._id || !liveDirtyIds.has(db._id),
-    );
+    const restoredEntries = Array.from(
+      this.restoredDirtyNodes.entries(),
+    ).filter(([, db]) => !db._id || !liveDirtyIds.has(db._id));
     const restoredList = restoredEntries.map(([, db]) => db);
     const dirtySnapshots = dirtyList.map((node) => ({
       node,
@@ -223,7 +234,8 @@ export class PersistenceQueue {
     for (const [, db] of restoredEntries) {
       if (
         db._id &&
-        (this.pendingDeleteIds.has(db._id) || this.inFlightDeleteIds.has(db._id))
+        (this.pendingDeleteIds.has(db._id) ||
+          this.inFlightDeleteIds.has(db._id))
       )
         continue;
       const key = db._id || String(db.s ?? "");
@@ -277,10 +289,7 @@ export class PersistenceQueue {
     return { snapshot, deleteIds, itemsToSend, dirtySnapshots, restoredList };
   }
 
-  restoreItemsToQueue(
-    items: BatchItem[],
-    isUnmounted: boolean,
-  ): void {
+  restoreItemsToQueue(items: BatchItem[], isUnmounted: boolean): void {
     const currentLiveIds = new Set(
       Array.from(this.dirtyNodes)
         .map((n) => n._id)
@@ -288,7 +297,11 @@ export class PersistenceQueue {
     );
     for (const { node, db } of items) {
       const id = db._id || node?._id;
-      if (node?.inTrash || db.inTrash || (id && this.isPendingOrInFlightDelete(id))) {
+      if (
+        node?.inTrash ||
+        db.inTrash ||
+        (id && this.isPendingOrInFlightDelete(id))
+      ) {
         continue;
       }
       if (node && !isUnmounted) {
@@ -318,6 +331,8 @@ export class PersistenceQueue {
           versions?: Record<string, number>;
           serverTime?: string;
           rejectedDeletedIds?: string[];
+          mergedNodes?: INodeDB[];
+          reassignedLIDs?: Record<string, number>;
         }
       | string[]
       | undefined,
@@ -328,6 +343,15 @@ export class PersistenceQueue {
     const returnedServerTime = Array.isArray(saveRes)
       ? undefined
       : saveRes?.serverTime;
+    const mergedNodes = Array.isArray(saveRes)
+      ? undefined
+      : saveRes?.mergedNodes;
+    const mergedMap = new Map<string, INodeDB>();
+    if (Array.isArray(mergedNodes)) {
+      for (const m of mergedNodes) {
+        if (m && m._id) mergedMap.set(String(m._id), m);
+      }
+    }
 
     if (Array.isArray(ids) && !isUnmounted) {
       const updateDate = returnedServerTime
@@ -342,6 +366,7 @@ export class PersistenceQueue {
             cb(savedId);
           }
           item.node._id = savedId;
+          item.node.pendingRestore = false;
           if (updateDate) {
             item.node.lastUpdate = updateDate;
           }
@@ -350,14 +375,89 @@ export class PersistenceQueue {
             item.node.v = nextV;
             item.node.baseV = nextV;
           }
-          const { dirtyFields: _ignoredDirty, ...cleanSynced } = item.db;
-          item.node.lastSyncedSnapshot = {
-            ...cleanSynced,
-            _id: savedId,
-            ...(typeof item.node.v === "number"
-              ? { v: item.node.v, baseV: item.node.v }
-              : {}),
-          };
+
+          const reassignedLIDs = Array.isArray(saveRes)
+            ? undefined
+            : saveRes?.reassignedLIDs;
+          if (reassignedLIDs && savedId && item.node) {
+            const newLID = reassignedLIDs[savedId];
+            if (typeof newLID === "number" && newLID !== item.node.lID) {
+              core.nodeManager?.reassignNodeLID(item.node, newLID, true);
+              if (item.node.lastSyncedSnapshot) {
+                item.node.lastSyncedSnapshot = {
+                  ...item.node.lastSyncedSnapshot,
+                  s: patchLIDInS(item.node.lastSyncedSnapshot.s, newLID),
+                };
+              }
+            }
+          }
+
+          const mergedDoc = mergedMap.get(savedId);
+          if (mergedDoc) {
+            const finalV =
+              typeof nextV === "number"
+                ? nextV
+                : typeof mergedDoc.v === "number"
+                  ? mergedDoc.v
+                  : item.node.v;
+            const serverSnap: INodeDB = {
+              ...mergedDoc,
+              v: finalV,
+              baseV: finalV,
+            };
+            const isEditing =
+              item.node.isEditMode ||
+              Boolean(
+                document.activeElement &&
+                item.node.vNode?.body?.contains(document.activeElement),
+              ) ||
+              this.dirtyNodes.has(item.node);
+
+            if (isEditing) {
+              item.node.pendingRemoteUpdate = mergedDoc;
+              item.node.lastSyncedSnapshot = serverSnap;
+            } else {
+              fromDB(mergedDoc, item.node);
+              item.node.vNode?.applyPosition();
+              item.node.vNode?.render();
+              item.node.vNode?.renderSVG();
+              core.nodeManager?.spatialIndex.update(item.node);
+              item.node.lastSyncedSnapshot = serverSnap;
+            }
+          } else {
+            const { dirtyFields: _ignoredDirty, ...cleanSynced } = item.db;
+            item.node.lastSyncedSnapshot = {
+              ...cleanSynced,
+              _id: savedId,
+              ...(typeof item.node.v === "number"
+                ? { v: item.node.v, baseV: item.node.v }
+                : {}),
+            };
+          }
+
+          const isCurrentlyEditing =
+            item.node.isEditMode ||
+            Boolean(
+              document.activeElement &&
+              item.node.vNode?.body?.contains(document.activeElement),
+            ) ||
+            this.dirtyNodes.has(item.node);
+
+          if (!isCurrentlyEditing && item.node.pendingRemoteUpdate) {
+            const pending = item.node.pendingRemoteUpdate;
+            if (
+              pending.inTrash ||
+              (typeof pending.v === "number" &&
+                typeof item.node.v === "number" &&
+                pending.v > item.node.v)
+            ) {
+              if (core.nodeManager) {
+                applyPendingRemoteUpdate(item.node, core.nodeManager);
+              }
+            } else {
+              item.node.pendingRemoteUpdate = undefined;
+            }
+          }
         }
       });
 
@@ -390,7 +490,9 @@ export class PersistenceQueue {
     msg: string;
   } {
     const status =
-      typeof (err as any)?.status === "number" ? (err as any).status : undefined;
+      typeof (err as any)?.status === "number"
+        ? (err as any).status
+        : undefined;
     const msg = err instanceof Error ? err.message : String(err ?? "");
     const isAuth =
       status === 401 || msg.includes("401") || msg.includes("Сессия истекла");

@@ -94,6 +94,7 @@ export function restoreNodeFromTrash(
   withClones: boolean = false,
 ): void {
   node.inTrash = false;
+  node.pendingRestore = true;
   manager.registerNode(node);
   manager.spatialIndex.insert(node);
 

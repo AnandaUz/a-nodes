@@ -72,7 +72,9 @@ const outProjectionCleanupTimer = setInterval(
 );
 outProjectionCleanupTimer.unref();
 
-export function invalidatePageOutCache(
+export { outProjectionCache };
+
+export function invalidatePageOutCacheLocal(
   pageIds?: (string | mongoose.Types.ObjectId)[],
 ): void {
   if (!pageIds || pageIds.length === 0) {
@@ -88,6 +90,12 @@ export function invalidatePageOutCache(
       }
     }
   }
+}
+
+export function invalidatePageOutCache(
+  pageIds?: (string | mongoose.Types.ObjectId)[],
+): void {
+  invalidatePageOutCacheLocal(pageIds);
 }
 
 export async function touchPagesForOutDelta(

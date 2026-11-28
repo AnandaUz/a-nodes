@@ -5,6 +5,8 @@ import {
   deskSnapshotStore,
   cleanupLegacyStorage,
   clearAllAppData,
+  savePendingMutations,
+  getPendingMutations,
 } from "../index";
 import type { DeskSnapshot } from "../../../features/core/interfaces";
 
@@ -185,6 +187,21 @@ describe("Storage Optimization System", () => {
       localStorage.setItem(STORAGE_KEYS.AUTH_USER, JSON.stringify({ id: "user_A" }));
       const snapA = await deskSnapshotStore.getSnapshot("desk_123");
       expect(snapA?.nodes[0]?._id).toBe("node_A");
+    });
+
+    it("две вкладки (tab-1, tab-2) пишут в savePendingMutations на один deskId — очистка tab-1 не удаляет очередь tab-2, getPendingMutations собирает осиротевшие записи", async () => {
+      // tab-1 и tab-2 сохраняют мутации
+      await savePendingMutations("desk_multi", [{ _id: "node_tab1", t: "Tab 1 edit" } as any], [], "tab-1");
+      await savePendingMutations("desk_multi", [{ _id: "node_tab2", t: "Tab 2 edit" } as any], [], "tab-2");
+
+      // tab-1 завершает сохранение и очищает свою очередь
+      await savePendingMutations("desk_multi", [], [], "tab-1");
+
+      // getPendingMutations все еще содержит очередь tab-2
+      const pending = await getPendingMutations("desk_multi");
+      expect(pending).not.toBeNull();
+      expect(pending?.nodes.some((n) => n._id === "node_tab2")).toBe(true);
+      expect(pending?.nodes.some((n) => n._id === "node_tab1")).toBe(false);
     });
   });
 });

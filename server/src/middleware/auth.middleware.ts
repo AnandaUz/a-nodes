@@ -8,7 +8,7 @@ export interface AuthRequest extends Request {
 }
 
 const MAX_REVOCATION_CACHE_SIZE = 10_000;
-const tokenRevocationCache = new Map<string, { revokedBefore: number; expiresAt: number }>();
+export const tokenRevocationCache = new Map<string, { revokedBefore: number; expiresAt: number }>();
 
 export const cleanExpiredRevocationCache = (): void => {
     const now = Date.now();

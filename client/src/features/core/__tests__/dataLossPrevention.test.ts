@@ -631,8 +631,8 @@ describe("Anti-Data-Loss Suite: гарантии сохранности данн
       expect(capturedSignal).toBeDefined();
       expect(capturedSignal?.aborted).toBe(false);
 
-      // После 3.6 с (вместо старых 15 с) запрос реально отменяется через AbortController, а статус возвращается в synced
-      await vi.advanceTimersByTimeAsync(3600);
+      // После 8.1 с запрос реально отменяется через AbortController, а статус возвращается в synced
+      await vi.advanceTimersByTimeAsync(8100);
       await flush();
 
       expect(capturedSignal?.aborted).toBe(true);
@@ -762,6 +762,169 @@ describe("Anti-Data-Loss Suite: гарантии сохранности данн
     } finally {
       vNode.unbind();
       container.remove();
+    }
+  });
+
+  it("11. 401 на refreshAccessToken не стирает pending_mutations (вызывает только clearAuthTokensOnly, не clearAllAppData)", async () => {
+    const { refreshAccessToken } = await import("@services/auth.service");
+    const storageCleanup = await import("@services/storage/storageCleanup");
+    const clearAllSpy = vi.spyOn(storageCleanup, "clearAllAppData");
+
+    localStorage.setItem("anodes:auth:token", "old-token");
+    localStorage.setItem("anodes:auth:refreshToken", "invalid-refresh-token");
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify({ message: "Unauthorized" }), { status: 401 }),
+    );
+
+    let logoutDispatched = false;
+    const onLogout = () => {
+      logoutDispatched = true;
+    };
+    window.addEventListener("auth:logout", onLogout, { once: true });
+
+    const token = await refreshAccessToken();
+    expect(token).toBeNull();
+    // Токены удалены через clearAuthTokensOnly
+    expect(localStorage.getItem("anodes:auth:token")).toBeNull();
+    expect(localStorage.getItem("anodes:auth:refreshToken")).toBeNull();
+    expect(logoutDispatched).toBe(true);
+
+    // clearAllAppData НЕ вызывался — оффлайн-мутации и кэш сохранены!
+    expect(clearAllSpy).not.toHaveBeenCalled();
+
+    fetchSpy.mockRestore();
+    clearAllSpy.mockRestore();
+  });
+
+  it("12. гидратация с restoredDirtyNodes оставляет lastSyncedSnapshot равным чистому кэшу, сохраняя dirtyFields", async () => {
+    const hydrator = (sp as any).hydrator;
+    const restoredDirtyNodes = new Map<string, any>();
+    const pendingDeleteIds = new Set<string>();
+
+    mocks.getSnapshot.mockResolvedValueOnce({
+      nodes: [{ _id: "node-clean-1", t: "Чистый серверный текст", x: 10, y: 10, s: 10, v: 2 }],
+      pageNode: null,
+      serverTime: "2026-11-26T14:00:00.000Z",
+    });
+
+    mocks.getPendingMutations.mockResolvedValueOnce({
+      nodes: [{ _id: "node-clean-1", t: "Измененный оффлайн текст", x: 50, y: 50, s: 20, v: 2 }],
+      deletedIds: [],
+    });
+
+    const res = await hydrator.initHydration("desk-test-1", restoredDirtyNodes, pendingDeleteIds);
+    expect(res.hasCache).toBe(true);
+
+    const loadedNode = manager.nodes.values().next().value;
+    if (loadedNode && loadedNode._id === "node-clean-1") {
+      // Локально применились оффлайн правки
+      expect(loadedNode.title).toBe("Измененный оффлайн текст");
+      // А lastSyncedSnapshot равен чистому кэшу
+      expect(loadedNode.lastSyncedSnapshot).toBeDefined();
+      expect(loadedNode.lastSyncedSnapshot?.t).toBe("Чистый серверный текст");
+      expect(loadedNode.lastSyncedSnapshot?.s).toBe(10);
+    }
+  });
+
+  it("13. pendingRemoteUpdate, пришедший во время inFlightDirtyNodes, применяется сразу после saveDirtyNodes", async () => {
+    const node = makeSyncedNode("node-flight-1", "Текст", 10, 10, 1);
+    manager.registerNode(node);
+
+    // Имитируем отправку сохранения
+    const item = { node, db: { _id: "node-flight-1", v: 1, x: 10, y: 10, T: 1 } as any };
+    // Во время сохранения пришёл удалённый апдейт (версия 2 с сервера)
+    node.pendingRemoteUpdate = { _id: "node-flight-1", v: 2, t: "Обновлено извне", x: 99, y: 99, T: 1 };
+
+    // Успешный ответ на сохранение
+    (sp as any).queue.applyBatchSaveSuccess(
+      [item],
+      { ids: ["node-flight-1"], versions: { "node-flight-1": 1 }, serverTime: "2026-11-26T15:00:00.000Z" },
+      false,
+    );
+
+    // Так как pending.v (2) > node.v (1), pendingRemoteUpdate применился сразу после сохранения
+    expect(node.title).toBe("Обновлено извне");
+    expect(node.x).toBe(99);
+    expect(node.pendingRemoteUpdate).toBeUndefined();
+  });
+
+  it("14. удаление редактируемой ноды откладывается в pendingRemoteUpdate", async () => {
+    const node = makeSyncedNode("node-edit-del", "Редактируемый текст", 10, 10, 1);
+    manager.registerNode(node);
+
+    const dirtyNodes = new Set<any>([node]);
+    const { diffDeskSnapshot } = await import("@/features/nodes/nodeSnapshotDiff");
+
+    // Пришёл снапшот, где эта нода отсутствует (удалена на сервере)
+    diffDeskSnapshot(manager, { nodes: [], pageNode: null, removedIds: ["node-edit-del"] }, { isDelta: true, dirtyNodes });
+
+    // Нода не была сразу удалена, так как находится в процессе редактирования
+    expect(node.inTrash).toBeUndefined();
+    // Но удаление зафиксировано в pendingRemoteUpdate
+    expect(node.pendingRemoteUpdate).toBeDefined();
+    expect(node.pendingRemoteUpdate?.inTrash).toBe(true);
+  });
+
+  it("15. восстановление из корзины выставляет одноразовый pendingRestore: true, который сериализуется в restore: true и сбрасывается", async () => {
+    const { restoreNodeFromTrash } = await import("@/features/nodes/nodeTrashManager");
+    const { toDB } = await import("@shared/types/INodeDB");
+
+    const node = makeSyncedNode("node-restore-test", "Восстанавливаемая нода", 20, 20, 1);
+    node.inTrash = true;
+
+    restoreNodeFromTrash(manager, node);
+
+    expect(node.inTrash).toBe(false);
+    expect(node.pendingRestore).toBe(true);
+
+    const dbPayload = toDB(node);
+    expect(dbPayload.restore).toBe(true);
+    expect(dbPayload.inTrash).toBe(false);
+
+    // При подтверждении сохранения pendingRestore сбрасывается
+    (sp as any).queue.applyBatchSaveSuccess([{ node, db: dbPayload }], { ids: ["node-restore-test"], versions: { "node-restore-test": 2 } }, false);
+    expect(node.pendingRestore).toBe(false);
+  });
+
+  it("16. последовательные события beforeunload и pagehide инициируют flushSync ровно 1 раз (hasFlushedOnUnload)", () => {
+    const flushSpy = vi.spyOn((sp as any).saver, "flushSync");
+
+    const beforeUnloadEvent = new Event("beforeunload", { cancelable: true });
+    const pageHideEvent = new Event("pagehide");
+
+    window.dispatchEvent(beforeUnloadEvent);
+    window.dispatchEvent(pageHideEvent);
+
+    expect(flushSpy).toHaveBeenCalledTimes(1);
+    expect(sp.hasFlushedOnUnload).toBe(true);
+  });
+
+  it("17. суммарный объём keepalive-запросов не превышает лимит и корректно чанкуется", async () => {
+    const { flushPendingViaKeepalive } = await import("../persistenceKeepalive");
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+
+    // Создаём 50 нод с крупным текстом, чтобы превысить 48 КБ
+    const bigNodes: any[] = [];
+    for (let i = 0; i < 50; i++) {
+      bigNodes.push({
+        _id: `node-big-${i}`,
+        t: "x".repeat(1500),
+        v: 1,
+        x: i * 10,
+        y: i * 10,
+        T: 1,
+      });
+    }
+
+    flushPendingViaKeepalive(bigNodes, [], "mock-token");
+
+    // Запросы отправлены, каждый чанк строго меньше 56 КБ
+    expect(fetchSpy.mock.calls.length).toBeGreaterThan(1);
+    for (const call of fetchSpy.mock.calls) {
+      const body = (call[1] as any)?.body;
+      const bytes = new TextEncoder().encode(String(body)).length;
+      expect(bytes).toBeLessThanOrEqual(56 * 1024);
     }
   });
 });

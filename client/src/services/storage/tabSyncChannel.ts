@@ -5,6 +5,7 @@ export type TabSyncMessage =
       senderId: string;
       serverTime?: string;
       removedIds?: string[];
+      inlineNodes?: import("@shared/types/INodeDB").INodeDB[];
     }
   | {
       type: "desk_cache_updated";

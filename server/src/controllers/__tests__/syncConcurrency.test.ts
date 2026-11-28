@@ -46,6 +46,7 @@ vi.mock("../../services/nodeAccess.service", async (importOriginal) => {
 import { Node } from "../../models/Node";
 import { getUserOwnedPageIds } from "../../services/nodeAccess.service";
 import { bulkSaveNodes } from "../../services/node.service";
+import { patchLIDInS, patchFlagInS, extractLIDFromS, extractFlagsFromS } from "../../../../shared/types/INodeDB";
 
 describe("Конкурентная синхронизация и версионирование (Два браузера)", () => {
   const userId = new mongoose.Types.ObjectId().toString();
@@ -136,6 +137,67 @@ describe("Конкурентная синхронизация и версион�
     // Нода не должна быть перезаписана в БД, а попадает в rejectedDeletedIds
     expect(res.rejectedDeletedIds).toContain(nodeId);
     expect(Node.bulkWrite).not.toHaveBeenCalled();
+  });
+
+  it("отправка inTrash: false без restore: true не воскрешает удалённую ноду; restore: true снимает inTrash", async () => {
+    const nodeId = new mongoose.Types.ObjectId().toString();
+
+    (Node.find as any).mockImplementation((filter: any) => {
+      if (filter._id && filter._id.$in) {
+        return createChainableQuery([
+          {
+            _id: new mongoose.Types.ObjectId(nodeId),
+            pI: null,
+            UI: new mongoose.Types.ObjectId(userId),
+            T: 1,
+            v: 3,
+            inTrash: true,
+          },
+        ]);
+      }
+      return createChainableQuery([]);
+    });
+
+    // 1. Попытка передать inTrash: false без restore: true отвергается
+    const rejRes = await bulkSaveNodes(
+      [
+        {
+          _id: nodeId,
+          pI: "root",
+          inTrash: false,
+        },
+      ],
+      userId,
+    );
+    expect(rejRes.rejectedDeletedIds).toContain(nodeId);
+    expect(Node.bulkWrite).not.toHaveBeenCalled();
+
+    // 2. С явным restore: true операция разрешается и снимает inTrash
+    (Node.bulkWrite as any).mockResolvedValueOnce({
+      insertedCount: 0,
+      matchedCount: 1,
+      modifiedCount: 1,
+      deletedCount: 0,
+      upsertedCount: 0,
+      upsertedIds: {},
+    });
+
+    const allowRes = await bulkSaveNodes(
+      [
+        {
+          _id: nodeId,
+          pI: "root",
+          restore: true,
+        },
+      ],
+      userId,
+    );
+    expect(allowRes.rejectedDeletedIds).not.toContain(nodeId);
+    expect(Node.bulkWrite).toHaveBeenCalledTimes(1);
+    const writeOps = (Node.bulkWrite as any).mock.calls[0][0];
+    const updateOp = writeOps[0]?.updateOne;
+    expect(updateOp?.update?.$unset?.inTrash).toBe("");
+    expect(updateOp?.update?.$set?.inTrash).toBeUndefined();
   });
 
   it("честный полевой merge через dirtyFields: полный объект с устаревшим текстом не затирает правку Браузера A и возвращает актуальный v", async () => {
@@ -359,5 +421,270 @@ describe("Конкурентная синхронизация и версион�
     expect(update.$set.v).toBe(1);
     expect(update.$unset?.v).toBeUndefined();
     expect(res.versions).toEqual({ [nodeId]: 1 });
+  });
+
+  it("возвращает mergedNodes при baseV < existingV и выполняет побитовый merge s по baseS", async () => {
+    const nodeId = new mongoose.Types.ObjectId().toString();
+    const pageId = new mongoose.Types.ObjectId().toString();
+    vi.mocked(getUserOwnedPageIds).mockResolvedValue(new Set([pageId]));
+
+    // Базовое состояние: lID = 10, hiddenBD = false, isFrame = false
+    const baseS = patchLIDInS(0, 10);
+
+    // В базе (сервер): Браузер A успел выставить hiddenBD = true (v = 5)
+    const serverS = patchFlagInS(baseS, "hiddenBD", true);
+
+    (Node.find as any).mockImplementation((filter: any) => {
+      if (filter._id && filter._id.$in) {
+        return createChainableQuery([
+          {
+            _id: new mongoose.Types.ObjectId(nodeId),
+            pI: new mongoose.Types.ObjectId(pageId),
+            T: 1,
+            v: 5,
+            t: "Текст от сервера",
+            s: serverS,
+            x: 10,
+            y: 20,
+          },
+        ]);
+      }
+      return createChainableQuery([]);
+    });
+
+    // Браузер B сохраняет с baseV = 4: поменял lID = 25 и выставил isFrame = true
+    const clientS = patchFlagInS(patchLIDInS(0, 25), "isFrame", true);
+
+    const res = await bulkSaveNodes(
+      [
+        {
+          _id: nodeId,
+          pI: pageId,
+          baseV: 4,
+          baseS,
+          s: clientS,
+          dirtyFields: ["sFlags"],
+        },
+      ],
+      userId,
+    );
+
+    expect(res.mergedNodes).toBeDefined();
+    expect(res.mergedNodes?.length).toBe(1);
+    const mergedDoc = res.mergedNodes![0];
+    expect(mergedDoc._id).toBe(nodeId);
+    expect(mergedDoc.v).toBe(6);
+
+    // Смерженный s должен содержать: lID от клиента (25), isFrame от клиента (true) и hiddenBD от сервера (true)
+    const mergedFlags = extractFlagsFromS(mergedDoc.s);
+    expect(extractLIDFromS(mergedDoc.s)).toBe(25);
+    expect(mergedFlags.isFrame).toBe(true);
+    expect(mergedFlags.hiddenBD).toBe(true);
+
+    const ops = (Node.bulkWrite as any).mock.calls.at(-1)[0];
+    const updateOp = ops[0].updateOne;
+    expect(updateOp.update.$set.s).toBe(mergedDoc.s);
+  });
+
+  it("CAS retry: при matchedCount: 0 на первой попытке перечитывается v=6, на второй попытке выполняется merge и возвращается versions[id]=7 + mergedNodes", async () => {
+    const nodeId = new mongoose.Types.ObjectId().toString();
+    const pageId = new mongoose.Types.ObjectId().toString();
+    vi.mocked(getUserOwnedPageIds).mockResolvedValue(new Set([pageId]));
+
+    let findCalls = 0;
+    (Node.find as any).mockImplementation((filter: any) => {
+      findCalls++;
+      if (filter._id && filter._id.$in) {
+        const v = findCalls === 1 ? 5 : 6;
+        return createChainableQuery([
+          {
+            _id: new mongoose.Types.ObjectId(nodeId),
+            pI: new mongoose.Types.ObjectId(pageId),
+            T: 1,
+            v,
+            t: "Текст от сервера",
+            x: 10,
+            y: 20,
+          },
+        ]);
+      }
+      return createChainableQuery([]);
+    });
+
+    vi.mocked(Node.bulkWrite)
+      .mockResolvedValueOnce({ matchedCount: 0, upsertedIds: {} })
+      .mockResolvedValueOnce({ matchedCount: 1, upsertedIds: {} });
+
+    const res = await bulkSaveNodes(
+      [
+        {
+          _id: nodeId,
+          pI: pageId,
+          baseV: 4,
+          x: 200,
+          y: 300,
+        },
+      ],
+      userId,
+    );
+
+    expect(Node.bulkWrite).toHaveBeenCalledTimes(2);
+    expect(res.versions[nodeId]).toBe(7);
+    expect(res.mergedNodes?.length).toBe(1);
+    expect(res.mergedNodes![0].v).toBe(7);
+    const secondCallOps = (Node.bulkWrite as any).mock.calls[1][0];
+    expect(secondCallOps[0].updateOne.filter.v).toBe(6);
+    expect(secondCallOps[0].updateOne.upsert).toBe(false);
+  });
+
+  it("CAS retry: при параллельном удалении во время гонки нода попадает в rejectedDeletedIds", async () => {
+    const nodeId = new mongoose.Types.ObjectId().toString();
+    const pageId = new mongoose.Types.ObjectId().toString();
+    vi.mocked(getUserOwnedPageIds).mockResolvedValue(new Set([pageId]));
+
+    let findCalls = 0;
+    (Node.find as any).mockImplementation((filter: any) => {
+      findCalls++;
+      if (filter._id && filter._id.$in) {
+        return createChainableQuery([
+          {
+            _id: new mongoose.Types.ObjectId(nodeId),
+            pI: new mongoose.Types.ObjectId(pageId),
+            T: 1,
+            v: findCalls === 1 ? 5 : 6,
+            inTrash: findCalls > 1 ? true : undefined,
+            t: "Удалённая нода",
+          },
+        ]);
+      }
+      return createChainableQuery([]);
+    });
+
+    vi.mocked(Node.bulkWrite).mockResolvedValueOnce({ matchedCount: 0, upsertedIds: {} });
+
+    const res = await bulkSaveNodes(
+      [
+        {
+          _id: nodeId,
+          pI: pageId,
+          t: "Мой текст",
+          baseV: 5,
+        },
+      ],
+      userId,
+    );
+
+    expect(res.rejectedDeletedIds).toContain(nodeId);
+    expect(res.versions[nodeId]).toBeUndefined();
+  });
+
+  it("CAS retry: при 11000 на создании переходит в update-ветку и сохраняется", async () => {
+    const nodeId = new mongoose.Types.ObjectId().toString();
+    const pageId = new mongoose.Types.ObjectId().toString();
+    vi.mocked(getUserOwnedPageIds).mockResolvedValue(new Set([pageId]));
+
+    let findCalls = 0;
+    (Node.find as any).mockImplementation((filter: any) => {
+      findCalls++;
+      if (filter._id && filter._id.$in) {
+        if (findCalls === 1) {
+          // На старте ноды ещё нет
+          return createChainableQuery([]);
+        } else {
+          // После 11000 нода уже создана другим процессом
+          return createChainableQuery([
+            {
+              _id: new mongoose.Types.ObjectId(nodeId),
+              pI: new mongoose.Types.ObjectId(pageId),
+              T: 1,
+              v: 1,
+              t: "Параллельно создана",
+            },
+          ]);
+        }
+      }
+      return createChainableQuery([]);
+    });
+
+    const dupKeyError: any = new Error("E11000 duplicate key error");
+    dupKeyError.code = 11000;
+
+    vi.mocked(Node.bulkWrite)
+      .mockRejectedValueOnce(dupKeyError)
+      .mockResolvedValueOnce({ matchedCount: 1, upsertedIds: {} });
+
+    const res = await bulkSaveNodes(
+      [
+        {
+          _id: nodeId,
+          pI: pageId,
+          t: "Мой текст",
+          baseV: 1,
+        },
+      ],
+      userId,
+    );
+
+    expect(Node.bulkWrite).toHaveBeenCalledTimes(2);
+    expect(res.versions[nodeId]).toBe(2);
+  });
+
+  it("серверная дедупликация lID: два разных _id с одинаковым lID = 42 на одном pI перемапливают второй и его детей", async () => {
+    const pageId = new mongoose.Types.ObjectId().toString();
+    vi.mocked(getUserOwnedPageIds).mockResolvedValue(new Set([pageId]));
+
+    const node1Id = new mongoose.Types.ObjectId().toString();
+    const node2Id = new mongoose.Types.ObjectId().toString();
+    const childId = new mongoose.Types.ObjectId().toString();
+
+    const { packL, unpackL } = await import("../../../../shared/types/INodeDB");
+
+    (Node.find as any).mockImplementation((filter: any) => {
+      return createChainableQuery([]);
+    });
+
+    vi.mocked(Node.bulkWrite).mockResolvedValueOnce({
+      insertedCount: 0,
+      matchedCount: 3,
+      modifiedCount: 3,
+      deletedCount: 0,
+      upsertedCount: 0,
+      upsertedIds: {},
+    });
+
+    const res = await bulkSaveNodes(
+      [
+        {
+          _id: node1Id,
+          pI: pageId,
+          s: 42,
+          v: 1,
+        },
+        {
+          _id: node2Id,
+          pI: pageId,
+          s: 42,
+          v: 1,
+        },
+        {
+          _id: childId,
+          pI: pageId,
+          L: packL(1, 0, 42),
+          v: 1,
+        },
+      ],
+      userId,
+    );
+
+    expect(res.reassignedLIDs).toBeDefined();
+    expect(res.reassignedLIDs?.[node2Id]).toBeDefined();
+    const newLID = res.reassignedLIDs![node2Id];
+    expect(newLID).not.toBe(42);
+
+    expect(Node.bulkWrite).toHaveBeenCalledTimes(1);
+    const writeOps = (Node.bulkWrite as any).mock.calls[0][0];
+    const childOp = writeOps[2]?.updateOne;
+    const childL = childOp?.update?.$set?.L;
+    expect(unpackL(childL).parentLID).toBe(newLID);
   });
 });
