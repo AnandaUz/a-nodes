@@ -49,6 +49,7 @@
     cursor: pointer;
     padding: 4px 8px;
     border-radius: 4px;
+
     &:hover {
       background: rgba(255, 255, 255, 0.1);
     }
@@ -124,6 +125,7 @@
     background: #2b7fff;
     border-color: #2b7fff;
     color: #fff;
+
     &:hover {
       background: #1a68e5;
     }
@@ -132,6 +134,7 @@
   &.btn-danger {
     color: #ff6b6b;
     border-color: rgba(255, 107, 107, 0.3);
+
     &:hover {
       background: rgba(255, 107, 107, 0.15);
     }

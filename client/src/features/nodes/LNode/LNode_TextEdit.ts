@@ -2,6 +2,8 @@ import { LNode } from "./LNode";
 import { core } from "@/features/core/core";
 import { createTitleHistoryCommand } from "@/features/core/commands/historyCommands";
 import VTextEdit from "../VNode/VTextEdit";
+import { logTextEdit } from "../textEditDebugLogger";
+import { applyPendingRemoteUpdate } from "../nodeSnapshotDiff";
 
 
 import TFrame from "./TFrame";
@@ -61,6 +63,7 @@ export class LNode_TextEdit extends LNode {
     core.mode.textEditing = true; // = DESK_MODE.TEXT_EDIT
     core.mode.textNode = true;
     this.isEditMode = true;
+    logTextEdit("turnOn_EditTitleMode", this, { startTitle: this.startTitle });
     // this.title = this.title; //так надо
     // this.elMove.turnOff()
     const vNode = this.vNode as VTextEdit;
@@ -73,6 +76,14 @@ export class LNode_TextEdit extends LNode {
   }
   turnOff_EditTitleMode() {
     if (!this.isEditMode) return;
+    const titleChanged =
+      this.startTitle !== undefined && this.startTitle !== this.title;
+    logTextEdit("turnOff_EditTitleMode", this, {
+      title: this.title,
+      startTitle: this.startTitle,
+      domText: this.vNode?.titleEl?.innerText,
+      hadText: Boolean(this.title?.trim() || this.vNode?.titleEl?.innerText?.trim()),
+    });
     core.mode.textEditing = false;
     core.mode.textNode = false;
     this.isEditMode = false;
@@ -81,6 +92,7 @@ export class LNode_TextEdit extends LNode {
     const text = (this.title || "").trim();
     if (!text) {
       this.isCreatedByEnter = false;
+      this.pendingRemoteUpdate = undefined;
       if (this.isLockedInOutFrame) {
         this.title = this.startTitle ?? "";
         const lockedVNode = this.vNode as VTextEdit | undefined;
@@ -114,6 +126,12 @@ export class LNode_TextEdit extends LNode {
     }
     this.save();
 
+    if (this.pendingRemoteUpdate && core.nodeManager) {
+      applyPendingRemoteUpdate(this, core.nodeManager, {
+        preserveTitle: titleChanged || Boolean(this.title),
+      });
+    }
+
     const oldTitle = this.startTitle;
     const newTitle = this.title;
     if (oldTitle !== undefined && oldTitle !== newTitle && core.history) {
@@ -129,6 +147,12 @@ export class LNode_TextEdit extends LNode {
     putInInnerHTML = false,
     initFromClone: any = null,
   ) {
+    logTextEdit("setTitleText", this, {
+      prevText: this.title,
+      currentText: v,
+      putInInnerHTML,
+      initFromClone: Boolean(initFromClone),
+    });
     const vNode = this.vNode;
     if (vNode) {
       if (putInInnerHTML) vNode.titleEl.innerText = v || "";
@@ -175,11 +199,19 @@ export class LNode_TextEdit extends LNode {
   unhighlight() {
     this.vNode?.unhighlight?.();
   }
-  onInput() {
+  onInput(inputType?: string) {
     const vNode = this.vNode as VTextEdit;
     if (!vNode) return;
 
-    this.title = vNode.titleEl.innerText;
+    const prevTitle = this.title;
+    const rawText = vNode.titleEl.innerText;
+    this.title = rawText.trim() === "" ? "" : rawText;
+    logTextEdit("onInput", this, {
+      prevText: prevTitle,
+      currentText: this.title,
+      innerHTML: vNode.titleEl.innerHTML,
+      inputType,
+    });
     this.setTitleText(this.title);
     if (this.title?.trim()) {
       this.save();

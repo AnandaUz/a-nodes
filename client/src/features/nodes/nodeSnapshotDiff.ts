@@ -10,6 +10,7 @@ import type { LNode_TextEdit } from "./LNode/LNode_TextEdit";
 import { applyTreeVisibility } from "./nodeTreeUtils";
 import { areNodesEqual } from "./snapshotUtils";
 import { processNodeLinksAndCompatibility } from "./nodeInstantiate";
+import { logTextEdit } from "./textEditDebugLogger";
 
 export interface DiffSnapshotOptions {
   isDelta?: boolean | undefined;
@@ -59,11 +60,18 @@ export function applyPendingRemoteUpdate(
   }
   const localTitle = options?.preserveTitle ? node.title : undefined;
   const oldLID = node.lID;
+  const prevTitle = node.title;
   fromDB(data, node);
   if (options?.preserveTitle) {
     node.lastSyncedSnapshot = { ...data, t: data.t ?? "" };
     node.title = localTitle;
   }
+  logTextEdit("applyPendingRemoteUpdate", node, {
+    prevText: prevTitle,
+    currentText: node.title,
+    remoteText: data.t,
+    preserveTitle: options?.preserveTitle,
+  });
   if (oldLID && oldLID !== node.lID && manager.nodesByLID.get(oldLID) === node) {
     manager.nodesByLID.delete(oldLID);
   }

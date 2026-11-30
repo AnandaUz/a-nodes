@@ -119,13 +119,15 @@ export class LNode_TEClone extends LNode_TextEdit {
       .map((s) => `<span>${escapeHtml(s)}</span>`)
       .join("");
   }
-  onInput() {
+  onInput(_inputType?: string) {
     const vNode = this.vNode;
     // this.setTitleText(vNode.titleEl.innerText);
     const sourceNode = this.clones.sourceNode;
     if (sourceNode && vNode && sourceNode instanceof LNode_TextEdit) {
-      sourceNode.setTitleText(vNode.titleEl.innerText, true, this);
-      sourceNode.title = vNode.titleEl.innerText;
+      const rawText = vNode.titleEl.innerText;
+      const normalized = rawText.trim() === "" ? "" : rawText;
+      sourceNode.setTitleText(normalized, true, this);
+      sourceNode.title = normalized;
       sourceNode.save();
     }
   }

@@ -6,6 +6,7 @@ import type { LNode_TextEdit } from "../LNode/LNode_TextEdit";
 import { VNode } from "./VNode";
 import type { LNode } from "../LNode/LNode";
 import { setCaretFromPoint } from "./textEditSelection";
+import { logTextEdit } from "../textEditDebugLogger";
 import {
   addFramePowerBtn,
   removeFramePowerBtn,
@@ -29,6 +30,7 @@ export default class VTextEdit extends VNode {
   btnOpen?: HTMLElement | null;
   btnHidden?: HTMLElement | null;
   dividerEl: HTMLElement | null = null;
+  lastInputType?: string | undefined;
 
   constructor(node: LNode, container: HTMLElement) {
     super(node, container);
@@ -46,19 +48,38 @@ export default class VTextEdit extends VNode {
       const text = e.clipboardData?.getData("text/plain") ?? "";
       document.execCommand("insertText", false, text);
     });
-    this.titleEl.addEventListener("input", () => {
-      (this.node as LNode_TextEdit).onInput();
+    this.titleEl.addEventListener("beforeinput", (e: InputEvent) => {
+      this.lastInputType = e.inputType;
+      logTextEdit("dom:beforeinput", this.node, {
+        inputType: e.inputType,
+        data: e.data,
+        domText: this.titleEl.innerText,
+      });
+    });
+    this.titleEl.addEventListener("input", (e: Event) => {
+      const inputEvent = e as InputEvent;
+      const inputType = inputEvent.inputType || this.lastInputType;
+      logTextEdit("dom:input", this.node, {
+        inputType,
+        domText: this.titleEl.innerText,
+        innerHTML: this.titleEl.innerHTML,
+      });
+      (this.node as LNode_TextEdit).onInput(inputType);
+      this.lastInputType = undefined;
     });
 
     this.titleEl.addEventListener("blur", () => {
+      logTextEdit("dom:blur", this.node, {
+        domText: this.titleEl.innerText,
+        nodeTitle: this.node.title,
+        pendingRemoteUpdate: Boolean(this.node.pendingRemoteUpdate),
+      });
       const textNode = this.node as LNode_TextEdit;
-      const titleChanged =
-        textNode.startTitle !== undefined &&
-        textNode.startTitle !== textNode.title;
-      textNode.turnOff_EditTitleMode();
-      if (this.node.pendingRemoteUpdate && core.nodeManager) {
+      if (textNode.isEditMode) {
+        textNode.turnOff_EditTitleMode();
+      } else if (this.node.pendingRemoteUpdate && core.nodeManager) {
         applyPendingRemoteUpdate(this.node, core.nodeManager, {
-          preserveTitle: titleChanged,
+          preserveTitle: Boolean(this.node.title),
         });
       }
     });
@@ -163,8 +184,18 @@ export default class VTextEdit extends VNode {
   render(measure = true) {
     super.render(false);
     const title = this.title;
+    const isEditing = (this.node as LNode_TextEdit).isEditMode;
+    const isFocused = typeof document !== "undefined" && document.activeElement === this.titleEl;
+    if (isEditing || isFocused) {
+      logTextEdit("vNode:render(whileEditing)", this.node, {
+        isEditing,
+        isFocused,
+        title,
+        domText: this.titleEl.innerText,
+      });
+    }
     if (
-      !(this.node as LNode_TextEdit).isEditMode &&
+      !isEditing &&
       title !== undefined &&
       title !== null
     ) {

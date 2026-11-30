@@ -11,6 +11,7 @@ import type { LNode } from "./LNode/LNode";
 import type { LNode_TextEdit } from "./LNode/LNode_TextEdit";
 import type VTextEdit from "./VNode/VTextEdit";
 import { restoreSubtreeVisibility } from "./VNode/textEditListVisibility";
+import { logTextEdit } from "./textEditDebugLogger";
 
 export async function addTextEditNodeByEnter(
   manager: NodeManager,
@@ -27,6 +28,15 @@ export async function addTextEditNodeByEnter(
   const rawTitle = node.title || "";
   const title = rawTitle.trim();
   const vNode = node.vNode as VTextEdit;
+
+  logTextEdit("enter:start", node, {
+    rawTitle,
+    title,
+    domText: vNode?.titleEl?.innerText,
+    innerHTML: vNode?.titleEl?.innerHTML,
+    isEditMode: node.isEditMode,
+    pendingRemoteUpdate: Boolean(node.pendingRemoteUpdate),
+  });
 
   if (!title) {
     if (rawTitle) {
@@ -124,6 +134,13 @@ export async function addTextEditNodeByEnter(
       leftText = rawTitle;
       rightText = "";
     }
+    logTextEdit("enter:split", node, {
+      rawTitle,
+      cursorIndex,
+      leftText,
+      rightText,
+      domText: vNode.titleEl.innerText,
+    });
   }
 
   const sourceNode = (node as any).clones?.sourceNode as LNode_TextEdit | undefined;
@@ -137,10 +154,23 @@ export async function addTextEditNodeByEnter(
   vNode.refreshBodyRect();
   manager.ensureLID(node);
 
+  logTextEdit("enter:beforeTurnOffOld", node, {
+    targetTitle: targetNode.title,
+    leftText,
+    rightText,
+    pendingRemoteUpdate: Boolean(node.pendingRemoteUpdate),
+  });
+
   node.startTitle = undefined;
   if (sourceNode) sourceNode.startTitle = undefined;
   node.turnOff_EditTitleMode();
   core.selectManager.clearSelection();
+
+  logTextEdit("enter:afterTurnOffOld", node, {
+    nodeTitle: node.title,
+    domText: vNode?.titleEl?.innerText,
+    pendingRemoteUpdate: Boolean(node.pendingRemoteUpdate),
+  });
 
   const options = {
     x: node.x,
@@ -177,7 +207,16 @@ export async function addTextEditNodeByEnter(
 
     core.selectManager.selectNode(newNode);
     newNode.isCreatedByEnter = true;
+    logTextEdit("enter:beforeNewNodeEditOn", newNode, {
+      newNodeTitle: newNode.title,
+      rightText,
+    });
     newNode.turnOn_EditTitleMode?.();
+    logTextEdit("enter:afterNewNodeEditOn", newNode, {
+      newNodeTitle: newNode.title,
+      startTitle: newNode.startTitle,
+      domText: newNode.vNode?.titleEl?.innerText,
+    });
 
     if (core.history) {
       core.history.push({

@@ -15,6 +15,7 @@ import {
   clearPendingMutationsSyncBackup,
 } from "@services/storage";
 import { flushPendingViaKeepalive } from "../persistenceKeepalive";
+import { logTextEdit } from "@/features/nodes/textEditDebugLogger";
 
 export interface BatchItem {
   node?: LNode;
@@ -414,10 +415,23 @@ export class PersistenceQueue {
               this.dirtyNodes.has(item.node);
 
             if (isEditing) {
+              logTextEdit("persistence:postponedToPending", item.node, {
+                isEditing,
+                serverTitle: mergedDoc.t,
+                localTitle: item.node.title,
+              });
               item.node.pendingRemoteUpdate = mergedDoc;
               item.node.lastSyncedSnapshot = serverSnap;
             } else {
+              const prevTitle = item.node.title;
               fromDB(mergedDoc, item.node);
+              if (prevTitle !== item.node.title) {
+                logTextEdit("persistence:fromDB_overwroteTitle", item.node, {
+                  prevText: prevTitle,
+                  currentText: item.node.title,
+                  serverTitle: mergedDoc.t,
+                });
+              }
               item.node.vNode?.applyPosition();
               item.node.vNode?.render();
               item.node.vNode?.renderSVG();
