@@ -59,27 +59,13 @@ export function applyPendingRemoteUpdate(
     manager.spatialIndex.remove(node);
     return;
   }
-  const localTitle = options?.preserveTitle ? node.title : undefined;
-  const oldLID = node.lID;
   const prevTitle = node.title;
-  const prevX = node.x;
-  const prevY = node.y;
   applyServerState(node, data, {
     manager,
     preserveTitle: options?.preserveTitle,
-    recalculateListPosition: false,
-    render: false,
   });
-  if (!node.lID && oldLID) {
-    node.lID = oldLID;
-  }
-  if (node.list?.parentNode && data.x == null && data.y == null) {
-    node.x = prevX;
-    node.y = prevY;
-  }
   if (options?.preserveTitle) {
     node.lastSyncedSnapshot = { ...data, t: data.t ?? "" };
-    node.title = localTitle;
   }
   logTextEdit("applyPendingRemoteUpdate", node, {
     prevText: prevTitle,
@@ -87,19 +73,6 @@ export function applyPendingRemoteUpdate(
     remoteText: data.t,
     preserveTitle: options?.preserveTitle,
   });
-  if (oldLID && oldLID !== node.lID && manager.nodesByLID.get(oldLID) === node) {
-    manager.nodesByLID.delete(oldLID);
-  }
-  manager.registerNode(node);
-  const mainParent = node.list?.mainParent;
-  if (mainParent && (node.list?.parentNode || node.list?.children?.size)) {
-    mainParent.list.setPositionForChildren();
-  }
-  node.vNode?.applyPosition(true);
-  node.vNode?.refreshIndicators();
-  node.vNode?.render();
-  node.vNode?.renderSVG();
-  manager.spatialIndex?.update?.(node);
 }
 
 export function diffDeskSnapshot(

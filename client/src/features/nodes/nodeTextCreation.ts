@@ -19,12 +19,27 @@ export async function addTextEditNodeByEnter(
 ): Promise<void> {
   Tools.stopEvent(e);
 
-  if (core.mode.selectedVNodeCount !== 1) return;
-  if (!core.mode.textEditing) return;
+  const selectedCount = core.mode.selectedVNodeCount;
+  const isTextEditing = core.mode.textEditing;
+  const selectedNode = core.selectManager?.selectedNodes?.values()?.next()?.value as LNode_TextEdit | undefined;
 
-  const node = core.selectManager.selectedNodes.values().next()
-    .value as LNode_TextEdit;
-  if (!node || node.isLockedInOutFrame || node.isOutGroupHeader) return;
+  if (selectedCount !== 1 || !isTextEditing || !selectedNode) {
+    logTextEdit("enter:aborted_early", selectedNode, {
+      reason: selectedCount !== 1 ? "selectedCount !== 1" : !isTextEditing ? "!core.mode.textEditing" : "!selectedNode",
+      selectedCount,
+      isTextEditing,
+    });
+    return;
+  }
+
+  const node = selectedNode;
+  if (node.isLockedInOutFrame || node.isOutGroupHeader) {
+    logTextEdit("enter:aborted_locked_or_header", node, {
+      isLockedInOutFrame: node.isLockedInOutFrame,
+      isOutGroupHeader: node.isOutGroupHeader,
+    });
+    return;
+  }
   const rawTitle = node.title || "";
   const title = rawTitle.trim();
   const vNode = node.vNode as VTextEdit;
@@ -118,10 +133,20 @@ export async function addTextEditNodeByEnter(
     rightText = "";
   } else {
     const selection = window.getSelection();
-    if (!selection?.rangeCount) return;
+    if (!selection?.rangeCount) {
+      logTextEdit("enter:aborted_no_selection", node, {
+        rangeCount: selection?.rangeCount,
+      });
+      return;
+    }
 
     const range = selection.getRangeAt(0);
     if (!node.isEditMode || !vNode?.titleEl?.contains(range.startContainer)) {
+      logTextEdit("enter:aborted_range_outside_titleEl", node, {
+        isEditMode: node.isEditMode,
+        containsContainer: Boolean(vNode?.titleEl?.contains(range.startContainer)),
+        startContainer: range.startContainer?.nodeName,
+      });
       return;
     }
 
@@ -182,6 +207,12 @@ export async function addTextEditNodeByEnter(
   }
 
   const newNode = manager.copyNode(node, options) as LNode_TextEdit;
+  if (!newNode) {
+    logTextEdit("enter:aborted_copyNode_failed", node, {
+      options,
+    });
+    return;
+  }
   if (newNode) {
     if (!node.list.isListOpen) {
       node.list.isListOpen = true;
