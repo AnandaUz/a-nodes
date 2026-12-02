@@ -358,7 +358,6 @@ export class PersistenceQueue {
       const updateDate = returnedServerTime
         ? new Date(returnedServerTime)
         : null;
-      const affectedParents = new Set<LNode>();
       sentItems.forEach((item, index) => {
         const savedId = ids[index];
         const targetNode =
@@ -444,8 +443,6 @@ export class PersistenceQueue {
               applyServerState(targetNode, mergedDoc, {
                 manager: core.nodeManager,
                 isEditMode: false,
-                recalculateListPosition: false,
-                render: false,
               });
               if (prevTitle !== targetNode.title) {
                 logTextEdit("persistence:fromDB_overwroteTitle", targetNode, {
@@ -454,15 +451,6 @@ export class PersistenceQueue {
                   serverTitle: mergedDoc.t,
                 });
               }
-              const parent =
-                targetNode.list?.mainParent || targetNode.list?.parentNode;
-              if (parent && !parent.inTrash) {
-                affectedParents.add(parent);
-              }
-              targetNode.vNode?.applyPosition();
-              targetNode.vNode?.render();
-              targetNode.vNode?.renderSVG();
-              core.nodeManager?.spatialIndex?.update?.(targetNode);
               targetNode.lastSyncedSnapshot = serverSnap;
             }
           } else {
@@ -501,11 +489,6 @@ export class PersistenceQueue {
           }
         }
       });
-
-      for (const parent of affectedParents) {
-        parent.list?.setPositionForChildren?.();
-        parent.vNode?.renderSVG?.();
-      }
 
       const rejectedDeletedIds: string[] = Array.isArray(saveRes)
         ? []

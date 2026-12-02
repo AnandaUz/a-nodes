@@ -58,11 +58,11 @@ export function applyServerState(
     if (
       oldLID &&
       oldLID !== node.lID &&
-      ctx.manager.nodesByLID.get(oldLID) === node
+      ctx.manager.nodesByLID?.get(oldLID) === node
     ) {
       ctx.manager.nodesByLID.delete(oldLID);
     }
-    ctx.manager.registerNode(node);
+    ctx.manager.registerNode?.(node);
   }
 
   if (ctx?.recalculateListPosition !== false) {
@@ -72,15 +72,15 @@ export function applyServerState(
       !mainParent.inTrash &&
       (node.list?.parentNode || node.list?.parentLID || node.list?.children?.size)
     ) {
-      mainParent.list.setPositionForChildren();
+      mainParent.list?.setPositionForChildren?.();
     }
   }
 
   if (ctx?.render !== false) {
-    node.vNode?.applyPosition(true);
-    node.vNode?.refreshIndicators();
-    node.vNode?.render();
-    node.vNode?.renderSVG();
+    node.vNode?.applyPosition?.(true);
+    node.vNode?.refreshIndicators?.();
+    node.vNode?.render?.();
+    node.vNode?.renderSVG?.();
     ctx?.manager?.spatialIndex?.update?.(node);
   }
 
