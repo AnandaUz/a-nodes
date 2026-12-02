@@ -1,7 +1,7 @@
 import type { LNode } from "@/features/nodes/LNode/LNode";
 import { applyPendingRemoteUpdate } from "@/features/nodes/nodeSnapshotDiff";
+import { applyServerState } from "@/features/nodes/applyServerState";
 import {
-  fromDB,
   toDBWithDirtyFields,
   patchLIDInS,
   type INodeDB,
@@ -358,36 +358,53 @@ export class PersistenceQueue {
       const updateDate = returnedServerTime
         ? new Date(returnedServerTime)
         : null;
+      const affectedParents = new Set<LNode>();
       sentItems.forEach((item, index) => {
         const savedId = ids[index];
-        if (item.node && savedId) {
-          const cb = this.pendingCreateCallbacks.get(item.node);
-          if (cb) {
+        const targetNode =
+          item.node ??
+          (savedId ? core.nodeManager?.getNodeById?.(savedId) : undefined);
+        if (targetNode && savedId) {
+          const cb = item.node ? this.pendingCreateCallbacks.get(item.node) : undefined;
+          if (cb && item.node) {
             this.pendingCreateCallbacks.delete(item.node);
             cb(savedId);
           }
-          item.node._id = savedId;
-          item.node.pendingRestore = false;
+          const prevId = targetNode._id;
+          targetNode._id = savedId;
+          if (!prevId && savedId) {
+            logTextEdit("persistence:assignedId", targetNode, {
+              savedId,
+              nextV: versions?.[savedId],
+            });
+          }
+          targetNode.pendingRestore = false;
           if (updateDate) {
-            item.node.lastUpdate = updateDate;
+            targetNode.lastUpdate = updateDate;
           }
           const nextV = versions?.[savedId];
           if (typeof nextV === "number") {
-            item.node.v = nextV;
-            item.node.baseV = nextV;
+            targetNode.v = nextV;
+            targetNode.baseV = nextV;
           }
 
           const reassignedLIDs = Array.isArray(saveRes)
             ? undefined
             : saveRes?.reassignedLIDs;
-          if (reassignedLIDs && savedId && item.node) {
+          if (reassignedLIDs && savedId) {
             const newLID = reassignedLIDs[savedId];
-            if (typeof newLID === "number" && newLID !== item.node.lID) {
-              core.nodeManager?.reassignNodeLID(item.node, newLID, true);
-              if (item.node.lastSyncedSnapshot) {
-                item.node.lastSyncedSnapshot = {
-                  ...item.node.lastSyncedSnapshot,
-                  s: patchLIDInS(item.node.lastSyncedSnapshot.s, newLID),
+            if (typeof newLID === "number" && newLID !== targetNode.lID) {
+              const prevLID = targetNode.lID;
+              core.nodeManager?.reassignNodeLID(targetNode, newLID, true);
+              logTextEdit("persistence:reassignedLID", targetNode, {
+                prevLID,
+                newLID,
+                savedId,
+              });
+              if (targetNode.lastSyncedSnapshot) {
+                targetNode.lastSyncedSnapshot = {
+                  ...targetNode.lastSyncedSnapshot,
+                  s: patchLIDInS(targetNode.lastSyncedSnapshot.s, newLID),
                 };
               }
             }
@@ -400,80 +417,95 @@ export class PersistenceQueue {
                 ? nextV
                 : typeof mergedDoc.v === "number"
                   ? mergedDoc.v
-                  : item.node.v;
+                  : targetNode.v;
             const serverSnap: INodeDB = {
               ...mergedDoc,
               v: finalV,
               baseV: finalV,
             };
             const isEditing =
-              item.node.isEditMode ||
+              targetNode.isEditMode ||
               Boolean(
                 document.activeElement &&
-                item.node.vNode?.body?.contains(document.activeElement),
+                targetNode.vNode?.body?.contains(document.activeElement),
               ) ||
-              this.dirtyNodes.has(item.node);
+              this.dirtyNodes.has(targetNode);
 
             if (isEditing) {
-              logTextEdit("persistence:postponedToPending", item.node, {
+              logTextEdit("persistence:postponedToPending", targetNode, {
                 isEditing,
                 serverTitle: mergedDoc.t,
-                localTitle: item.node.title,
+                localTitle: targetNode.title,
               });
-              item.node.pendingRemoteUpdate = mergedDoc;
-              item.node.lastSyncedSnapshot = serverSnap;
+              targetNode.pendingRemoteUpdate = mergedDoc;
+              targetNode.lastSyncedSnapshot = serverSnap;
             } else {
-              const prevTitle = item.node.title;
-              fromDB(mergedDoc, item.node);
-              if (prevTitle !== item.node.title) {
-                logTextEdit("persistence:fromDB_overwroteTitle", item.node, {
+              const prevTitle = targetNode.title;
+              applyServerState(targetNode, mergedDoc, {
+                manager: core.nodeManager,
+                isEditMode: false,
+                recalculateListPosition: false,
+                render: false,
+              });
+              if (prevTitle !== targetNode.title) {
+                logTextEdit("persistence:fromDB_overwroteTitle", targetNode, {
                   prevText: prevTitle,
-                  currentText: item.node.title,
+                  currentText: targetNode.title,
                   serverTitle: mergedDoc.t,
                 });
               }
-              item.node.vNode?.applyPosition();
-              item.node.vNode?.render();
-              item.node.vNode?.renderSVG();
-              core.nodeManager?.spatialIndex.update(item.node);
-              item.node.lastSyncedSnapshot = serverSnap;
+              const parent =
+                targetNode.list?.mainParent || targetNode.list?.parentNode;
+              if (parent && !parent.inTrash) {
+                affectedParents.add(parent);
+              }
+              targetNode.vNode?.applyPosition();
+              targetNode.vNode?.render();
+              targetNode.vNode?.renderSVG();
+              core.nodeManager?.spatialIndex?.update?.(targetNode);
+              targetNode.lastSyncedSnapshot = serverSnap;
             }
           } else {
             const { dirtyFields: _ignoredDirty, ...cleanSynced } = item.db;
-            item.node.lastSyncedSnapshot = {
+            targetNode.lastSyncedSnapshot = {
               ...cleanSynced,
               _id: savedId,
-              ...(typeof item.node.v === "number"
-                ? { v: item.node.v, baseV: item.node.v }
+              ...(typeof targetNode.v === "number"
+                ? { v: targetNode.v, baseV: targetNode.v }
                 : {}),
             };
           }
 
           const isCurrentlyEditing =
-            item.node.isEditMode ||
+            targetNode.isEditMode ||
             Boolean(
               document.activeElement &&
-              item.node.vNode?.body?.contains(document.activeElement),
+              targetNode.vNode?.body?.contains(document.activeElement),
             ) ||
-            this.dirtyNodes.has(item.node);
+            this.dirtyNodes.has(targetNode);
 
-          if (!isCurrentlyEditing && item.node.pendingRemoteUpdate) {
-            const pending = item.node.pendingRemoteUpdate;
+          if (!isCurrentlyEditing && targetNode.pendingRemoteUpdate) {
+            const pending = targetNode.pendingRemoteUpdate;
             if (
               pending.inTrash ||
               (typeof pending.v === "number" &&
-                typeof item.node.v === "number" &&
-                pending.v > item.node.v)
+                typeof targetNode.v === "number" &&
+                pending.v > targetNode.v)
             ) {
               if (core.nodeManager) {
-                applyPendingRemoteUpdate(item.node, core.nodeManager);
+                applyPendingRemoteUpdate(targetNode, core.nodeManager);
               }
             } else {
-              item.node.pendingRemoteUpdate = undefined;
+              targetNode.pendingRemoteUpdate = undefined;
             }
           }
         }
       });
+
+      for (const parent of affectedParents) {
+        parent.list?.setPositionForChildren?.();
+        parent.vNode?.renderSVG?.();
+      }
 
       const rejectedDeletedIds: string[] = Array.isArray(saveRes)
         ? []
@@ -485,6 +517,7 @@ export class PersistenceQueue {
             (n) => n._id === rejId,
           );
           if (localNode && !localNode.inTrash) {
+            logTextEdit("persistence:rejectedDeleted", localNode, { rejId });
             localNode.inTrash = true;
             core.nodeManager.unregisterNode(localNode);
             core.nodeManager.spatialIndex.remove(localNode);

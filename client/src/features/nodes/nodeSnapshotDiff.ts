@@ -1,6 +1,7 @@
 import { core } from "../core/core";
 import { NODE_TYPES } from "./node-registry";
 import { fromDB, toDB } from "@shared/types/INodeDB";
+import { applyServerState } from "./applyServerState";
 import type { INodeSnapshot } from "@shared/types/INodeDB";
 import type { DeskSnapshot } from "../core/interfaces";
 import type { NodeManager } from "./NodeManager";
@@ -61,7 +62,21 @@ export function applyPendingRemoteUpdate(
   const localTitle = options?.preserveTitle ? node.title : undefined;
   const oldLID = node.lID;
   const prevTitle = node.title;
-  fromDB(data, node);
+  const prevX = node.x;
+  const prevY = node.y;
+  applyServerState(node, data, {
+    manager,
+    preserveTitle: options?.preserveTitle,
+    recalculateListPosition: false,
+    render: false,
+  });
+  if (!node.lID && oldLID) {
+    node.lID = oldLID;
+  }
+  if (node.list?.parentNode && data.x == null && data.y == null) {
+    node.x = prevX;
+    node.y = prevY;
+  }
   if (options?.preserveTitle) {
     node.lastSyncedSnapshot = { ...data, t: data.t ?? "" };
     node.title = localTitle;
@@ -76,6 +91,10 @@ export function applyPendingRemoteUpdate(
     manager.nodesByLID.delete(oldLID);
   }
   manager.registerNode(node);
+  const mainParent = node.list?.mainParent;
+  if (mainParent && (node.list?.parentNode || node.list?.children?.size)) {
+    mainParent.list.setPositionForChildren();
+  }
   node.vNode?.applyPosition(true);
   node.vNode?.refreshIndicators();
   node.vNode?.render();
@@ -128,6 +147,11 @@ export function diffDeskSnapshot(
 
     if (isNodeBeingEdited(node, dirtyNodes, dirtyNodeIds)) {
       if (isNodeRemoved) {
+        logTextEdit("snapshot:postponedRemove", node, {
+          isDelta,
+          inRemovedIds: removedIdsSet.has(node._id),
+          remoteInTrash: Boolean(freshData?.inTrash),
+        });
         node.pendingRemoteUpdate = freshData ?? { _id: node._id, inTrash: true };
       }
       continue;
@@ -140,6 +164,11 @@ export function diffDeskSnapshot(
 
   // 1. Удаляем отсутствующие / помеченные в корзину с санитацией связей
   for (const node of toRemove) {
+    logTextEdit("snapshot:remove", node, {
+      isDelta,
+      inRemovedIds: Boolean(node._id && removedIdsSet.has(node._id)),
+      hadFreshData: Boolean(node._id && snapshotMap.has(node._id)),
+    });
     node.inTrash = true;
     core.selectManager?.selectedNodes.delete(node);
     node.unselect();
@@ -214,6 +243,11 @@ export function diffDeskSnapshot(
 
     if (existing) {
       if (isNodeBeingEdited(existing, dirtyNodes, dirtyNodeIds)) {
+        logTextEdit("snapshot:postponedUpdate", existing, {
+          isDelta,
+          remoteText: nodeData.t,
+          remoteV: nodeData.v,
+        });
         existing.pendingRemoteUpdate = nodeData;
         continue;
       }
@@ -223,7 +257,22 @@ export function diffDeskSnapshot(
           : toDB(existing);
       if (!areNodesEqual(currentDB, nodeData)) {
         const oldLID = existing.lID;
-        fromDB(nodeData, existing);
+        const prevTitle = existing.title;
+        applyServerState(existing, nodeData, {
+          manager,
+          recalculateListPosition: false,
+          render: false,
+        });
+        if (prevTitle !== existing.title || oldLID !== existing.lID) {
+          logTextEdit("snapshot:update", existing, {
+            isDelta,
+            prevText: prevTitle,
+            currentText: existing.title,
+            oldLID,
+            newLID: existing.lID,
+            remoteV: nodeData.v,
+          });
+        }
         if (
           oldLID &&
           oldLID !== existing.lID &&
@@ -251,6 +300,12 @@ export function diffDeskSnapshot(
       }
       manager.registerNode(newNode);
       addedNodes.push(newNode);
+      if (isDelta || existingMap.size > 0) {
+        logTextEdit("snapshot:add", newNode, {
+          isDelta,
+          remoteV: nodeData.v,
+        });
+      }
     }
   }
 
@@ -338,7 +393,11 @@ export function diffDeskSnapshot(
     if (!isNodeBeingEdited(manager.pageNode, dirtyNodes, dirtyNodeIds)) {
       const currentDB = toDB(manager.pageNode);
       if (!areNodesEqual(currentDB, snapshot.pageNode)) {
-        fromDB(snapshot.pageNode, manager.pageNode);
+        applyServerState(manager.pageNode, snapshot.pageNode, {
+          manager,
+          recalculateListPosition: false,
+          render: false,
+        });
         core.desk?.updateTitle();
       }
     }
