@@ -3,6 +3,7 @@ import { core } from "@/features/core/core";
 import { createTitleHistoryCommand } from "@/features/core/commands/historyCommands";
 import VTextEdit from "../VNode/VTextEdit";
 import { logTextEdit } from "../textEditDebugLogger";
+import { TextEditStateMachine } from "../textEditState";
 
 
 import TFrame from "./TFrame";
@@ -10,6 +11,10 @@ import type { LNode_TEClone } from "./LNode_TEClone";
 
 export class LNode_TextEdit extends LNode {
   isEditMode: boolean = false;
+  /** Конечный автомат редактирования: idle → editing → committing → idle. `isEditMode` — его производное. */
+  readonly editState = new TextEditStateMachine((phase) => {
+    this.isEditMode = phase === "editing";
+  });
   isCreatedByEnter: boolean = false;
   declare vNode?: VTextEdit;
 
@@ -64,7 +69,7 @@ export class LNode_TextEdit extends LNode {
     }
     core.mode.textEditing = true; // = DESK_MODE.TEXT_EDIT
     core.mode.textNode = true;
-    this.isEditMode = true;
+    this.editState.transition("editing");
     logTextEdit("turnOn_EditTitleMode", this, { startTitle: this.startTitle });
     // this.title = this.title; //так надо
     // this.elMove.turnOff()
@@ -77,7 +82,15 @@ export class LNode_TextEdit extends LNode {
     }
   }
   turnOff_EditTitleMode() {
-    if (!this.isEditMode) return;
+    if (!this.editState.transition("committing")) return;
+    try {
+      this.commitTitleEdit();
+    } finally {
+      this.editState.transition("idle");
+    }
+  }
+
+  protected commitTitleEdit() {
     logTextEdit("turnOff_EditTitleMode", this, {
       title: this.title,
       startTitle: this.startTitle,
@@ -86,7 +99,6 @@ export class LNode_TextEdit extends LNode {
     });
     core.mode.textEditing = false;
     core.mode.textNode = false;
-    this.isEditMode = false;
     document.removeEventListener("keydown", this.turnOf_edit_byEsc);
 
     const text = (this.title || "").trim();

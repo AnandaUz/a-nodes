@@ -1,6 +1,7 @@
 import { core } from "../core/core";
 import { NODE_TYPES } from "./node-registry";
 import { fromDB, toDB } from "@shared/types/INodeDB";
+import { applyIncomingState } from "./incomingStateApplier";
 import { applyServerState } from "./applyServerState";
 import type { INodeSnapshot } from "@shared/types/INodeDB";
 import type { DeskSnapshot } from "../core/interfaces";
@@ -60,9 +61,10 @@ export function applyPendingRemoteUpdate(
     return;
   }
   const prevTitle = node.title;
-  applyServerState(node, data, {
-    manager,
-    preserveTitle: options?.preserveTitle,
+  applyIncomingState(node, data, {
+    source: "pending",
+    isProtected: false,
+    apply: { manager, preserveTitle: options?.preserveTitle },
   });
   if (options?.preserveTitle) {
     node.lastSyncedSnapshot = { ...data, t: data.t ?? "" };
@@ -221,7 +223,10 @@ export function diffDeskSnapshot(
           remoteText: nodeData.t,
           remoteV: nodeData.v,
         });
-        existing.pendingRemoteUpdate = nodeData;
+        applyIncomingState(existing, nodeData, {
+          source: "sse",
+          isProtected: true,
+        });
         continue;
       }
       const currentDB: INodeSnapshot =
@@ -231,11 +236,12 @@ export function diffDeskSnapshot(
       if (!areNodesEqual(currentDB, nodeData)) {
         const oldLID = existing.lID;
         const prevTitle = existing.title;
-        applyServerState(existing, nodeData, {
-          manager,
-          recalculateListPosition: false,
-          render: false,
+        const result = applyIncomingState(existing, nodeData, {
+          source: "sse",
+          isProtected: false,
+          apply: { manager, recalculateListPosition: false, render: false },
         });
+        if (result !== "applied") continue;
         if (prevTitle !== existing.title || oldLID !== existing.lID) {
           logTextEdit("snapshot:update", existing, {
             isDelta,
@@ -246,14 +252,6 @@ export function diffDeskSnapshot(
             remoteV: nodeData.v,
           });
         }
-        if (
-          oldLID &&
-          oldLID !== existing.lID &&
-          manager.nodesByLID.get(oldLID) === existing
-        ) {
-          manager.nodesByLID.delete(oldLID);
-        }
-        manager.registerNode(existing);
         updatedNodes.push(existing);
       }
     } else {

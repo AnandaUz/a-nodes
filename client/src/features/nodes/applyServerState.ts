@@ -1,6 +1,12 @@
-import { fromDB, type INodeDB, type INodeSnapshot } from "@shared/types/INodeDB";
+import {
+  fromDB,
+  type INodeDB,
+  type INodeSnapshot,
+} from "@shared/types/INodeDB";
 import type { LNode } from "./LNode/LNode";
 import type { NodeManager } from "./NodeManager";
+import { rulesToKeepLocal } from "./fieldOwnership";
+import { assertInvariant } from "./devInvariants";
 
 export interface ApplyServerStateContext {
   manager?: NodeManager | undefined;
@@ -11,9 +17,24 @@ export interface ApplyServerStateContext {
 }
 
 /**
+ * Серверное состояние старше известной клиенту серверной версии (`baseV`) — его нужно
+ * отбросить без `pendingRemoteUpdate` и ручных проверок у вызывающего.
+ */
+export function isStaleServerState(
+  node: Pick<LNode, "baseV">,
+  data: Pick<INodeSnapshot, "v">,
+): boolean {
+  return (
+    typeof data.v === "number" &&
+    typeof node.baseV === "number" &&
+    data.v < node.baseV
+  );
+}
+
+/**
  * Применяет серверное состояние к существующей живой ноде.
  * В отличие от `fromDB()` (гидратации новой ноды), защищает клиентские поля
- * (`title` в edit-режиме, `lID`, позицию ребёнка списка при `x/y == null`)
+ * по таблице владения (`NODE_FIELD_OWNERSHIP`), отбрасывает устаревшие версии
  * и пересчитывает раскладку списка ровно один раз.
  */
 export function applyServerState(
@@ -21,6 +42,8 @@ export function applyServerState(
   data: INodeSnapshot | INodeDB,
   ctx?: ApplyServerStateContext,
 ): LNode {
+  if (isStaleServerState(node, data)) return node;
+
   const activeEl =
     typeof document !== "undefined" ? document.activeElement : null;
   const isEditing =
@@ -28,31 +51,26 @@ export function applyServerState(
     Boolean(
       node.isEditMode || (activeEl && node.vNode?.body?.contains(activeEl)),
     );
-  const shouldPreserveTitle = Boolean(ctx?.preserveTitle || isEditing);
 
   const oldLID = node.lID;
-  const prevTitle = node.title;
-  const prevX = node.x;
-  const prevY = node.y;
-  const wasListChild = Boolean(node.list?.parentNode || node.list?.parentLID);
+  const prev = { title: node.title, x: node.x, y: node.y };
+  const wasListMember = Boolean(node.list?.parentNode || node.list?.parentLID);
 
   fromDB(data, node);
 
-  if (oldLID && (isEditing || !node.lID)) {
-    node.lID = oldLID;
-  }
-
-  if (shouldPreserveTitle) {
-    node.title = prevTitle;
-  }
-
-  const isListChild = Boolean(
-    node.list?.parentNode || node.list?.parentLID || wasListChild,
-  );
-  if (isListChild && ((data.x == null && data.y == null) || isEditing)) {
-    node.x = prevX;
-    node.y = prevY;
-  }
+  const keepLocal = rulesToKeepLocal({
+    isEditing,
+    preserveTitle: Boolean(ctx?.preserveTitle),
+    isListMember:
+      wasListMember || Boolean(node.list?.parentNode || node.list?.parentLID),
+    serverHasNoPosition: data.x == null && data.y == null,
+    hadLocalLID: Boolean(oldLID),
+    serverLIDMissing: !node.lID,
+  });
+  if (keepLocal.includes("lID")) node.lID = oldLID;
+  if (keepLocal.includes("title")) node.title = prev.title;
+  if (keepLocal.includes("x")) node.x = prev.x;
+  if (keepLocal.includes("y")) node.y = prev.y;
 
   if (ctx?.manager) {
     if (
@@ -82,6 +100,26 @@ export function applyServerState(
     node.vNode?.render?.();
     node.vNode?.renderSVG?.();
     ctx?.manager?.spatialIndex?.update?.(node);
+  }
+
+  assertInvariant(
+    !(isEditing && oldLID && node.lID !== oldLID),
+    "lIDChangedInEditMode",
+    node,
+    { oldLID, newLID: node.lID },
+  );
+  if (ctx?.recalculateListPosition !== false) {
+    assertInvariant(
+      !(
+        node.list?.parentNode &&
+        node.list.tab >= 0 &&
+        node.x === 0 &&
+        node.y === 0
+      ),
+      "listChildAtOrigin",
+      node,
+      { x: node.x, y: node.y, tab: node.list?.tab },
+    );
   }
 
   return node;

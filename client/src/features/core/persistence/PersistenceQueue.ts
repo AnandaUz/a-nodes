@@ -1,6 +1,6 @@
 import type { LNode } from "@/features/nodes/LNode/LNode";
 import { applyPendingRemoteUpdate } from "@/features/nodes/nodeSnapshotDiff";
-import { applyServerState } from "@/features/nodes/applyServerState";
+import { applyIncomingState } from "@/features/nodes/incomingStateApplier";
 import {
   toDBWithDirtyFields,
   patchLIDInS,
@@ -436,13 +436,17 @@ export class PersistenceQueue {
                 serverTitle: mergedDoc.t,
                 localTitle: targetNode.title,
               });
-              targetNode.pendingRemoteUpdate = mergedDoc;
+              applyIncomingState(targetNode, mergedDoc, {
+                source: "saveResponse",
+                isProtected: true,
+              });
               targetNode.lastSyncedSnapshot = serverSnap;
             } else {
               const prevTitle = targetNode.title;
-              applyServerState(targetNode, mergedDoc, {
-                manager: core.nodeManager,
-                isEditMode: false,
+              applyIncomingState(targetNode, mergedDoc, {
+                source: "saveResponse",
+                isProtected: false,
+                apply: { manager: core.nodeManager, isEditMode: false },
               });
               if (prevTitle !== targetNode.title) {
                 logTextEdit("persistence:fromDB_overwroteTitle", targetNode, {

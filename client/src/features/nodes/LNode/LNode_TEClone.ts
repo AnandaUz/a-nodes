@@ -140,8 +140,15 @@ export class LNode_TEClone extends LNode_TextEdit {
     super.turnOn_EditTitleMode();
   }
   turnOff_EditTitleMode() {
-    if (!this.isEditMode) return;
-    this.isEditMode = false;
+    if (!this.editState.transition("committing")) return;
+    try {
+      this.commitCloneEdit();
+    } finally {
+      this.editState.transition("idle");
+    }
+  }
+
+  private commitCloneEdit() {
     core.mode.textEditing = false;
     core.mode.textNode = false;
     document.removeEventListener("keydown", this.turnOf_edit_byEsc);

@@ -14,16 +14,45 @@ export interface TextEditLogEntry {
 declare global {
   interface Window {
     __textEditLogs?: TextEditLogEntry[];
+    __setTextEditLogging?: (on: boolean | null) => void;
   }
 }
 
-const MAX_LOGS = 200;
+const MAX_LOGS = 400;
+/** localStorage-флаг: "1" — логи включены всегда, "0" — выключены всегда, иначе — только в dev-сборке. */
+export const TEXT_EDIT_LOG_FLAG_KEY = "anodes:debug:textEdit";
+
+export function isTextEditLoggingEnabled(): boolean {
+  try {
+    if (typeof localStorage !== "undefined") {
+      const flag = localStorage.getItem(TEXT_EDIT_LOG_FLAG_KEY);
+      if (flag === "1") return true;
+      if (flag === "0") return false;
+    }
+    const env = (import.meta as { env?: { DEV?: boolean } }).env;
+    return Boolean(env?.DEV);
+  } catch {
+    return false;
+  }
+}
+
+/** `true`/`false` — принудительно включить/выключить, `null` — вернуть поведение по умолчанию. */
+export function setTextEditLogging(on: boolean | null): void {
+  if (typeof localStorage === "undefined") return;
+  if (on === null) localStorage.removeItem(TEXT_EDIT_LOG_FLAG_KEY);
+  else localStorage.setItem(TEXT_EDIT_LOG_FLAG_KEY, on ? "1" : "0");
+}
+
+if (typeof window !== "undefined") {
+  window.__setTextEditLogging = setTextEditLogging;
+}
 
 export function logTextEdit(
   event: string,
   node: any,
   details?: Record<string, unknown>,
 ): void {
+  if (!isTextEditLoggingEnabled()) return;
   const domText = node?.vNode?.titleEl?.innerText;
   const nodeTitle = node?.title;
   const isEditMode = node?.isEditMode;
@@ -83,10 +112,38 @@ export function logTextEdit(
     return;
   }
 
+  if (event.startsWith("node:disappeared") || event.startsWith("node:unmounted") || event.startsWith("node:offscreen") || event.startsWith("node:hidden") || event.startsWith("node:hardDelete")) {
+    entry.stack = new Error().stack;
+    console.warn(
+      `%c[TextEdit:${event}] Нода скрыта/удалена/уведена с экрана!`,
+      "background: #ea580c; color: white; font-weight: bold; padding: 2px 6px; border-radius: 4px;",
+      {
+        lID,
+        id,
+        event,
+        nodeTitle,
+        domText,
+        details,
+        stack: entry.stack,
+      },
+    );
+    return;
+  }
+
   if (event.startsWith("enter:")) {
     console.log(
       `%c[TextEdit:${event}]%c lID:${lID ?? "?"} id:${id ?? "-"} text:"${nodeTitle ?? ""}" dom:"${domText ?? ""}"`,
       "background: #7c3aed; color: white; font-weight: bold; padding: 1px 5px; border-radius: 3px;",
+      "color: inherit;",
+      details ?? "",
+    );
+    return;
+  }
+
+  if (event.startsWith("snapshot:") || event.startsWith("persistence:")) {
+    console.log(
+      `%c[TextEdit:${event}]%c lID:${lID ?? "?"} id:${id ?? "-"} text:"${nodeTitle ?? ""}"`,
+      "background: #0f766e; color: white; font-weight: bold; padding: 1px 5px; border-radius: 3px;",
       "color: inherit;",
       details ?? "",
     );

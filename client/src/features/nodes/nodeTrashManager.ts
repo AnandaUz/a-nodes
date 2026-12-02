@@ -6,6 +6,7 @@ import type { LNode_TextEdit } from "./LNode/LNode_TextEdit";
 import type { Command } from "../core/interfaces";
 import type { NodeManager } from "./NodeManager";
 import { syncNodeDOMVisibility } from "./nodeTreeUtils";
+import { logTextEdit } from "./textEditDebugLogger";
 
 /**
  * @contract
@@ -20,6 +21,12 @@ export function putNodeInTrash(
   node: LNode,
   withClones: boolean = false,
 ): void {
+  logTextEdit("node:disappeared:putNodeInTrash", node, {
+    inTrash: node.inTrash,
+    repeatMode: node.repeatMode?.mode,
+    title: node.title,
+    withClones,
+  });
   if (node.type === NODE_TYPES.TEXT_EDIT_CLONE.id) {
     (node as any).cleanupHighlight?.();
   }
@@ -32,6 +39,7 @@ export function putNodeInTrash(
     node.repeatMode.date = null;
   }
 
+  logTextEdit("node:trash:putNodeInTrash", node, { withClones, title: node.title });
   if (node.repeatMode.mode > 0 || (node.repeatMode.date && !isOneTimeExpired)) {
     if (node.repeatMode.mode > 0) {
       const nextDate = Tools.getNextWeekday(node.repeatMode.mode);
@@ -240,6 +248,11 @@ export function removeAllClones(manager: NodeManager, node: LNode): void {
 }
 
 export function hardDeleteNode(manager: NodeManager, node: LNode): void {
+  logTextEdit("node:disappeared:hardDeleteNode", node, {
+    inTrash: node.inTrash,
+    title: node.title,
+    stack: new Error().stack,
+  });
   if (node.isLockedInOutFrame) return;
   if (node.type === NODE_TYPES.TEXT_EDIT_CLONE.id) {
     (node as any).cleanupHighlight?.();

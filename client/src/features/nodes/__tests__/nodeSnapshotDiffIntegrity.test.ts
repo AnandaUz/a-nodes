@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { NodeManager } from "../NodeManager";
-import { diffDeskSnapshot } from "../nodeSnapshotDiff";
+import { diffDeskSnapshot, applyPendingRemoteUpdate } from "../nodeSnapshotDiff";
 import { NODE_TYPES } from "../node-registry";
 import type { LNode_TextEdit } from "../LNode/LNode_TextEdit";
 
@@ -89,5 +89,44 @@ describe("Целостность графа при diffDeskSnapshot (Этап 6)
     expect(child.list.parentNode).toBeNull();
     expect(child.list.parentLID).toBe(0);
     expect(child.list.tab).toBe(0);
+  });
+
+  it("applyPendingRemoteUpdate сохраняет lID и координаты дочерней ноды списка при пустых x/y в снимке", () => {
+    const parent = manager.addNode(NODE_TYPES.TEXT_EDIT.id) as LNode_TextEdit;
+    parent._id = "parent-id";
+    parent.lID = 100;
+    parent.x = 500;
+    parent.y = 200;
+    manager.registerNode(parent);
+
+    const child = manager.addNode(NODE_TYPES.TEXT_EDIT.id) as LNode_TextEdit;
+    child._id = "child-id";
+    child.lID = 2771;
+    child.x = 500;
+    child.y = 225;
+    child.title = "локальный текст";
+    child.list.parentLID = 100;
+    child.list.parentNode = parent;
+    child.list.index = 0;
+    if (!parent.list.children) parent.list.children = new Set();
+    parent.list.children.add(child);
+    manager.registerNode(child);
+
+    child.pendingRemoteUpdate = {
+      _id: "child-id",
+      T: NODE_TYPES.TEXT_EDIT.id,
+      t: "",
+      x: null,
+      y: null,
+      v: 1,
+    };
+
+    applyPendingRemoteUpdate(child, manager, { preserveTitle: true });
+
+    expect(child.lID).toBe(2771);
+    expect(manager.getNodeByLID(2771)).toBe(child);
+    expect(child.x).toBe(500);
+    expect(child.y).toBe(200);
+    expect(child.title).toBe("локальный текст");
   });
 });
