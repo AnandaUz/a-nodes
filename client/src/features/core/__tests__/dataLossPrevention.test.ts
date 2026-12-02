@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   setSnapshot: vi.fn(),
   getPendingMutations: vi.fn(),
   savePendingMutations: vi.fn(),
+  removePendingMutationEntry: vi.fn(),
 }));
 
 vi.mock("@/router", () => ({
@@ -29,6 +30,7 @@ vi.mock("@services/storage", async (importOriginal) => {
     },
     getPendingMutations: mocks.getPendingMutations,
     savePendingMutations: mocks.savePendingMutations,
+    removePendingMutationEntry: mocks.removePendingMutationEntry,
   };
 });
 vi.mock("@services/auth.service", async (importOriginal) => ({
@@ -926,5 +928,64 @@ describe("Anti-Data-Loss Suite: гарантии сохранности данн
       const bytes = new TextEncoder().encode(String(body)).length;
       expect(bytes).toBeLessThanOrEqual(56 * 1024);
     }
+  });
+
+  it("18. initHydration только читает мутации из стора: перенос и удаление орфанов — зона ответственности стора", async () => {
+    const { PersistenceHydrator } = await import("../persistence/PersistenceHydrator");
+    const hydrator = new PersistenceHydrator();
+
+    mocks.getSnapshot.mockResolvedValue({
+      nodes: [{ _id: "n-orphan", t: "Старая версия", v: 1, x: 0, y: 0, T: 1 }],
+      pageNode: null,
+    });
+    mocks.getPendingMutations.mockResolvedValue({
+      nodes: [],
+      deletedIds: ["del-orphan-1"],
+      updatedAt: Date.now(),
+    });
+    mocks.savePendingMutations.mockClear();
+    mocks.removePendingMutationEntry.mockClear();
+
+    const restoredDirtyNodes = new Map<string, any>();
+    const pendingDeleteIds = new Set<string>();
+
+    await hydrator.initHydration("desk-orphan", restoredDirtyNodes, pendingDeleteIds);
+
+    expect(pendingDeleteIds.has("del-orphan-1")).toBe(true);
+    expect(mocks.savePendingMutations).not.toHaveBeenCalled();
+    expect(mocks.removePendingMutationEntry).not.toHaveBeenCalled();
+  });
+
+  it("19. loadFreshSnapshot вызывает onPersistPendingMutations при отбрасывании устаревших restoredDirtyNodes", async () => {
+    const { PersistenceHydrator } = await import("../persistence/PersistenceHydrator");
+    const hydrator = new PersistenceHydrator();
+
+    const restoredDirtyNodes = new Map<string, any>([
+      ["n-stale", { _id: "n-stale", t: "Устаревший черновик", baseV: 1, v: 1, x: 0, y: 0, T: 1 }],
+    ]);
+    const onPersistPendingMutations = vi.fn();
+
+    mocks.api.loadNodes.mockResolvedValue({
+      nodes: [{ _id: "n-stale", t: "Свежая серверная версия", v: 3, x: 0, y: 0, T: 1 }],
+      pageNode: null,
+      breadcrumbs: [],
+      serverTime: new Date().toISOString(),
+    });
+
+    await hydrator.loadFreshSnapshot({
+      deskId: "desk-stale",
+      cachedSnapshot: null,
+      restoredDirtyNodes,
+      serverClockOffsetMs: 0,
+      isPendingOrInFlightDelete: () => false,
+      getProtectedDirtySet: () => ({ nodes: new Set(), ids: new Set() }),
+      hasPendingMutations: () => restoredDirtyNodes.size > 0,
+      isUnmounted: () => false,
+      onCacheCurrentNodes: vi.fn(),
+      onPersistPendingMutations,
+    });
+
+    expect(restoredDirtyNodes.has("n-stale")).toBe(false);
+    expect(onPersistPendingMutations).toHaveBeenCalledTimes(1);
   });
 });

@@ -155,6 +155,7 @@ export class PersistenceHydrator {
     hasPendingMutations: () => boolean;
     isUnmounted: () => boolean;
     onCacheCurrentNodes: () => void;
+    onPersistPendingMutations?: () => void;
   }): Promise<{
     lastServerTime: string | null;
     lastBreadcrumbs: BreadcrumbItem[] | null;
@@ -172,6 +173,7 @@ export class PersistenceHydrator {
       hasPendingMutations,
       isUnmounted,
       onCacheCurrentNodes,
+      onPersistPendingMutations,
     } = options;
 
     let lastServerTime: string | null = null;
@@ -198,6 +200,7 @@ export class PersistenceHydrator {
         }
       }
       if (Array.isArray(response.nodes)) {
+        let removedStale = false;
         for (const sNode of response.nodes) {
           if (!sNode._id) continue;
           const restored = restoredDirtyNodes.get(sNode._id);
@@ -206,7 +209,11 @@ export class PersistenceHydrator {
             this.isRestoredNodeStale(restored, sNode, currentClockOffsetMs)
           ) {
             restoredDirtyNodes.delete(sNode._id);
+            removedStale = true;
           }
+        }
+        if (removedStale) {
+          onPersistPendingMutations?.();
         }
       }
       const nodes = (response.nodes || []).filter(
@@ -275,6 +282,7 @@ export class PersistenceHydrator {
     hasPendingMutations: () => boolean;
     isUnmounted: () => boolean;
     onCacheCurrentNodes: () => void;
+    onPersistPendingMutations?: () => void;
     onStatusChange: () => void;
   }): Promise<{
     lastServerTime: string | null;

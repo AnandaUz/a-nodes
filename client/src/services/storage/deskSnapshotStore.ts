@@ -52,7 +52,7 @@ interface StoredSnapshotRecord {
   updatedAt: number;
 }
 
-interface StoredMutationsRecord {
+interface LegacyMutationsRecord {
   deskId: string;
   nodes: INodeDB[];
   deletedIds: string[];
@@ -70,9 +70,14 @@ interface StoredMutationsRecordV2 {
 }
 
 const DB_NAME = "anodes_storage";
-const DB_VERSION = 3;
+/**
+ * Версии схемы:
+ * 3 — два стора pending_mutations (legacy) и pending_mutations_v2;
+ * 4 — единственный владелец pending_mutations_v2, legacy-стор мигрирован и удалён.
+ */
+const DB_VERSION = 4;
 const STORE_NAME = "desk_snapshots";
-const MUTATIONS_STORE_NAME = "pending_mutations";
+const LEGACY_MUTATIONS_STORE_NAME = "pending_mutations";
 const MUTATIONS_STORE_NAME_V2 = "pending_mutations_v2";
 const MAX_SNAPSHOTS = 50;
 const MAX_MEMORY_FALLBACK = 20;
@@ -197,14 +202,12 @@ class DeskSnapshotStore {
         const req = indexedDB.open(DB_NAME, DB_VERSION);
         req.onupgradeneeded = () => {
           const db = req.result;
+          const upgradeTx = req.transaction;
           if (!db.objectStoreNames.contains(STORE_NAME)) {
             const store = db.createObjectStore(STORE_NAME, {
               keyPath: "deskId",
             });
             store.createIndex("updatedAt", "updatedAt");
-          }
-          if (!db.objectStoreNames.contains(MUTATIONS_STORE_NAME)) {
-            db.createObjectStore(MUTATIONS_STORE_NAME, { keyPath: "deskId" });
           }
           if (!db.objectStoreNames.contains(MUTATIONS_STORE_NAME_V2)) {
             const storeV2 = db.createObjectStore(MUTATIONS_STORE_NAME_V2, {
@@ -213,6 +216,41 @@ class DeskSnapshotStore {
             storeV2.createIndex("deskId", "deskId");
             storeV2.createIndex("userId", "userId");
             storeV2.createIndex("updatedAt", "updatedAt");
+          }
+          // Миграция v3 → v4: переносим записи legacy-стора в v2 и удаляем его.
+          if (db.objectStoreNames.contains(LEGACY_MUTATIONS_STORE_NAME)) {
+            if (upgradeTx) {
+              const legacyStore = upgradeTx.objectStore(
+                LEGACY_MUTATIONS_STORE_NAME,
+              );
+              const v2Store = upgradeTx.objectStore(MUTATIONS_STORE_NAME_V2);
+              const cursorReq = legacyStore.openCursor();
+              cursorReq.onsuccess = () => {
+                const cursor = cursorReq.result;
+                if (cursor) {
+                  const rec = cursor.value as LegacyMutationsRecord;
+                  if (
+                    (rec.nodes?.length ?? 0) > 0 ||
+                    (rec.deletedIds?.length ?? 0) > 0
+                  ) {
+                    const storageKey = `${rec.deskId}::legacy`;
+                    v2Store.put({
+                      storageKey,
+                      deskId: rec.deskId,
+                      clientId: "legacy",
+                      nodes: rec.nodes || [],
+                      deletedIds: rec.deletedIds || [],
+                      updatedAt: rec.updatedAt ?? Date.now(),
+                    } satisfies StoredMutationsRecordV2);
+                  }
+                  cursor.continue();
+                } else {
+                  db.deleteObjectStore(LEGACY_MUTATIONS_STORE_NAME);
+                }
+              };
+            } else {
+              db.deleteObjectStore(LEGACY_MUTATIONS_STORE_NAME);
+            }
           }
         };
         req.onblocked = () => {
@@ -385,9 +423,6 @@ class DeskSnapshotStore {
       try {
         const stores = [
           STORE_NAME,
-          ...(db.objectStoreNames.contains(MUTATIONS_STORE_NAME)
-            ? [MUTATIONS_STORE_NAME]
-            : []),
           ...(db.objectStoreNames.contains(MUTATIONS_STORE_NAME_V2)
             ? [MUTATIONS_STORE_NAME_V2]
             : []),
@@ -445,52 +480,27 @@ class DeskSnapshotStore {
 
     return new Promise((resolve) => {
       try {
-        const storeNames = [
-          ...(db.objectStoreNames.contains(MUTATIONS_STORE_NAME_V2)
-            ? [MUTATIONS_STORE_NAME_V2]
-            : []),
-          ...(db.objectStoreNames.contains(MUTATIONS_STORE_NAME)
-            ? [MUTATIONS_STORE_NAME]
-            : []),
-        ];
+        const storeNames = db.objectStoreNames.contains(MUTATIONS_STORE_NAME_V2)
+          ? [MUTATIONS_STORE_NAME_V2]
+          : [];
         if (storeNames.length === 0) return resolve();
 
         const tx = db.transaction(storeNames, "readwrite");
-        if (db.objectStoreNames.contains(MUTATIONS_STORE_NAME_V2)) {
-          const storeV2 = tx.objectStore(MUTATIONS_STORE_NAME_V2);
-          if (isEmpty) {
-            storeV2.delete(storageKey);
-          } else {
-            const userId = getCurrentUserId();
-            const record: StoredMutationsRecordV2 = {
-              storageKey,
-              deskId: key,
-              clientId,
-              ...(userId ? { userId: String(userId) } : {}),
-              nodes,
-              deletedIds,
-              updatedAt: Date.now(),
-            };
-            storeV2.put(record);
-          }
-        }
-
-        if (
-          db.objectStoreNames.contains(MUTATIONS_STORE_NAME) &&
-          clientId === "default"
-        ) {
-          const store = tx.objectStore(MUTATIONS_STORE_NAME);
-          if (isEmpty) {
-            store.delete(key);
-            if (key !== deskId) store.delete(deskId);
-          } else {
-            store.put({
-              deskId: key,
-              nodes,
-              deletedIds,
-              updatedAt: Date.now(),
-            });
-          }
+        const storeV2 = tx.objectStore(MUTATIONS_STORE_NAME_V2);
+        if (isEmpty) {
+          storeV2.delete(storageKey);
+        } else {
+          const userId = getCurrentUserId();
+          const record: StoredMutationsRecordV2 = {
+            storageKey,
+            deskId: key,
+            clientId,
+            ...(userId ? { userId: String(userId) } : {}),
+            nodes,
+            deletedIds,
+            updatedAt: Date.now(),
+          };
+          storeV2.put(record);
         }
 
         tx.oncomplete = () => resolve();
@@ -534,12 +544,16 @@ class DeskSnapshotStore {
       );
 
       if (records.length > 0) {
-        return this.mergeMutationRecords(
-          records,
-          key,
-          currentClientId,
-          aliveTabs,
-          options?.excludeAliveOtherTabs,
+        return this.resolveMergedMutations(
+          deskId,
+          this.mergeMutationRecords(
+            records,
+            key,
+            currentClientId,
+            aliveTabs,
+            options?.excludeAliveOtherTabs,
+          ),
+          options?.currentClientId,
         );
       }
     }
@@ -570,45 +584,48 @@ class DeskSnapshotStore {
     }
 
     if (memoryRecords.length > 0) {
-      return this.mergeMutationRecords(
-        memoryRecords,
-        key,
-        currentClientId,
-        aliveTabs,
-        options?.excludeAliveOtherTabs,
+      return this.resolveMergedMutations(
+        deskId,
+        this.mergeMutationRecords(
+          memoryRecords,
+          key,
+          currentClientId,
+          aliveTabs,
+          options?.excludeAliveOtherTabs,
+        ),
+        options?.currentClientId,
       );
-    }
-
-    // 3. Legacy store fallback
-    if (db && db.objectStoreNames.contains(MUTATIONS_STORE_NAME)) {
-      const legacyRecord = await new Promise<StoredMutationsRecord | null>(
-        (resolve) => {
-          try {
-            const tx = db.transaction(MUTATIONS_STORE_NAME, "readonly");
-            const store = tx.objectStore(MUTATIONS_STORE_NAME);
-            const req = store.get(key);
-            req.onsuccess = () =>
-              resolve((req.result as StoredMutationsRecord) || null);
-            req.onerror = () => resolve(null);
-          } catch {
-            resolve(null);
-          }
-        },
-      );
-
-      if (
-        legacyRecord &&
-        (legacyRecord.nodes?.length > 0 || legacyRecord.deletedIds?.length > 0)
-      ) {
-        return {
-          nodes: legacyRecord.nodes || [],
-          deletedIds: legacyRecord.deletedIds || [],
-          updatedAt: legacyRecord.updatedAt,
-        };
-      }
     }
 
     return null;
+  }
+
+  /**
+   * Единственный владелец pendingMutations: если при чтении найдены осиротевшие
+   * записи других клиентов, стор сам переносит их под текущий clientId и
+   * удаляет орфаны — вызывающему коду это знать не нужно.
+   */
+  private async resolveMergedMutations(
+    deskId: string,
+    result: { merged: PendingMutations; orphanKeys: string[] } | null,
+    explicitClientId: string | undefined,
+  ): Promise<PendingMutations | null> {
+    if (!result) return null;
+    const { merged, orphanKeys } = result;
+    if (orphanKeys.length > 0 && explicitClientId) {
+      await this.enqueueWrite(deskId, async () => {
+        await this.writePendingMutationsToDB(
+          deskId,
+          merged.nodes,
+          merged.deletedIds,
+          explicitClientId,
+        );
+        for (const orphanKey of orphanKeys) {
+          await this.removePendingMutationEntry(orphanKey);
+        }
+      });
+    }
+    return merged;
   }
 
   private mergeMutationRecords(
@@ -617,7 +634,7 @@ class DeskSnapshotStore {
     currentClientId: string,
     aliveTabs: Set<string>,
     excludeAliveOtherTabs?: boolean,
-  ): PendingMutations | null {
+  ): { merged: PendingMutations; orphanKeys: string[] } | null {
     const validRecords = records.filter((rec) => {
       if (
         excludeAliveOtherTabs &&
@@ -641,12 +658,12 @@ class DeskSnapshotStore {
     const nodesMap = new Map<string, INodeDB>();
     const deletedIdsSet = new Set<string>();
     let maxUpdatedAt = 0;
-    const consumedOrphanKeys: string[] = [];
+    const orphanKeys: string[] = [];
     const activeKey = `${scopedDeskId}::${currentClientId}`;
 
     for (const rec of validRecords) {
       if (rec.storageKey !== activeKey && rec.storageKey) {
-        consumedOrphanKeys.push(rec.storageKey);
+        orphanKeys.push(rec.storageKey);
       }
       maxUpdatedAt = Math.max(maxUpdatedAt, rec.updatedAt ?? 0);
       for (const n of rec.nodes || []) {
@@ -659,10 +676,12 @@ class DeskSnapshotStore {
     }
 
     return {
-      nodes: Array.from(nodesMap.values()),
-      deletedIds: Array.from(deletedIdsSet),
-      updatedAt: maxUpdatedAt,
-      ...(consumedOrphanKeys.length > 0 ? { consumedOrphanKeys } : {}),
+      merged: {
+        nodes: Array.from(nodesMap.values()),
+        deletedIds: Array.from(deletedIdsSet),
+        updatedAt: maxUpdatedAt,
+      },
+      orphanKeys,
     };
   }
 
@@ -784,6 +803,12 @@ class DeskSnapshotStore {
 
   async removePendingMutationEntry(storageKey: string): Promise<void> {
     this.mutationsFallback.delete(storageKey);
+    const legacySuffix = "::legacy";
+    if (storageKey.endsWith(legacySuffix)) {
+      this.mutationsFallback.delete(
+        storageKey.slice(0, -legacySuffix.length),
+      );
+    }
     const db = await this.getDB();
     if (db && db.objectStoreNames.contains(MUTATIONS_STORE_NAME_V2)) {
       try {
