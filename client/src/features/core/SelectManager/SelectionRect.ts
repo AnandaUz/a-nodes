@@ -1,4 +1,5 @@
 import { core } from "../core";
+import { logTextEdit } from "@/features/nodes/textEditDebugLogger";
 
 export default class SelectionRect {
   private el: HTMLDivElement;
@@ -29,12 +30,18 @@ export default class SelectionRect {
     }
     const target = e.target as HTMLElement | null;
     if (document.querySelector(".desk-scene") && !target?.closest(".desk-scene")) return;
-    if (target?.closest(".vNode, .frame-bg")) return;
+    if (target?.closest(".vNode, .frame-bg, c-nodes-menu, c-mobi-submenu, .c-popup, .page-title, .desk-hint-popup")) return;
 
     if (core.mode.textEditing) {
+      logTextEdit("desk:pointerdown:blurEditing", null, {
+        targetTag: target?.tagName,
+        targetClass: target?.className,
+        selectedNodesCount: core.selectManager.selectedNodes.size,
+      });
       (document.activeElement as HTMLElement)?.blur();
       core.selectManager.selectedNodes.forEach((node) => {
         if (node.isEditMode) {
+          logTextEdit("desk:pointerdown:turnOffNode", node);
           node.turnOff_EditTitleMode?.();
         }
       });

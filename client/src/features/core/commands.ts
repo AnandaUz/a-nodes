@@ -4,6 +4,7 @@ import { editorCommands } from "./commands/editorCommands";
 import { clipboardCommands } from "./commands/clipboardCommands";
 import { nodeCreationCommands, nodeActionCommands } from "./commands/nodeCommands";
 import { transformCommands, clearLastHiddenNodes } from "./commands/transformCommands";
+import { logTextEdit } from "@/features/nodes/textEditDebugLogger";
 
 export type { UICommand };
 
@@ -55,6 +56,80 @@ export const commands: UICommand[] = [
             execute: () => (core.desk?.viewport as any)?.setScale?.(2),
           },
         ],
+      },
+    ],
+  },
+  {
+    label: "отладка",
+    children: [
+      {
+        label: "скопировать лог",
+        description: "Скопировать компактный лог TextEdit и выбранных нод в буфер обмена",
+        execute: async () => {
+          const allLogs = (typeof window !== "undefined" && window.__textEditLogs) ? window.__textEditLogs : [];
+          // Берем последние 80 записей, чтобы не раздувать контекст и токены
+          const recentLogs = allLogs.slice(-80);
+          const selectedNodes = core.selectManager?.selectedNodes;
+          const activeNodes = selectedNodes && selectedNodes.size > 0
+            ? Array.from(selectedNodes).map((node) => {
+                const title = node.title ? `"${node.title}"` : '""';
+                const dom = (node.vNode as any)?.titleEl?.innerText;
+                const domPart = dom !== undefined ? ` dom:"${dom}"` : "";
+                const editPart = (node as any).isEditMode ? " [EDIT]" : "";
+                return `Node #${node.lID ?? "?"} (${node._id ?? "?"}) title:${title}${domPart}${editPart}`;
+              })
+            : [];
+
+          const activeEl = typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null;
+          const sp = core.serverPersistence as any;
+          const stateLine = [
+            `mode:{textEditing:${core.mode.textEditing},selectedCount:${core.mode.selectedVNodeCount}}`,
+            `activeEl:${activeEl ? `${activeEl.tagName}.${activeEl.className || ""}[ce=${activeEl.isContentEditable}]` : "none"}`,
+            sp
+              ? `persistence:{saving:${Boolean(sp.isSaving)},dirty:${sp.dirtyNodes?.size ?? 0},inFlight:${sp.inFlightDirtyNodes?.size ?? 0},del:${sp.pendingDeleteIds?.size ?? 0},retries:${sp.retryCount ?? 0},err:${sp.lastError ?? "none"},sse:${sp.sseClient?.isConnected ?? "?"}}`
+              : "persistence:none",
+          ].join(" | ");
+
+          const formattedLogs = recentLogs.map((entry) => {
+            const time = entry.time || "";
+            const event = entry.event;
+            const nid = entry.lID !== undefined ? `#${entry.lID}` : (entry.id ?? "");
+            const t = entry.nodeTitle !== undefined ? ` title:"${entry.nodeTitle}"` : "";
+            const d = entry.domText !== undefined ? ` dom:"${entry.domText}"` : "";
+            const edit = entry.isEditMode ? " [EDIT]" : "";
+            let extra = "";
+            if (entry.details && Object.keys(entry.details).length > 0) {
+              try {
+                extra = " " + JSON.stringify(entry.details);
+              } catch {}
+            }
+            const stackPart = entry.stack ? `\n  STACK: ${entry.stack.split("\n").slice(0, 3).join(" -> ")}` : "";
+            return `${time} [${event}] ${nid}${t}${d}${edit}${extra}${stackPart}`;
+          });
+
+          const summary = [
+            `=== LOG DUMP (${new Date().toLocaleTimeString()}, total: ${allLogs.length}, shown: ${recentLogs.length}) ===`,
+            `State: ${stateLine}`,
+            activeNodes.length > 0 ? `Selected nodes (${activeNodes.length}):\n` + activeNodes.join("\n") : "Selected nodes: none",
+            "\nEvents:",
+            formattedLogs.length > 0 ? formattedLogs.join("\n") : "No events recorded",
+            "=== END ===",
+          ].join("\n");
+
+          if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+            try {
+              await navigator.clipboard.writeText(summary);
+              console.log("[Debug] Компактный лог скопирован в буфер обмена", {
+                totalLogs: allLogs.length,
+                shownLogs: recentLogs.length,
+              });
+            } catch (err) {
+              console.error("[Debug] Ошибка копирования в буфер обмена:", err);
+            }
+          } else {
+            console.warn("[Debug] navigator.clipboard недоступен");
+          }
+        },
       },
     ],
   },
@@ -151,7 +226,8 @@ export function initCommands(signal?: AbortSignal): () => void {
         .join("+");
 
       const cmd = map.get(pressed);
-      if (!cmd || !cmd.execute) return;
+      const isEnterKey =
+        e.key === "Enter" || e.code === "Enter" || e.code === "NumpadEnter";
 
       const activeEl = document.activeElement as HTMLElement | null;
       const isNodeTitleEditor = Boolean(
@@ -168,11 +244,37 @@ export function initCommands(signal?: AbortSignal): () => void {
             (activeEl.isContentEditable && !activeEl.closest(".el-title")) ||
             activeEl.closest("input, textarea")),
       );
+      const isEditing = Boolean(core.mode.textEditing || isNodeTitleEditor);
+      const when = cmd?.when || "canvas";
+
+      if (isEnterKey) {
+        const blockedReason = !cmd || !cmd.execute
+          ? "no_cmd"
+          : isFormInput
+            ? "isFormInput"
+            : when !== "always" && when === "canvas" && isEditing
+              ? "when_canvas_but_editing"
+              : when !== "always" && when === "editing" && !isEditing
+                ? "when_editing_but_not_editing"
+                : null;
+        logTextEdit("global:keydown:enter", core.selectManager?.selectedNodes?.values()?.next()?.value, {
+          pressed,
+          blockedReason,
+          isEditing,
+          isNodeTitleEditor,
+          textEditingMode: core.mode.textEditing,
+          activeElTag: activeEl?.tagName,
+          activeElClass: activeEl?.className,
+          isFormInput,
+          cmdFound: Boolean(cmd),
+          cmdWhen: cmd?.when,
+          selectedCount: core.mode.selectedVNodeCount,
+        });
+      }
+
+      if (!cmd || !cmd.execute) return;
       if (isFormInput) return;
 
-      const isEditing = Boolean(core.mode.textEditing || isNodeTitleEditor);
-
-      const when = cmd.when || "canvas";
       if (when !== "always") {
         if (when === "canvas" && isEditing) return;
         if (when === "editing" && !isEditing) return;

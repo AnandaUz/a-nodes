@@ -7,6 +7,7 @@ import { tabSyncChannel } from "@/services/storage/tabSyncChannel";
 import { flushPendingViaKeepalive } from "../persistenceKeepalive";
 import type { PersistenceQueue } from "./PersistenceQueue";
 import type { PersistenceDeltaSync } from "./PersistenceDeltaSync";
+import { logTextEdit } from "@/features/nodes/textEditDebugLogger";
 
 export const DEBOUNCE_MS = 1000;
 
@@ -62,6 +63,11 @@ export class PersistenceSaver {
 
     try {
       if (snapshot.length > 0) {
+        logTextEdit("persistence:saveStart", itemsToSend[0]?.node, {
+          count: snapshot.length,
+          deleteCount: deleteIds.length,
+          ids: snapshot.slice(0, 5).map((n) => n._id || "new"),
+        });
         try {
           const saveRes = await api.saveNodes(snapshot, signal);
           queue.inFlightRestoredNodes.clear();
@@ -106,6 +112,14 @@ export class PersistenceSaver {
           queue.inFlightDirtyNodes.clear();
           const { isAuth, isBadRequest, isOtherTerminal, msg } =
             queue.classifySaveError(err);
+          logTextEdit("persistence:saveError", itemsToSend[0]?.node, {
+            msg,
+            isAuth,
+            isBadRequest,
+            isOtherTerminal,
+            retryCount: queue.retryCount,
+            count: snapshot.length,
+          });
 
           if (isAuth) {
             queue.restoreItemsToQueue(itemsToSend, this.ctx.isUnmounted());

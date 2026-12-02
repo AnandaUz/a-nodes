@@ -593,5 +593,72 @@ describe("ServerPersistence", () => {
       expect(node.x).toBe(300);
       expect(node.y).toBe(400);
     });
+
+    it("restoredDirtyNodes применяет mergedNodes к живой ноде и пересчитывает позиции детей списка", async () => {
+      const parent = makeNode("parent_list");
+      const setPositionForChildren = vi.fn();
+      parent.list = { setPositionForChildren } as any;
+
+      const child = makeNode("restored_h2");
+      child.v = 4;
+      child.list = { parentNode: parent, mainParent: parent } as any;
+      child.vNode = {
+        body: { contains: () => false },
+        applyPosition: vi.fn(),
+        render: vi.fn(),
+        renderSVG: vi.fn(),
+      } as any;
+
+      const prevManager = core.nodeManager;
+      core.nodeManager = {
+        getNodeById: vi.fn((id: string) => (id === "restored_h2" ? child : undefined)),
+        spatialIndex: { update: vi.fn() },
+      } as any;
+
+      try {
+        mocks.getPendingMutations.mockResolvedValueOnce({
+          nodes: [
+            {
+              _id: "restored_h2",
+              T: 1,
+              t: "Заголовок",
+              v: 4,
+              baseV: 4,
+              dirtyFields: ["text"],
+            },
+          ],
+          deletedIds: [],
+          updatedAt: Date.now(),
+        });
+
+        mocks.api.saveNodes.mockResolvedValueOnce({
+          ids: ["restored_h2"],
+          versions: { restored_h2: 37 },
+          mergedNodes: [
+            {
+              _id: "restored_h2",
+              T: 1,
+              t: "Заголовок",
+              v: 37,
+              exData: { h: "h2" },
+            },
+          ],
+          serverTime: new Date().toISOString(),
+        });
+
+        const sp2 = new ServerPersistence({ apiUrl: "/api/desks", deskId: "root" });
+        core.serverPersistence = sp2;
+        await sp2.init();
+        await (sp2 as any).save();
+
+        expect(child.exData?.h).toBe("h2");
+        expect(child.v).toBe(37);
+        expect(child.vNode?.render).toHaveBeenCalled();
+        expect(setPositionForChildren).toHaveBeenCalledTimes(1);
+        sp2.unmount();
+      } finally {
+        core.nodeManager = prevManager;
+      }
+    });
   });
 });

@@ -279,6 +279,7 @@ export class ServerPersistence {
           hasPendingMutations: () => this.queue.hasPendingMutations(),
           isUnmounted: () => this.isUnmounted || core.serverPersistence !== this,
           onCacheCurrentNodes: () => this.cacheCurrentNodes(),
+          onPersistPendingMutations: () => this.queue.persistPendingMutations(this.opts.deskId),
         })
         .then((res) => {
           if (res.lastServerTime) {
@@ -319,6 +320,7 @@ export class ServerPersistence {
         hasPendingMutations: () => this.queue.hasPendingMutations(),
         isUnmounted: () => this.isUnmounted || core.serverPersistence !== this,
         onCacheCurrentNodes: () => this.cacheCurrentNodes(),
+        onPersistPendingMutations: () => this.queue.persistPendingMutations(this.opts.deskId),
         onStatusChange: () => this.refreshSyncStatus(),
       });
       if (res.lastServerTime) {
