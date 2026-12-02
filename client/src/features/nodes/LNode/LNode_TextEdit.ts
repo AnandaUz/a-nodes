@@ -3,7 +3,6 @@ import { core } from "@/features/core/core";
 import { createTitleHistoryCommand } from "@/features/core/commands/historyCommands";
 import VTextEdit from "../VNode/VTextEdit";
 import { logTextEdit } from "../textEditDebugLogger";
-import { applyPendingRemoteUpdate } from "../nodeSnapshotDiff";
 
 
 import TFrame from "./TFrame";
@@ -53,6 +52,9 @@ export class LNode_TextEdit extends LNode {
 
   turnOn_EditTitleMode() {
     if (core.mode.selectedVNodeCount > 1) {
+      logTextEdit("turnOn_EditTitleMode:aborted", this, {
+        selectedVNodeCount: core.mode.selectedVNodeCount,
+      });
       return;
     }
     this.startTitle = this.title;
@@ -76,8 +78,6 @@ export class LNode_TextEdit extends LNode {
   }
   turnOff_EditTitleMode() {
     if (!this.isEditMode) return;
-    const titleChanged =
-      this.startTitle !== undefined && this.startTitle !== this.title;
     logTextEdit("turnOff_EditTitleMode", this, {
       title: this.title,
       startTitle: this.startTitle,
@@ -125,12 +125,6 @@ export class LNode_TextEdit extends LNode {
       }
     }
     this.save();
-
-    if (this.pendingRemoteUpdate && core.nodeManager) {
-      applyPendingRemoteUpdate(this, core.nodeManager, {
-        preserveTitle: titleChanged || Boolean(this.title),
-      });
-    }
 
     const oldTitle = this.startTitle;
     const newTitle = this.title;
