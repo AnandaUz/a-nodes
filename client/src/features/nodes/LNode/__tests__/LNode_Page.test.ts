@@ -566,4 +566,22 @@ describe("LNode_Page (!нодаПайдж) и режим фрейма", () => {
     const headers = children.filter((ch) => ch.isOutGroupHeader);
     expect(headers).toHaveLength(2);
   });
+
+  it("применяет и сбрасывает класс цвета текста (has-text-color) при изменении exData.tColor", () => {
+    const pageNode = createTestPageNode();
+
+    expect(pageNode.vNode?.body.classList.contains("has-text-color")).toBe(false);
+
+    pageNode.exData = { tColor: "36" };
+    pageNode.vNode?.render();
+
+    expect(pageNode.vNode?.body.style.getPropertyValue("--color")).toBe("36");
+    expect(pageNode.vNode?.body.classList.contains("has-text-color")).toBe(true);
+
+    pageNode.exData.tColor = "";
+    pageNode.vNode?.render();
+
+    expect(pageNode.vNode?.body.style.getPropertyValue("--color")).toBe("");
+    expect(pageNode.vNode?.body.classList.contains("has-text-color")).toBe(false);
+  });
 });

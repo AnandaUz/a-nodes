@@ -129,4 +129,28 @@ describe("Целостность графа при diffDeskSnapshot (Этап 6)
     expect(child.y).toBe(200);
     expect(child.title).toBe("локальный текст");
   });
+
+  it("diffDeskSnapshot при обновлении snapshot.pageNode не регистрирует manager.pageNode в manager.nodes", () => {
+    diffDeskSnapshot(
+      manager,
+      {
+        nodes: [],
+        pageNode: {
+          _id: "6af196eecd99b1a7ccf76eeb",
+          T: NODE_TYPES.PAGE.id,
+          t: "Тестовая страница",
+          x: 100,
+          y: 179,
+          v: 1,
+        },
+      },
+      { isDelta: false },
+    );
+
+    expect(manager.pageNode).toBeDefined();
+    expect(manager.pageNode?._id).toBe("6af196eecd99b1a7ccf76eeb");
+    expect(manager.pageNode?.title).toBe("Тестовая страница");
+    expect(manager.nodes.has(manager.pageNode!)).toBe(false);
+    expect(manager.nodesById.has("6af196eecd99b1a7ccf76eeb")).toBe(false);
+  });
 });

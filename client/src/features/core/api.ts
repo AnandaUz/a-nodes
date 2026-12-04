@@ -5,6 +5,23 @@ import {
 import { router } from "@/router";
 import type { INodeDB } from "@shared/types/INodeDB";
 
+export interface TrashNodeItem {
+  _id: string;
+  T: number;
+  t: string;
+  lU: string;
+  pI: string | null;
+  pageTitle: string;
+}
+
+export interface RestoreTrashResult {
+  success: boolean;
+  restoredIds: string[];
+  deskId: string;
+  serverTime: string;
+  affectedPageIds: string[];
+}
+
 class API {
   private API_URL = import.meta.env.VITE_API_URL;
   readonly clientId: string =
@@ -240,6 +257,44 @@ class API {
       affectedPageIds: json?.affectedPageIds,
       ids: json?.ids ?? ids,
     };
+  }
+
+  async getTrashNodes(signal?: AbortSignal): Promise<TrashNodeItem[]> {
+    const res = await this.get<{ items: TrashNodeItem[] }>(
+      "/nodes/trash",
+      signal ? { signal } : undefined,
+    );
+    return Array.isArray(res?.items) ? res.items : [];
+  }
+
+  async restoreTrashNode(id: string): Promise<RestoreTrashResult> {
+    return this.post<RestoreTrashResult>(`/nodes/trash/${id}/restore`);
+  }
+
+  async purgeTrashNode(
+    id: string,
+  ): Promise<{ success: boolean; deletedId: string; deletedCount: number }> {
+    const res = await this.fetchWithAuth(`/nodes/trash/${id}`, {
+      method: "DELETE",
+    });
+    if (!res.ok) {
+      throw new Error(`Ошибка удаления ноды из базы: HTTP ${res.status}`);
+    }
+    return (await res.json()) as {
+      success: boolean;
+      deletedId: string;
+      deletedCount: number;
+    };
+  }
+
+  async clearAllTrash(): Promise<{ success: boolean; deletedCount: number }> {
+    const res = await this.fetchWithAuth("/nodes/trash", {
+      method: "DELETE",
+    });
+    if (!res.ok) {
+      throw new Error(`Ошибка очистки корзины: HTTP ${res.status}`);
+    }
+    return (await res.json()) as { success: boolean; deletedCount: number };
   }
 }
 

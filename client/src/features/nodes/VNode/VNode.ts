@@ -329,8 +329,10 @@ export class VNode {
       } else {
       }
       this.body.style.setProperty("--color", c);
+      this.body.classList.add("has-text-color");
     } else {
       this.body.style.removeProperty("--color");
+      this.body.classList.remove("has-text-color");
     }
     const bgColor = this.node.exData?.bgColor;
     if (bgColor) {

@@ -5,6 +5,7 @@ import { clipboardCommands } from "./commands/clipboardCommands";
 import { nodeCreationCommands, nodeActionCommands } from "./commands/nodeCommands";
 import { transformCommands, clearLastHiddenNodes } from "./commands/transformCommands";
 import { logTextEdit } from "@/features/nodes/textEditDebugLogger";
+import { openTrashModal } from "@/components/c-trash-modal";
 
 export type { UICommand };
 
@@ -132,6 +133,11 @@ export const commands: UICommand[] = [
         },
       },
     ],
+  },
+  {
+    label: "корзина",
+    description: "Открыть корзину удалённых нод",
+    execute: () => openTrashModal(),
   },
 ];
 

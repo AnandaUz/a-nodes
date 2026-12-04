@@ -16,6 +16,12 @@ import {
   resolveParentDeskIds,
 } from "../services/node.service";
 import { sseService, type SSEClient } from "../services/sse.service";
+import {
+  clearAllTrash,
+  getTrashNodes,
+  purgeTrashNode,
+  restoreTrashNode,
+} from "../services/nodeTrash.service";
 
 export interface BroadcastAffectedDesksOptions {
   deskIds: Iterable<string>;
@@ -683,5 +689,125 @@ export const quickAddNodeController = async (req: Request, res: Response) => {
           : "Ошибка быстрого добавления ноды"
         : "Ошибка быстрого добавления ноды";
     res.status(status).json({ message });
+  }
+};
+
+export const getTrashNodesController = async (req: Request, res: Response) => {
+  try {
+    const userId = (req as AuthRequest).user?.id;
+    if (!userId) {
+      return res.status(401).json({ message: "Требуется авторизация" });
+    }
+    const items = await getTrashNodes(userId);
+    return res.json({ items });
+  } catch (err: unknown) {
+    console.error("[getTrashNodes Error]:", err);
+    return res.status(500).json({ message: "Ошибка получения корзины" });
+  }
+};
+
+export const restoreTrashNodeController = async (
+  req: Request,
+  res: Response,
+) => {
+  try {
+    const userId = (req as AuthRequest).user?.id;
+    if (!userId) {
+      return res.status(401).json({ message: "Требуется авторизация" });
+    }
+    const id = req.params["id"] as string;
+    if (!id || !isValidObjectId(id)) {
+      return res.status(400).json({ message: "Некорректный ID ноды" });
+    }
+
+    const result = await restoreTrashNode(id, userId);
+    if (result.restoredIds.length === 0) {
+      return res.status(404).json({ message: "Нода не найдена в корзине" });
+    }
+
+    const senderId = (req.headers["x-client-id"] as string) || undefined;
+    await broadcastAffectedDesks({
+      deskIds: result.affectedPageIds.length > 0
+        ? result.affectedPageIds
+        : [result.deskId || "root"],
+      nodeIds: result.restoredIds,
+      userId,
+      senderId,
+      serverTime: result.serverTime,
+    });
+
+    return res.json({
+      success: true,
+      restoredIds: result.restoredIds,
+      deskId: result.deskId,
+      serverTime: result.serverTime.toISOString(),
+      affectedPageIds: result.affectedPageIds,
+    });
+  } catch (err: unknown) {
+    const status =
+      typeof (err as { status?: number })?.status === "number"
+        ? (err as { status: number }).status
+        : 500;
+    if (status >= 500) {
+      console.error("[restoreTrashNode Error]:", err);
+    }
+    return res.status(status).json({
+      message:
+        err instanceof Error ? err.message : "Ошибка восстановления ноды",
+    });
+  }
+};
+
+export const purgeTrashNodeController = async (req: Request, res: Response) => {
+  try {
+    const userId = (req as AuthRequest).user?.id;
+    if (!userId) {
+      return res.status(401).json({ message: "Требуется авторизация" });
+    }
+    const id = req.params["id"] as string;
+    if (!id || !isValidObjectId(id)) {
+      return res.status(400).json({ message: "Некорректный ID ноды" });
+    }
+
+    const result = await purgeTrashNode(id, userId);
+    if (result.deletedCount === 0) {
+      return res.status(404).json({ message: "Нода не найдена в корзине" });
+    }
+
+    return res.json({
+      success: true,
+      deletedId: result.deletedId,
+      deletedCount: result.deletedCount,
+    });
+  } catch (err: unknown) {
+    const status =
+      typeof (err as { status?: number })?.status === "number"
+        ? (err as { status: number }).status
+        : 500;
+    if (status >= 500) {
+      console.error("[purgeTrashNode Error]:", err);
+    }
+    return res.status(status).json({
+      message:
+        err instanceof Error ? err.message : "Ошибка удаления ноды из базы",
+    });
+  }
+};
+
+export const clearTrashController = async (req: Request, res: Response) => {
+  try {
+    const userId = (req as AuthRequest).user?.id;
+    if (!userId) {
+      return res.status(401).json({ message: "Требуется авторизация" });
+    }
+
+    const result = await clearAllTrash(userId);
+    return res.json({
+      success: true,
+      deletedCount: result.deletedCount,
+    });
+  } catch (err: unknown) {
+    console.error("[clearTrash Error]:", err);
+    return res.status(500).json({ message: "Ошибка очистки корзины" });
   }
 };

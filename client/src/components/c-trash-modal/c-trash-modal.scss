@@ -1,0 +1,232 @@
+:host {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  background: rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(3px);
+  align-items: center;
+  justify-content: center;
+  font-family: "Montserrat", system-ui, -apple-system, sans-serif;
+}
+
+:host([open]) {
+  display: flex;
+}
+
+.trash-dialog {
+  background: linear-gradient(180deg, #faf9f7 0%, #f1efec 100%);
+  color: #1f1f1f;
+  border-radius: 10px;
+  width: 92%;
+  max-width: 680px;
+  max-height: 82vh;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.18);
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  overflow: hidden;
+}
+
+.trash-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 14px 20px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.1);
+
+  h3 {
+    margin: 0;
+    font-size: 1.05rem;
+    font-weight: 600;
+    color: #1f1f1f;
+  }
+
+  .btn-close {
+    background: transparent;
+    border: none;
+    color: rgba(0, 0, 0, 0.6);
+    font-size: 1.15rem;
+    cursor: pointer;
+    padding: 4px 8px;
+    border-radius: 4px;
+
+    &:hover {
+      background: rgba(0, 0, 0, 0.07);
+      color: #000000;
+    }
+  }
+}
+
+.trash-toolbar {
+  padding: 10px 20px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+  display: flex;
+  gap: 10px;
+  align-items: center;
+
+  .trash-search {
+    flex: 1;
+    padding: 7px 12px;
+    border-radius: 6px;
+    border: 1px solid rgba(0, 0, 0, 0.14);
+    background: #ffffff;
+    color: #1f1f1f;
+    font-family: inherit;
+    font-size: 0.88rem;
+    outline: none;
+
+    &::placeholder {
+      color: rgba(0, 0, 0, 0.42);
+    }
+
+    &:focus {
+      border-color: #ef7700;
+    }
+  }
+}
+
+.trash-list {
+  padding: 14px 20px;
+  overflow-y: auto;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.trash-empty {
+  color: rgba(0, 0, 0, 0.5);
+  text-align: center;
+  padding: 28px 0;
+  font-size: 0.92rem;
+}
+
+.trash-error {
+  color: #c53030;
+  text-align: center;
+  padding: 20px 0;
+  font-size: 0.9rem;
+}
+
+.trash-item {
+  background: #ffffff;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  border-radius: 8px;
+  padding: 10px 14px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+
+  &:hover {
+    background: #fcfbfa;
+    border-color: rgba(0, 0, 0, 0.14);
+  }
+}
+
+.trash-item-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.trash-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.78rem;
+  color: rgba(0, 0, 0, 0.58);
+}
+
+.trash-item-page {
+  color: #d94302;
+  font-weight: 500;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.trash-item-type {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.06);
+  color: rgba(0, 0, 0, 0.7);
+  font-size: 0.72rem;
+}
+
+.trash-item-title {
+  font-size: 0.92rem;
+  font-weight: 500;
+  color: #1f1f1f;
+  word-break: break-word;
+  white-space: pre-wrap;
+  line-height: 1.35;
+}
+
+.trash-item-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.trash-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 20px;
+  border-top: 1px solid rgba(0, 0, 0, 0.09);
+  background: rgba(0, 0, 0, 0.03);
+}
+
+.trash-count {
+  font-size: 0.84rem;
+  color: rgba(0, 0, 0, 0.65);
+}
+
+.btn-trash {
+  padding: 6px 12px;
+  border-radius: 5px;
+  border: 1px solid rgba(0, 0, 0, 0.14);
+  background: #ffffff;
+  color: #1f1f1f;
+  font-family: inherit;
+  font-size: 0.83rem;
+  cursor: pointer;
+  transition: background 0.15s, opacity 0.15s;
+  white-space: nowrap;
+
+  &:hover:not(:disabled) {
+    background: #ebebeb;
+  }
+
+  &:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+
+  &.btn-restore {
+    background: #eaf3fd;
+    border-color: #9ec5f0;
+    color: #16599c;
+
+    &:hover:not(:disabled) {
+      background: #d6e9fb;
+    }
+  }
+
+  &.btn-delete {
+    background: #fdeeee;
+    border-color: #f0b2b2;
+    color: #b82b27;
+
+    &:hover:not(:disabled) {
+      background: #fadada;
+    }
+  }
+}

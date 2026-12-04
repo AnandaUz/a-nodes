@@ -1,4 +1,5 @@
 import { core, EVENTS } from "../core/core";
+import api, { type RestoreTrashResult } from "../core/api";
 import Tools from "../core/Tools";
 import { NODE_TYPES } from "./node-registry";
 import type { LNode } from "./LNode/LNode";
@@ -290,4 +291,49 @@ export function hardDeleteNode(manager: NodeManager, node: LNode): void {
     parent.list?.setPositionForChildren();
     parent.vNode?.renderSVG();
   }
+}
+
+/**
+ * Восстанавливает ноду (и её детей) из модального окна корзины,
+ * синхронизирует текущую доску и записывает операцию в стек Ctrl+Z.
+ */
+export async function restoreFromTrashModal(
+  id: string,
+): Promise<RestoreTrashResult> {
+  const result = await api.restoreTrashNode(id);
+  const currentDeskId = core.serverPersistence?.deskId || "root";
+  const isCurrentDesk =
+    result.deskId === currentDeskId ||
+    result.affectedPageIds.includes(currentDeskId);
+
+  if (isCurrentDesk && core.serverPersistence) {
+    await core.serverPersistence.refreshDelta(result.serverTime);
+
+    const manager = core.nodeManager;
+    if (manager && core.history && result.restoredIds.length > 0) {
+      const restoredNodes = result.restoredIds
+        .map((rId) => manager.getNodeById(rId))
+        .filter((n): n is LNode => Boolean(n));
+
+      if (restoredNodes.length > 0) {
+        core.history.push({
+          execute: () => {
+            for (const n of restoredNodes) {
+              restoreNodeFromTrash(manager, n, false);
+            }
+          },
+          undo: () => {
+            for (let i = restoredNodes.length - 1; i >= 0; i--) {
+              const n = restoredNodes[i];
+              if (n && !n.inTrash) {
+                putNodeInTrash(manager, n, false);
+              }
+            }
+          },
+        });
+      }
+    }
+  }
+
+  return result;
 }

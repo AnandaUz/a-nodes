@@ -59,7 +59,7 @@ describe("Viewport - панорамирование и зумирование", 
 
     // 2. Не отпуская среднюю кнопку, зумируем колесиком
     const wheelEvent = new WheelEvent("wheel", {
-      deltaY: -100, // zoom in (factor = 1.15)
+      deltaY: -100, // zoom in (factor = 1.2)
       bubbles: true,
     });
     Object.defineProperty(wheelEvent, "clientX", { value: 200 });
@@ -67,13 +67,13 @@ describe("Viewport - панорамирование и зумирование", 
     scene.dispatchEvent(wheelEvent);
 
     // После зумирования в точке (200, 200):
-    // newScale = 1.15
-    // newX = 200 - (200 - 0) * 1.15 = -30
-    // newY = 200 - (200 - 0) * 1.15 = -30
+    // newScale = 1.2
+    // newX = 200 - (200 - 0) * 1.2 = -40
+    // newY = 200 - (200 - 0) * 1.2 = -40
     const stateAfterZoom = viewport.getState();
-    expect(stateAfterZoom.scale).toBeCloseTo(1.15, 2);
-    expect(stateAfterZoom.x).toBe(-30);
-    expect(stateAfterZoom.y).toBe(-30);
+    expect(stateAfterZoom.scale).toBeCloseTo(1.2, 2);
+    expect(stateAfterZoom.x).toBe(-40);
+    expect(stateAfterZoom.y).toBe(-40);
 
     // 3. Не отпуская скролл, двигаем мышь на 5px вправо (clientX = 205, clientY = 200)
     scene.dispatchEvent(
@@ -88,11 +88,11 @@ describe("Viewport - панорамирование и зумирование", 
     // Отрабатывает кадр анимации панорамирования
     vi.advanceTimersByTime(20);
 
-    // Ожидаем, что смещение будет сдвинуто на +5px от состояния после зума: (-30 + 5 = -25)
+    // Ожидаем, что смещение будет сдвинуто на +5px от состояния после зума: (-40 + 5 = -35)
     // При баге panOrigin оставался равным 0, и x скакал в (0 + 5 = 5)!
     const stateAfterMove = viewport.getState();
-    expect(stateAfterMove.x).toBe(-25);
-    expect(stateAfterMove.y).toBe(-30);
+    expect(stateAfterMove.x).toBe(-35);
+    expect(stateAfterMove.y).toBe(-40);
   });
 
   it("должен сохранять плавность при перемещении мыши до и после зумирования", () => {
@@ -123,20 +123,20 @@ describe("Viewport - панорамирование и зумирование", 
 
     // 3. Зумируем колесиком в текущей точке курсора (120, 110)
     const wheelEvent = new WheelEvent("wheel", {
-      deltaY: -100, // factor = 1.15
+      deltaY: -100, // factor = 1.2
       bubbles: true,
     });
     Object.defineProperty(wheelEvent, "clientX", { value: 120 });
     Object.defineProperty(wheelEvent, "clientY", { value: 110 });
     scene.dispatchEvent(wheelEvent);
 
-    // newScale = 1.15
-    // newX = 120 - (120 - 20) * 1.15 = 120 - 115 = 5
-    // newY = 110 - (110 - 10) * 1.15 = 110 - 115 = -5
+    // newScale = 1.2
+    // newX = 120 - (120 - 20) * 1.2 = 120 - 120 = 0
+    // newY = 110 - (110 - 10) * 1.2 = 110 - 120 = -10
     const stateAfterZoom = viewport.getState();
-    expect(stateAfterZoom.scale).toBeCloseTo(1.15, 2);
-    expect(stateAfterZoom.x).toBe(5);
-    expect(stateAfterZoom.y).toBe(-5);
+    expect(stateAfterZoom.scale).toBeCloseTo(1.2, 2);
+    expect(stateAfterZoom.x).toBe(0);
+    expect(stateAfterZoom.y).toBe(-10);
 
     // 4. Двигаем мышь еще на 10px (clientX = 130, clientY = 115)
     scene.dispatchEvent(
@@ -151,8 +151,8 @@ describe("Viewport - панорамирование и зумирование", 
 
     // Должен сместиться на +10px по X и +5px по Y относительно состояния после зума
     const finalState = viewport.getState();
-    expect(finalState.x).toBe(15);
-    expect(finalState.y).toBe(0);
+    expect(finalState.x).toBe(10);
+    expect(finalState.y).toBe(-5);
   });
 
   it("должен корректно отрабатывать горизонтальную прокрутку колесиком при зажатом скролле", () => {

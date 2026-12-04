@@ -1,12 +1,16 @@
 import { Router } from "express";
 import {
+  clearTrashController,
   deleteNodeController,
   deskEventsController,
   getDeskManifestController,
   getNodesByParentNodeId,
   getQuickTargetsController,
   getSSETicketController,
+  getTrashNodesController,
+  purgeTrashNodeController,
   quickAddNodeController,
+  restoreTrashNodeController,
   saveNodesController,
   userEventsController,
 } from "../controllers/node.controller";
@@ -37,6 +41,10 @@ router.use(authenticate);
 router.post("/sse-ticket", getSSETicketController); // Одноразовый короткоживущий билет для безопасного SSE
 router.post("/:nodeId/events-ticket", getSSETicketController); // Алиас билета для деска
 router.get("/events", userEventsController); // SSE поток событий пользователя (единое соединение на браузер)
+router.get("/trash", getTrashNodesController); // список нод в корзине
+router.post("/trash/:id/restore", restoreTrashNodeController); // восстановить ноду с детьми из корзины
+router.delete("/trash", clearTrashController); // полностью очистить корзину
+router.delete("/trash/:id", purgeTrashNodeController); // удалить ноду полностью из базы
 router.get("/:nodeId/events", deskEventsController); // SSE поток событий деска
 router.get("/:nodeId/manifest", getDeskManifestController); // Манифест версий деска
 router.get("/:nodeId", getNodesByParentNodeId); // вложенный desk

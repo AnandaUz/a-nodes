@@ -69,10 +69,6 @@ export const nodeCreationCommands: UICommand[] = [
           NODE_TYPES.PAGE.id,
         );
       if (newNode) {
-        if (newNode.frame) {
-          newNode.frame.turnOn_frameMode();
-          newNode.save();
-        }
         core.history.push({
           execute: () => core.nodeManager.restoreNodeFromTrash(newNode),
           undo: () => core.nodeManager.putNodeInTrash(newNode),

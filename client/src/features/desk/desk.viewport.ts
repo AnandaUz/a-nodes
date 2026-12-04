@@ -12,7 +12,7 @@ import { ViewportGestureController } from "./viewportGestures";
 
 export type { ViewportState };
 
-const SCALE_STEP = 0.15;
+const SCALE_STEP = 0.2;
 
 export class Viewport {
   private el: HTMLElement;
@@ -106,7 +106,10 @@ export class Viewport {
           if (zStr !== null) {
             const parsedScale = parseFloat(zStr);
             if (!Number.isNaN(parsedScale)) {
-              scale = Math.min(this.maxScale, Math.max(this.minScale, parsedScale));
+              scale = Math.min(
+                this.maxScale,
+                Math.max(this.minScale, parsedScale),
+              );
             }
           }
           return { x, y, scale };
@@ -157,7 +160,12 @@ export class Viewport {
     return screenToWorld(this.state, screenX, screenY);
   }
 
-  screenToWorldRect(rect: { x: number; y: number; width: number; height: number }): DOMRect {
+  screenToWorldRect(rect: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  }): DOMRect {
     const min = this.screenToWorld(rect.x, rect.y);
     const max = this.screenToWorld(rect.x + rect.width, rect.y + rect.height);
     const minX = Math.min(min.x, max.x);
@@ -372,14 +380,25 @@ export class Viewport {
     this.scene.addEventListener("pointercancel", this.onPointerUp);
     this.scene.addEventListener("wheel", this.onWheel, { passive: false });
 
-    this.scene.addEventListener("touchstart", this.gestureController.onTouchStart, {
-      passive: false,
-    });
-    this.scene.addEventListener("touchmove", this.gestureController.onTouchMove, {
-      passive: false,
-    });
+    this.scene.addEventListener(
+      "touchstart",
+      this.gestureController.onTouchStart,
+      {
+        passive: false,
+      },
+    );
+    this.scene.addEventListener(
+      "touchmove",
+      this.gestureController.onTouchMove,
+      {
+        passive: false,
+      },
+    );
     this.scene.addEventListener("touchend", this.gestureController.onTouchEnd);
-    this.scene.addEventListener("touchcancel", this.gestureController.onTouchCancel);
+    this.scene.addEventListener(
+      "touchcancel",
+      this.gestureController.onTouchCancel,
+    );
 
     window.addEventListener("keydown", this.onKeyDown);
     window.addEventListener("keyup", this.onKeyUp);
@@ -412,10 +431,22 @@ export class Viewport {
     this.scene.removeEventListener("wheel", this.onWheel);
 
     this.gestureController.destroy();
-    this.scene.removeEventListener("touchstart", this.gestureController.onTouchStart);
-    this.scene.removeEventListener("touchmove", this.gestureController.onTouchMove);
-    this.scene.removeEventListener("touchend", this.gestureController.onTouchEnd);
-    this.scene.removeEventListener("touchcancel", this.gestureController.onTouchCancel);
+    this.scene.removeEventListener(
+      "touchstart",
+      this.gestureController.onTouchStart,
+    );
+    this.scene.removeEventListener(
+      "touchmove",
+      this.gestureController.onTouchMove,
+    );
+    this.scene.removeEventListener(
+      "touchend",
+      this.gestureController.onTouchEnd,
+    );
+    this.scene.removeEventListener(
+      "touchcancel",
+      this.gestureController.onTouchCancel,
+    );
 
     window.removeEventListener("keydown", this.onKeyDown);
     window.removeEventListener("keyup", this.onKeyUp);

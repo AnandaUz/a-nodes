@@ -84,6 +84,10 @@
             padding-left: 12px;
         }
 
+        &.has-text-color .el-title {
+            color: hsl(var(--color), 70%, 40%);
+        }
+
         &.frame {
             background-color: #f4dff9;
             border: 1px solid #dba1e0;

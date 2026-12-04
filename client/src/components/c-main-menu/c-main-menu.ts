@@ -74,15 +74,26 @@ export class CMainMenu extends DisposableComponent {
         tabBtn.title = tabCmd.description;
       }
 
+      const hasChildren = Boolean(tabCmd.children && tabCmd.children.length > 0);
+
       tabBtn.addEventListener("click", (e) => {
         e.stopPropagation();
-        this.toggleTab(index);
+        if (hasChildren) {
+          this.toggleTab(index);
+        } else {
+          this.closeAll();
+          try {
+            tabCmd.execute?.(e);
+          } catch (err) {
+            console.warn("[MainMenu] Ошибка исполнения команды:", err);
+          }
+        }
       });
 
       wrapper.appendChild(tabBtn);
 
-      if (tabCmd.children && tabCmd.children.length > 0) {
-        const dropdown = this.createDropdown(tabCmd.children);
+      if (hasChildren) {
+        const dropdown = this.createDropdown(tabCmd.children!);
         wrapper.appendChild(dropdown);
       }
 

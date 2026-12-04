@@ -80,7 +80,9 @@ export function applyServerState(
     ) {
       ctx.manager.nodesByLID.delete(oldLID);
     }
-    ctx.manager.registerNode?.(node);
+    if (node !== ctx.manager.pageNode) {
+      ctx.manager.registerNode?.(node);
+    }
   }
 
   if (ctx?.recalculateListPosition !== false) {

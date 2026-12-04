@@ -644,6 +644,10 @@ export class ServerPersistence {
     void this.applyDelta();
   };
 
+  async refreshDelta(targetServerTime?: string): Promise<void> {
+    await this.applyDelta(targetServerTime);
+  }
+
   private async applyDelta(targetServerTime?: string): Promise<void> {
     await this.deltaSync.applyDelta({
       deskId: this.opts.deskId,
