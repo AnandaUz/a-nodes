@@ -210,20 +210,8 @@ export function processNodeLinksAndCompatibility(
   if (node.repeatMode.date) {
     const now = new Date();
     if (node.repeatMode.date < now) {
-      let changed = false;
       if (node.hiddenBD) {
         node.hiddenBD = false;
-        changed = true;
-      }
-      if (
-        !node.repeatMode.mode ||
-        node.repeatMode.mode <= 0 ||
-        !node.hiddenBD
-      ) {
-        node.repeatMode.date = null;
-        changed = true;
-      }
-      if (changed) {
         normalized = true;
         if (!isSilent) node.save();
       }

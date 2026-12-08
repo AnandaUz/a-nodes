@@ -329,7 +329,24 @@ export const daysFromStartDay = {
     if (diff < 0) return undefined;
     return Math.floor(diff / MS_PER_DAY) + 1;
   },
+  getDaysForYMD(year: number, month: number, day: number): number | undefined {
+    const targetUtcMs = Date.UTC(year, month - 1, day);
+    const diff = targetUtcMs - START_DATE_UTC_MS;
+    if (diff < 0) return undefined;
+    return Math.floor(diff / MS_PER_DAY) + 1;
+  },
 };
+
+export function extractRepeatFromD(d: number | null | undefined): {
+  mode: number;
+  days: number;
+} {
+  if (d === undefined || d === null) return { mode: 0, days: 0 };
+  const unsigned = d >>> 0;
+  const mode = (unsigned & 0x7) >>> 0;
+  const days = ((unsigned >>> 3) & 0x1fff) >>> 0;
+  return { mode, days };
+}
 
 // function daysDiff(d1: Date, d2: Date): number {
 //   const msDiff = Math.abs(d1.getTime() - d2.getTime());

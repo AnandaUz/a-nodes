@@ -7,6 +7,7 @@ import { connectDB, isDbReady, waitForDb } from "./db";
 import userRoutes from "./routes/user.routes";
 import authRoutes from "./routes/auth.routes";
 import nodeRoutes from "./routes/node.routes";
+import digestRoutes from "./routes/digest.routes";
 import { sseService } from "./services/sse.service";
 import { authLimiter, apiLimiter } from "./middleware/rateLimiters";
 
@@ -66,6 +67,7 @@ app.use(async (_req, res, next) => {
 app.use("/api/users", userRoutes);
 app.use("/api/auth", authRoutes);
 app.use("/nodes", nodeRoutes);
+app.use("/api/digest", digestRoutes);
 
 app.use(
   (

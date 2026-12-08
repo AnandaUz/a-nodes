@@ -12,7 +12,7 @@ import { ViewportGestureController } from "./viewportGestures";
 
 export type { ViewportState };
 
-const SCALE_STEP = 0.2;
+const SCALE_STEP = 0.3;
 
 export class Viewport {
   private el: HTMLElement;
