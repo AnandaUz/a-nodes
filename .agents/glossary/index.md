@@ -33,3 +33,4 @@
 | `!аутНода`, `!аутНод`, `!outNode` | [.agents/glossary/out-node.md](file:///a:/a-node_2.0/.agents/glossary/out-node.md) |
 | `!миниИконкаДозагрузки`, `!miniLoading`, `!миниЛоадер` | [.agents/glossary/mini-loading.md](file:///a:/a-node_2.0/.agents/glossary/mini-loading.md) |
 | `!пПрод`, `!pProd`, `!предпрод` | [.agents/glossary/pprod.md](file:///a:/a-node_2.0/.agents/glossary/pprod.md) |
+| `!бот`, `!ТГБот`, `!bot`, `!tgBot` | [.agents/glossary/bot.md](file:///a:/a-node_2.0/.agents/glossary/bot.md) |

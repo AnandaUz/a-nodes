@@ -146,6 +146,8 @@ export function diffDeskSnapshot(
     }
   }
 
+  const removedListParents = new Set<LNode>();
+
   // 1. Удаляем отсутствующие / помеченные в корзину с санитацией связей
   for (const node of toRemove) {
     logTextEdit("snapshot:remove", node, {
@@ -153,6 +155,10 @@ export function diffDeskSnapshot(
       inRemovedIds: Boolean(node._id && removedIdsSet.has(node._id)),
       hadFreshData: Boolean(node._id && snapshotMap.has(node._id)),
     });
+    const listRoot = node.list?.mainParent || node.list?.parentNode;
+    if (listRoot && listRoot !== node) {
+      removedListParents.add(listRoot);
+    }
     node.inTrash = true;
     core.selectManager?.selectedNodes.delete(node);
     node.unselect();
@@ -171,7 +177,11 @@ export function diffDeskSnapshot(
       node.list.children.clear();
     }
     if (node.list?.parentNode) {
-      node.list.parentNode.list?.children?.delete(node);
+      const parent = node.list.parentNode;
+      parent.list?.children?.delete(node);
+      parent.list?.invalidateChildrenOrder?.();
+      parent.list?.invalidateRectCache?.();
+      parent.vNode?.refreshListBtns?.();
       node.list.parentNode = null;
     }
 
@@ -482,6 +492,10 @@ export function diffDeskSnapshot(
     for (const n of [...addedNodes, ...updatedNodes, ...toRemove]) {
       const p = n.list?.mainParent || n.list?.parentNode;
       if (p && !p.inTrash) affectedParents.add(p);
+    }
+    for (const p of removedListParents) {
+      const root = p.list?.mainParent || p;
+      if (root && !root.inTrash) affectedParents.add(root);
     }
     for (const p of affectedParents) {
       p.list.setPositionForChildren();

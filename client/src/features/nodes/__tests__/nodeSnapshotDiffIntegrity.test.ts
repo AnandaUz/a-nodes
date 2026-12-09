@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { NodeManager } from "../NodeManager";
 import { diffDeskSnapshot, applyPendingRemoteUpdate } from "../nodeSnapshotDiff";
 import { NODE_TYPES } from "../node-registry";
@@ -152,5 +152,43 @@ describe("Целостность графа при diffDeskSnapshot (Этап 6)
     expect(manager.pageNode?.title).toBe("Тестовая страница");
     expect(manager.nodes.has(manager.pageNode!)).toBe(false);
     expect(manager.nodesById.has("6af196eecd99b1a7ccf76eeb")).toBe(false);
+  });
+
+  it("пересчитывает позиции группы без пробелов при удалении дочерней ноды в дельте", () => {
+    const parent = manager.addNode(NODE_TYPES.TEXT_EDIT.id) as LNode_TextEdit;
+    parent._id = "group-parent";
+    parent.x = 100;
+    parent.y = 100;
+    parent.lID = 10;
+    parent.list.isListOpen = true;
+    manager.registerNode(parent);
+
+    const child1 = manager.addNode(NODE_TYPES.TEXT_EDIT.id) as LNode_TextEdit;
+    child1._id = "group-child-1";
+    child1.lID = 11;
+    child1.list.parentLID = 10;
+    child1.list.parentNode = parent;
+    if (!parent.list.children) parent.list.children = new Set();
+    parent.list.children.add(child1);
+    manager.registerNode(child1);
+
+    const child2 = manager.addNode(NODE_TYPES.TEXT_EDIT.id) as LNode_TextEdit;
+    child2._id = "group-child-2";
+    child2.lID = 12;
+    child2.list.parentLID = 10;
+    child2.list.parentNode = parent;
+    parent.list.children.add(child2);
+    manager.registerNode(child2);
+
+    const setPosSpy = vi.spyOn(parent.list, "setPositionForChildren");
+
+    diffDeskSnapshot(
+      manager,
+      { nodes: [], pageNode: null, removedIds: ["group-child-1"] },
+      { isDelta: true },
+    );
+
+    expect(Boolean(parent.list.children?.has(child1))).toBe(false);
+    expect(setPosSpy).toHaveBeenCalledTimes(1);
   });
 });

@@ -257,4 +257,51 @@ describe("Клоны, !нодПайдж (LNode_OutProxy) и !репитМод", 
     await Promise.resolve();
     expect(applySpy).toHaveBeenCalledWith(afterSnaps);
   });
+
+  it("deleteNodesFamilyWithHistory оптимистично удаляет ноду и клоны до ответа сервера", async () => {
+    core.serverPersistence = undefined as any;
+    const manager = core.nodeManager;
+    const main = manager.createNode({
+      type: NODE_TYPES.TEXT_EDIT.id,
+      x: 0,
+      y: 0,
+    }) as LNode_TextEdit;
+    main._id = "main-opt";
+    main.title = "Главная";
+
+    const clone = manager.create_TextEditCloneNode(main, 50, 50);
+    clone._id = "clone-opt";
+    manager.registerNode(clone);
+
+    let resolveDelete!: (val: any) => void;
+    const deletePromise = new Promise((res) => {
+      resolveDelete = res;
+    });
+    vi.spyOn(api, "deleteNodesFamily").mockReturnValue(deletePromise as any);
+
+    core.serverPersistence = {
+      refreshDelta: vi.fn().mockResolvedValue(undefined),
+      hasPendingDirtyNodes: () => false,
+      flushNow: vi.fn(),
+    } as any;
+
+    const actionPromise = deleteNodesFamilyWithHistory(manager, [main], true);
+
+    expect(main.inTrash).toBe(true);
+    expect(clone.inTrash).toBe(true);
+    expect(manager.getNodeById("main-opt")).toBeUndefined();
+    expect(manager.getNodeById("clone-opt")).toBeUndefined();
+
+    resolveDelete({
+      success: true,
+      deletedIds: ["main-opt", "clone-opt"],
+      updatedIds: [],
+      promotedIds: [],
+      affectedPageIds: [],
+      beforeSnapshots: [],
+      afterSnapshots: [],
+      serverTime: "2026-12-09T07:05:00.000Z",
+    });
+    await actionPromise;
+  });
 });

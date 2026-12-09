@@ -23,6 +23,7 @@ export function putNodeInTrash(
   manager: NodeManager,
   node: LNode,
   withClones: boolean = false,
+  syncPersistence: boolean = true,
 ): void {
   logTextEdit("node:disappeared:putNodeInTrash", node, {
     inTrash: node.inTrash,
@@ -50,12 +51,16 @@ export function putNodeInTrash(
       node.repeatMode.date = nextDate;
     }
     node.hide();
-    node.save();
+    if (syncPersistence) {
+      node.save();
+    }
     node.vNode?.remove();
     node.vNode = undefined;
   } else {
     node.inTrash = true;
-    core.store.emit(EVENTS.node.inTrash, node);
+    if (syncPersistence) {
+      core.store.emit(EVENTS.node.inTrash, node);
+    }
     manager.unregisterNode(node);
     manager.spatialIndex.remove(node);
     node.remove();
@@ -83,7 +88,7 @@ export function putNodeInTrash(
 
   if (withClones) {
     for (const cloneNode of clonesToTrash) {
-      putNodeInTrash(manager, cloneNode, false);
+      putNodeInTrash(manager, cloneNode, false, syncPersistence);
     }
     return;
   }
@@ -378,25 +383,43 @@ export async function deleteNodesFamilyWithHistory(
   );
 
   if (canUseServer && targetIds.length > 0 && sp) {
-    if (sp.hasPendingDirtyNodes?.()) {
-      await sp.flushNow?.();
+    const optimisticNodes = eligible.filter(
+      (n) => !n.isLockedInOutFrame && !n.inTrash,
+    );
+    for (const n of optimisticNodes) {
+      if (!n.inTrash) {
+        putNodeInTrash(manager, n, withClones, false);
+      }
     }
-    const res = await api.deleteNodesFamily(targetIds, withClones);
-    await sp.refreshDelta?.(res.serverTime);
 
-    if (res.beforeSnapshots.length > 0 && core.history) {
-      core.history.push({
-        undo: () => {
-          void api
-            .applyFamilySnapshots(res.beforeSnapshots)
-            .then((r) => core.serverPersistence?.refreshDelta(r.serverTime));
-        },
-        execute: () => {
-          void api
-            .applyFamilySnapshots(res.afterSnapshots)
-            .then((r) => core.serverPersistence?.refreshDelta(r.serverTime));
-        },
-      });
+    try {
+      if (sp.hasPendingDirtyNodes?.()) {
+        await sp.flushNow?.();
+      }
+      const res = await api.deleteNodesFamily(targetIds, withClones);
+      await sp.refreshDelta?.(res.serverTime);
+
+      if (res.beforeSnapshots.length > 0 && core.history) {
+        core.history.push({
+          undo: () => {
+            void api
+              .applyFamilySnapshots(res.beforeSnapshots)
+              .then((r) => core.serverPersistence?.refreshDelta(r.serverTime));
+          },
+          execute: () => {
+            void api
+              .applyFamilySnapshots(res.afterSnapshots)
+              .then((r) => core.serverPersistence?.refreshDelta(r.serverTime));
+          },
+        });
+      }
+    } catch (error) {
+      for (const n of optimisticNodes) {
+        if (n.inTrash) {
+          restoreNodeFromTrash(manager, n, withClones);
+        }
+      }
+      throw error;
     }
     return;
   }

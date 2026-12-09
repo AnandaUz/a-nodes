@@ -156,4 +156,151 @@ describe("telegramDigest.service", () => {
       "https://api.telegram.org/bot123:test-token/sendMessage",
     );
   });
+
+  it("дедуплицирует оригинал, клоны и клоны клонов в одно сообщение", async () => {
+    const userId = new mongoose.Types.ObjectId().toString();
+    const page1Id = new mongoose.Types.ObjectId();
+    const page2Id = new mongoose.Types.ObjectId();
+    const origId = new mongoose.Types.ObjectId();
+    const clone1Id = new mongoose.Types.ObjectId();
+    const cloneOfCloneId = new mongoose.Types.ObjectId();
+    const otherTaskId = new mongoose.Types.ObjectId();
+    const todayDays = daysFromStartDay.getDaysForYMD(2026, 12, 8)!;
+
+    vi.spyOn(nodeAccess, "getUserOwnedPageIds").mockResolvedValue(
+      new Set([page1Id.toString(), page2Id.toString()]),
+    );
+
+    const findMock = vi.spyOn(Node, "find");
+    findMock
+      .mockReturnValueOnce({
+        select: () => ({
+          lean: async () => [
+            {
+              _id: clone1Id,
+              t: "Общая задача",
+              pI: page2Id,
+              D: packD(0, todayDays),
+              c: origId,
+            },
+            {
+              _id: origId,
+              t: "Общая задача",
+              pI: page1Id,
+              D: packD(0, todayDays),
+              c: null,
+            },
+            {
+              _id: cloneOfCloneId,
+              t: "Общая задача",
+              pI: page2Id,
+              D: packD(0, todayDays),
+              c: clone1Id,
+            },
+            {
+              _id: otherTaskId,
+              t: "Отдельная задача",
+              pI: page1Id,
+              D: packD(0, todayDays),
+              c: null,
+            },
+          ],
+        }),
+      } as unknown as ReturnType<typeof Node.find>)
+      .mockReturnValueOnce({
+        select: () => ({
+          lean: async () => [{ _id: page1Id, t: "Главная" }],
+        }),
+      } as unknown as ReturnType<typeof Node.find>);
+
+    const now = new Date("2026-12-08T03:00:00.000Z");
+    const result = await findTodayOpenedDelayedNodes(
+      userId,
+      "Asia/Tashkent",
+      now,
+    );
+
+    expect(result.items).toHaveLength(2);
+    expect(result.items.map((i) => i.id)).toEqual([
+      origId.toString(),
+      otherTaskId.toString(),
+    ]);
+    expect(result.items[0].text).toBe("Общая задача");
+    expect(result.items[0].pageTitle).toBe("Главная");
+  });
+
+  it("оставляет одно сообщение от нескольких клонов, если оригинала нет в выборке, и берет его текст", async () => {
+    const userId = new mongoose.Types.ObjectId().toString();
+    const pageId = new mongoose.Types.ObjectId();
+    const origId = new mongoose.Types.ObjectId();
+    const clone1Id = new mongoose.Types.ObjectId();
+    const clone2Id = new mongoose.Types.ObjectId();
+    const cloneOfCloneId = new mongoose.Types.ObjectId();
+    const todayDays = daysFromStartDay.getDaysForYMD(2026, 12, 8)!;
+
+    vi.spyOn(nodeAccess, "getUserOwnedPageIds").mockResolvedValue(
+      new Set([pageId.toString()]),
+    );
+
+    const findMock = vi.spyOn(Node, "find");
+    findMock
+      .mockReturnValueOnce({
+        select: () => ({
+          lean: async () => [
+            {
+              _id: clone1Id,
+              t: "",
+              pI: pageId,
+              D: packD(0, todayDays),
+              c: origId,
+            },
+            {
+              _id: clone2Id,
+              t: "",
+              pI: pageId,
+              D: packD(0, todayDays),
+              c: origId,
+            },
+            {
+              _id: cloneOfCloneId,
+              t: "",
+              pI: pageId,
+              D: packD(0, todayDays),
+              c: clone1Id,
+            },
+          ],
+        }),
+      } as unknown as ReturnType<typeof Node.find>)
+      // Дозапрос отсутствующего оригинала по цепочке `c`
+      .mockReturnValueOnce({
+        select: () => ({
+          lean: async () => [
+            {
+              _id: origId,
+              t: "Текст из оригинала",
+              pI: pageId,
+              c: null,
+            },
+          ],
+        }),
+      } as unknown as ReturnType<typeof Node.find>)
+      // Загрузка заголовка страницы
+      .mockReturnValueOnce({
+        select: () => ({
+          lean: async () => [{ _id: pageId, t: "Входящие" }],
+        }),
+      } as unknown as ReturnType<typeof Node.find>);
+
+    const now = new Date("2026-12-08T03:00:00.000Z");
+    const result = await findTodayOpenedDelayedNodes(
+      userId,
+      "Asia/Tashkent",
+      now,
+    );
+
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0].id).toBe(clone1Id.toString());
+    expect(result.items[0].text).toBe("Текст из оригинала");
+    expect(result.items[0].pageTitle).toBe("Входящие");
+  });
 });

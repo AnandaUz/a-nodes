@@ -55,6 +55,103 @@ function normalizeNodeText(raw: string | null | undefined): string {
   return cleaned.length > 160 ? `${cleaned.slice(0, 157)}...` : cleaned;
 }
 
+interface DigestNodeDoc {
+  _id: unknown;
+  t?: string | null | undefined;
+  pI?: unknown;
+  D?: number | null | undefined;
+  c?: unknown;
+}
+
+const MAX_CLONE_CHAIN_DEPTH = 10;
+
+/**
+ * Группирует сработавшие ноды по корневому источнику клона (цепочка поля `c`)
+ * и оставляет ровно одного представителя от каждого семейства клонов.
+ */
+async function dedupeCloneRelatives(
+  matched: DigestNodeDoc[],
+): Promise<DigestNodeDoc[]> {
+  const nodeById = new Map<string, DigestNodeDoc>();
+  for (const doc of matched) {
+    nodeById.set(String(doc._id), doc);
+  }
+
+  const fetchedIds = new Set<string>(nodeById.keys());
+  for (let depth = 0; depth < MAX_CLONE_CHAIN_DEPTH; depth++) {
+    const missingIds = Array.from(
+      new Set(
+        Array.from(nodeById.values())
+          .map((doc) => (doc.c ? String(doc.c) : null))
+          .filter(
+            (id): id is string =>
+              Boolean(id) && !fetchedIds.has(id!) && isValidObjectId(id!),
+          ),
+      ),
+    );
+    if (missingIds.length === 0) break;
+
+    for (const id of missingIds) {
+      fetchedIds.add(id);
+    }
+
+    const parentDocs = await Node.find({
+      _id: { $in: missingIds.map((id) => new mongoose.Types.ObjectId(id)) },
+    })
+      .select("_id t pI c")
+      .lean();
+
+    if (parentDocs.length === 0) break;
+    for (const parent of parentDocs) {
+      nodeById.set(String(parent._id), parent);
+    }
+  }
+
+  const resolveRootId = (startId: string): string => {
+    const visited = new Set<string>();
+    let currentId = startId;
+    for (let step = 0; step < MAX_CLONE_CHAIN_DEPTH; step++) {
+      if (visited.has(currentId)) break;
+      visited.add(currentId);
+      const doc = nodeById.get(currentId);
+      const parentId = doc?.c ? String(doc.c) : null;
+      if (!parentId || parentId === currentId) break;
+      currentId = parentId;
+      if (!nodeById.has(currentId)) break;
+    }
+    return currentId;
+  };
+
+  const groups = new Map<string, DigestNodeDoc[]>();
+  for (const doc of matched) {
+    const rootId = resolveRootId(String(doc._id));
+    const list = groups.get(rootId);
+    if (list) {
+      list.push(doc);
+    } else {
+      groups.set(rootId, [doc]);
+    }
+  }
+
+  const result: DigestNodeDoc[] = [];
+  for (const [rootId, group] of groups) {
+    const original = group.find((d) => String(d._id) === rootId);
+    const withText = group.find((d) => Boolean((d.t ?? "").trim()));
+    const chosen = original ?? withText ?? group[0];
+    if (!chosen) continue;
+
+    const rootDoc = nodeById.get(rootId);
+    const chosenText = (chosen.t ?? "").trim();
+    if (!chosenText && rootDoc?.t && rootDoc.t.trim()) {
+      result.push({ ...chosen, t: rootDoc.t });
+    } else {
+      result.push(chosen);
+    }
+  }
+
+  return result;
+}
+
 /** Находит отложенные ноды пользователя, дата показа которых наступила сегодня. */
 export async function findTodayOpenedDelayedNodes(
   userId: string,
@@ -87,7 +184,7 @@ export async function findTodayOpenedDelayedNodes(
     D: { $gt: 0 },
     inTrash: { $ne: true },
   })
-    .select("_id t pI D")
+    .select("_id t pI D c")
     .lean();
 
   const matched = candidates.filter((doc) => {
@@ -99,9 +196,11 @@ export async function findTodayOpenedDelayedNodes(
     return { dateLabel: label, items: [] };
   }
 
+  const dedupedMatched = await dedupeCloneRelatives(matched);
+
   const pageIdsToLoad = Array.from(
     new Set(
-      matched
+      dedupedMatched
         .map((doc) => (doc.pI ? String(doc.pI) : null))
         .filter((id): id is string => Boolean(id)),
     ),
@@ -119,7 +218,7 @@ export async function findTodayOpenedDelayedNodes(
     }
   }
 
-  const items: DelayedDigestItem[] = matched.map((doc) => {
+  const items: DelayedDigestItem[] = dedupedMatched.map((doc) => {
     const pageId = doc.pI ? String(doc.pI) : null;
     return {
       id: String(doc._id),
