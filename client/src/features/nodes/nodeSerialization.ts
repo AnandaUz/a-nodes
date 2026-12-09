@@ -36,6 +36,15 @@ export function loadDeskSnapshot(
 
     for (const nodeData of snapshot.nodes) {
       if (nodeData.isLockedInOutFrame || nodeData.inTrash) continue;
+      if (
+        nodeData.isExternalCloneSource ||
+        (nodeData.pI &&
+          snapshot.pageNode?._id &&
+          String(nodeData.pI) !== String(snapshot.pageNode._id))
+      ) {
+        manager.upsertExternalCloneSource(nodeData);
+        continue;
+      }
       const { _id } = nodeData;
       if (!_id) continue;
 

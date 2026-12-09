@@ -296,6 +296,122 @@ class API {
     }
     return (await res.json()) as { success: boolean; deletedCount: number };
   }
+
+  async reorderOutNodes(
+    targetPageId: string,
+    updates: Array<{
+      nodeId: string;
+      parentLID: number;
+      tab: number;
+      index: number;
+    }>,
+  ): Promise<{ success: boolean; updatedCount: number; serverTime: string }> {
+    const res = await this.fetchWithAuth("/nodes/reorder-out", {
+      method: "PUT",
+      body: JSON.stringify({ targetPageId, updates }),
+    });
+    if (!res.ok) {
+      throw new Error(`Ошибка обновления порядка OUT-нод: HTTP ${res.status}`);
+    }
+    return (await res.json()) as {
+      success: boolean;
+      updatedCount: number;
+      serverTime: string;
+    };
+  }
+
+  async deleteNodesFamily(
+    ids: string[],
+    withClones: boolean,
+  ): Promise<{
+    success: boolean;
+    deletedIds: string[];
+    updatedIds: string[];
+    promotedIds: string[];
+    affectedPageIds: string[];
+    beforeSnapshots: NodeMutationSnapshot[];
+    afterSnapshots: NodeMutationSnapshot[];
+    serverTime: string;
+  }> {
+    const res = await this.fetchWithAuth("/nodes/delete-family", {
+      method: "POST",
+      body: JSON.stringify({ ids, withClones }),
+    });
+    if (!res.ok) {
+      throw new Error(`Ошибка удаления семейства нод: HTTP ${res.status}`);
+    }
+    return (await res.json()) as {
+      success: boolean;
+      deletedIds: string[];
+      updatedIds: string[];
+      promotedIds: string[];
+      affectedPageIds: string[];
+      beforeSnapshots: NodeMutationSnapshot[];
+      afterSnapshots: NodeMutationSnapshot[];
+      serverTime: string;
+    };
+  }
+
+  async applyFamilySnapshots(
+    snapshots: NodeMutationSnapshot[],
+  ): Promise<{
+    success: boolean;
+    updatedIds: string[];
+    affectedPageIds: string[];
+    serverTime: string;
+  }> {
+    const res = await this.fetchWithAuth("/nodes/apply-family-snapshots", {
+      method: "POST",
+      body: JSON.stringify({ snapshots }),
+    });
+    if (!res.ok) {
+      throw new Error(`Ошибка применения снимков семейства: HTTP ${res.status}`);
+    }
+    return (await res.json()) as {
+      success: boolean;
+      updatedIds: string[];
+      affectedPageIds: string[];
+      serverTime: string;
+    };
+  }
+
+  async syncCloneFamilyRepeatMode(payload: {
+    nodeIds: string[];
+    mode?: number | undefined;
+    date?: string | null | undefined;
+    hiddenBD?: boolean | undefined;
+    clear?: boolean | undefined;
+  }): Promise<{
+    success: boolean;
+    updatedIds: string[];
+    affectedPageIds: string[];
+    serverTime: string;
+  }> {
+    const res = await this.fetchWithAuth("/nodes/repeat-family", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      throw new Error(`Ошибка синхронизации режима повтора: HTTP ${res.status}`);
+    }
+    return (await res.json()) as {
+      success: boolean;
+      updatedIds: string[];
+      affectedPageIds: string[];
+      serverTime: string;
+    };
+  }
+}
+
+export interface NodeMutationSnapshot {
+  _id: string;
+  inTrash: boolean;
+  T?: number;
+  t?: string;
+  c?: string | null;
+  A?: number | null;
+  s?: number | null;
+  D?: number | null;
 }
 
 const api = new API();

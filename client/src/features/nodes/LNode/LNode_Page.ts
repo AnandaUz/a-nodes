@@ -13,6 +13,7 @@ import type { LNode } from "@/features/nodes/LNode/LNode";
 import { applyTreeVisibility } from "@/features/nodes/nodeTreeUtils";
 import Tools from "@/features/core/Tools";
 import { router } from "@/router";
+import api from "@/features/core/api";
 
 function selectItemsWithTreeIntegrity(
   rawItems: IOutNodeItem[],
@@ -319,5 +320,87 @@ export class LNode_Page extends LNode_TextEdit {
     this.vNode?.renderSVG();
     this.frame.redrawPaths();
     (this.vNode as VPage | undefined)?.refreshListBtns();
+  }
+
+  syncOutFrameOrder(outFrameLID: number): void {
+    const targetPageId = this._id;
+    if (!targetPageId || !outFrameLID || !this.list?.children) return;
+
+    const updates: Array<{
+      nodeId: string;
+      parentLID: number;
+      tab: number;
+      index: number;
+    }> = [];
+    const orderedItems: IOutNodeItem[] = [];
+    const existingItemById = new Map<string, IOutNodeItem>();
+
+    const frameData = Array.isArray(this.out)
+      ? this.out.find((f) => f && f.lID === outFrameLID)
+      : undefined;
+    if (frameData && Array.isArray(frameData.items)) {
+      for (const it of frameData.items) {
+        if (it._id) existingItemById.set(String(it._id), it);
+      }
+    }
+
+    const collectSubtree = (parentNode: LNode, parentLID: number) => {
+      const sorted = parentNode.list
+        .getSortedChildren()
+        .filter(
+          (ch) =>
+            !ch.isOutGroupHeader &&
+            ch.isLockedInOutFrame &&
+            ch.outFrameLID === outFrameLID,
+        );
+
+      sorted.forEach((ch, idx) => {
+        const proxy = ch as LNode_OutProxy;
+        const remoteId = proxy.remoteNodeId || proxy._id;
+        const tab = Math.max(1, Math.min(2, proxy.list?.tab || 1));
+
+        if (remoteId) {
+          updates.push({
+            nodeId: remoteId,
+            parentLID,
+            tab,
+            index: idx,
+          });
+          proxy.outOrigParentLID = parentLID;
+
+          const origItem = existingItemById.get(remoteId);
+          if (origItem) {
+            orderedItems.push({
+              ...origItem,
+              parentLID,
+              tab,
+              index: idx,
+            });
+          }
+        }
+
+        if (proxy.lID && proxy.lID > 0 && proxy.list?.children?.size) {
+          collectSubtree(proxy, proxy.lID);
+        }
+      });
+    };
+
+    collectSubtree(this, outFrameLID);
+
+    if (frameData && orderedItems.length > 0) {
+      const seenIds = new Set(orderedItems.map((it) => String(it._id)));
+      for (const it of frameData.items) {
+        if (!it._id || !seenIds.has(String(it._id))) {
+          orderedItems.push(it);
+        }
+      }
+      frameData.items = orderedItems;
+    }
+
+    if (updates.length > 0) {
+      api.reorderOutNodes(targetPageId, updates).catch((err) => {
+        console.warn("[LNode_Page.syncOutFrameOrder] Ошибка сохранения порядка:", err);
+      });
+    }
   }
 }

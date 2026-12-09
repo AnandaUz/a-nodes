@@ -1,9 +1,10 @@
 import { LNode_TextEdit } from "./LNode_TextEdit";
-import { escapeHtml } from "@/features/core/escapeHtml";
-import Tools from "@/features/core/Tools";
-import { router } from "@/router";
 import VTextEdit from "../VNode/VTextEdit";
 import VTextEditClone from "../VNode/VTextEditClone";
+import {
+  mapOutAncestorsToBreadcrumbs,
+  renderLineOfParentsTitle,
+} from "../VNode/lineOfParentsTitle";
 
 export class LNode_OutProxy extends LNode_TextEdit {
   targetPageId?: string | undefined;
@@ -50,22 +51,8 @@ export class LNode_OutProxy extends LNode_TextEdit {
   setLineOfParentsTitle(): void {
     const vNode = this.vNode as VTextEditClone | undefined;
     if (!vNode || !vNode.elLineOfParentsTitle) return;
-    vNode.elLineOfParentsTitle.innerHTML = "";
 
-    if (this.outAncestors && this.outAncestors.length > 0) {
-      vNode.elLineOfParentsTitle.innerHTML = this.outAncestors
-        .map((s: string) => `<span class="out-ancestor-link">${escapeHtml(s)}</span>`)
-        .join("");
-
-      vNode.elLineOfParentsTitle.querySelectorAll(".out-ancestor-link").forEach((el) => {
-        el.addEventListener("click", (e) => {
-          Tools.stopEvent(e);
-          if (this.targetPageId) {
-            const focusId = this.remoteNodeId || this._id;
-            router.navigate(`/desk/${this.targetPageId}?focusNode=${focusId}`);
-          }
-        });
-      });
-    }
+    const items = mapOutAncestorsToBreadcrumbs(this.outAncestors ?? []);
+    renderLineOfParentsTitle(vNode.elLineOfParentsTitle, items);
   }
 }

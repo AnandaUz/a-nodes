@@ -4,6 +4,18 @@ import { cloneExDataForCopy } from "@shared/types/IExData";
 import { core } from "./core";
 
 export class Clipboard {
+  private consumedCutIds = new Set<string>();
+
+  isCutConsumed(id: string): boolean {
+    return this.consumedCutIds.has(id);
+  }
+
+  markCutConsumed(ids: string[]): void {
+    for (const id of ids) {
+      if (id) this.consumedCutIds.add(id);
+    }
+  }
+
   nodesToPlainText(nodes: LNode[]): string {
     const sortedNodes = [...nodes].sort(
       (a, b) => (a.y ?? 0) - (b.y ?? 0) || (a.x ?? 0) - (b.x ?? 0),
@@ -40,7 +52,13 @@ export class Clipboard {
     return lines.join("\n");
   }
 
-  async copyVNode(nodes: LNode[]) {
+  async copyVNode(nodes: LNode[], options?: { isCut?: boolean }) {
+    const isCut = Boolean(options?.isCut);
+    if (isCut) {
+      for (const n of nodes) {
+        if (n._id) this.consumedCutIds.delete(n._id);
+      }
+    }
     // Собираем всё поддерево выделенных нод, включая дочерние
     const subgraphNodes = new Set<LNode>();
     for (const node of nodes) {
@@ -78,7 +96,11 @@ export class Clipboard {
     });
 
     // Структурированные данные — для вставки в своё приложение
-    const appData = JSON.stringify({ type: "a-nodes", nodes: nodesData });
+    const appData = JSON.stringify({
+      type: "a-nodes",
+      nodes: nodesData,
+      ...(isCut ? { isCut: true } : {}),
+    });
 
     const item = new ClipboardItem({
       "text/plain": new Blob([plainText], { type: "text/plain" }),
@@ -113,7 +135,7 @@ export class Clipboard {
       .replace(/"/g, "&quot;");
   }
 
-  async paste(): Promise<{ nodes?: INodeDB[]; text?: string }> {
+  async paste(): Promise<{ nodes?: INodeDB[]; text?: string; isCut?: boolean }> {
     try {
       if (typeof navigator !== "undefined" && navigator.clipboard?.read) {
         const items = await navigator.clipboard.read();
@@ -129,7 +151,7 @@ export class Clipboard {
               try {
                 const data = JSON.parse(this.unescapeHtml(rawVal));
                 if (data.type === "a-nodes" && Array.isArray(data.nodes)) {
-                  return { nodes: data.nodes };
+                  return { nodes: data.nodes, isCut: Boolean(data.isCut) };
                 }
               } catch {}
             }

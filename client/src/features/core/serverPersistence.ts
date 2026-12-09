@@ -491,6 +491,19 @@ export class ServerPersistence {
     this.saver.scheduleSave(delayMs, preserveError);
   }
 
+  hasPendingDirtyNodes(): boolean {
+    return (
+      this.queue.dirtyNodes.size > 0 ||
+      this.queue.pendingDeleteIds.size > 0 ||
+      this.queue.restoredDirtyNodes.size > 0
+    );
+  }
+
+  async flushNow(): Promise<void> {
+    this.saver.cancelDebounce();
+    await this.saver.saveDirtyNodes(false);
+  }
+
   private cacheCurrentNodes(immediate = false): void {
     if (this.cacheTimer !== null) {
       clearTimeout(this.cacheTimer);

@@ -74,12 +74,30 @@ export async function getNodesAndPageByNodeId(
         deskId: scopedDeskKey,
         at: { $gte: overlapSince },
       })
-        .select("nodeId")
+        .select("nodeId at")
         .lean();
       if (changes && changes.length > 0) {
-        removedIds = Array.from(
-          new Set(changes.map((c: any) => c.nodeId?.toString()).filter(Boolean)),
-        );
+        const liveUpdatedAtById = new Map<string, number>();
+        for (const n of nodes as Array<{ _id?: unknown; inTrash?: boolean; lU?: Date | string | null }>) {
+          if (n._id && !n.inTrash && n.lU) {
+            const ts = new Date(n.lU).getTime();
+            if (Number.isFinite(ts)) {
+              liveUpdatedAtById.set(String(n._id), ts);
+            }
+          }
+        }
+        const filteredIds: string[] = [];
+        for (const c of changes as Array<{ nodeId?: unknown; at?: Date | string | null }>) {
+          const cid = c.nodeId?.toString();
+          if (!cid) continue;
+          const liveTs = liveUpdatedAtById.get(cid);
+          const changeTs = c.at ? new Date(c.at).getTime() : 0;
+          if (liveTs !== undefined && liveTs >= changeTs) {
+            continue;
+          }
+          filteredIds.push(cid);
+        }
+        removedIds = Array.from(new Set(filteredIds));
       }
     } catch {}
 
@@ -142,7 +160,7 @@ export async function getNodesAndPageByNodeId(
     for (const src of missingSources) {
       if (!loadedIds.has(String(src._id))) {
         loadedIds.add(String(src._id));
-        nodes.push(src);
+        nodes.push({ ...src, isExternalCloneSource: true } as typeof src);
       }
     }
   }

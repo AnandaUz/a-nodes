@@ -224,4 +224,19 @@ export function handleSelectedNodesMoved(manager: NodeManager): void {
 
   core.mode.isShiftDrag = false;
   commitMoveHistoryTransaction(selectedNodes);
+
+  const syncedOutFrames = new Set<string>();
+  movedNodes.forEach((node) => {
+    if (node.isLockedInOutFrame && !node.isOutGroupHeader && node.outFrameLID) {
+      const pageNode = node.list.mainParent;
+      if (pageNode && pageNode.type === 4) {
+        const key = `${pageNode._id}:${node.outFrameLID}`;
+        if (!syncedOutFrames.has(key)) {
+          syncedOutFrames.add(key);
+          (pageNode as unknown as { syncOutFrameOrder?: (lid: number) => void })
+            .syncOutFrameOrder?.(node.outFrameLID);
+        }
+      }
+    }
+  });
 }

@@ -45,9 +45,16 @@ export class LNode_TextEdit extends LNode {
   refresh() {
     // this.vNode?.render();
     if (this.clones.nodes.size > 0) {
-      this.clones.nodes.forEach((cl) => {
-        (cl as LNode_TEClone).setLineOfParentsTitle();
-      });
+      const visited = new Set<LNode>([this]);
+      const refreshCloneBreadcrumbs = (node: LNode) => {
+        node.clones.nodes.forEach((cl) => {
+          if (visited.has(cl)) return;
+          visited.add(cl);
+          (cl as LNode_TEClone).setLineOfParentsTitle?.();
+          refreshCloneBreadcrumbs(cl);
+        });
+      };
+      refreshCloneBreadcrumbs(this);
     }
     this.list.children?.forEach((childNode) => {
       childNode.refresh();
@@ -126,12 +133,17 @@ export class LNode_TextEdit extends LNode {
       vNode.body.classList.remove("is-editing");
       vNode.titleEl.contentEditable = "false";
       const oldH = vNode.height;
+      const oldW = vNode.width;
       vNode.render(false);
       vNode.refreshBodyRect();
-      if (oldH !== vNode.height) {
+      if (oldH !== vNode.height || oldW !== vNode.width) {
         const main = this.list.mainParent;
         if (main && (this.list.parentNode || this.list.children?.size)) {
-          main.list.setPositionForChildren();
+          if (oldH !== vNode.height) {
+            main.list.setPositionForChildren();
+          } else {
+            main.list.invalidateRectCache();
+          }
           main.vNode?.renderSVG();
         }
       }
@@ -172,6 +184,7 @@ export class LNode_TextEdit extends LNode {
         const main = this.list.mainParent;
         if (main && (this.list.parentNode || this.list.children?.size)) {
           if (startH !== endH) main.list.setPositionForChildren();
+          else main.list.invalidateRectCache();
           main.vNode?.renderSVG();
         }
       }

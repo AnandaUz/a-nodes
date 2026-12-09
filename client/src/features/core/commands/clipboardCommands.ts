@@ -34,7 +34,7 @@ export const clipboardCommands: UICommand[] = [
         (a, b) => (a.y ?? 0) - (b.y ?? 0),
       );
 
-      core.clipboard.copyVNode(nodes);
+      core.clipboard.copyVNode(nodes, { isCut: true });
       const deleteCommands = nodes.map((node) =>
         core.nodeManager.createDeleteCommand(node, false),
       );
@@ -110,7 +110,23 @@ export const clipboardCommands: UICommand[] = [
         core.nodeManager,
         rawNodes,
         offset,
+        clipboardData.isCut
+          ? {
+              moveCutPageNodes: true,
+              canMoveCutNode: (id) => !core.clipboard.isCutConsumed(id),
+            }
+          : undefined,
       );
+
+      if (clipboardData.isCut) {
+        const rawIds = new Set(rawNodes.map((n) => n._id).filter(Boolean));
+        const movedIds = createdNodes
+          .map((n) => n._id)
+          .filter((id): id is string => Boolean(id) && rawIds.has(id));
+        if (movedIds.length > 0) {
+          core.clipboard.markCutConsumed(movedIds);
+        }
+      }
 
       // Выделяем только корневые вставленные ноды
       createdNodes.forEach((node) => {

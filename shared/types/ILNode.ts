@@ -1,5 +1,5 @@
 import type { IExData } from "./IExData";
-import type { IOutFrameData } from "./INodeDB";
+import type { IOutFrameData, OutAncestorEntry } from "./INodeDB";
 
 export interface ITList {
   parentLID?: number | undefined;
@@ -48,7 +48,7 @@ export interface ILNode {
   isLockedInOutFrame?: boolean | undefined;
   outFrameLID?: number | undefined;
   outFrameTitle?: string | undefined;
-  outAncestors?: string[] | undefined;
+  outAncestors?: OutAncestorEntry[] | undefined;
   outOrigParentLID?: number | undefined;
   isOutGroupHeader?: boolean;
   selectedOutLID?: number | undefined;

@@ -233,16 +233,27 @@ export function setParent(
   newIndex: number,
 ): LNode[] {
   const willRefParent: LNode[] = [];
+  if (owner.isOutGroupHeader || parent.isOutGroupHeader) {
+    return willRefParent;
+  }
   if (parent === owner || isDescendant(parent, owner)) {
     return willRefParent;
   }
   if (parent.type === 4 && !owner.isLockedInOutFrame) {
     return willRefParent;
   }
-  if (owner.isLockedInOutFrame && parent.type !== 4 && parent.list.mainParent?.type !== 4) {
-    return willRefParent;
+  if (owner.isLockedInOutFrame) {
+    if (parent.type !== 4 && parent.list.mainParent?.type !== 4) {
+      return willRefParent;
+    }
+    if (parent.type !== 4 && parent.outFrameLID !== owner.outFrameLID) {
+      return willRefParent;
+    }
+    if (parent.isLockedInOutFrame && !parent.lID) {
+      return willRefParent;
+    }
   }
-  if (parent && !parent.lID && core.nodeManager) {
+  if (parent && !parent.lID && core.nodeManager && !owner.isLockedInOutFrame) {
     core.nodeManager.ensureLID(parent);
   }
   if ((owner as unknown as { frame?: { isFrame: boolean } }).frame?.isFrame) {
@@ -275,6 +286,9 @@ export function setParent(
 
   const tab = Math.round((owner.x - parent.x) / GRID.x);
   if (tab < 0) {
+    if (owner.isLockedInOutFrame) {
+      return willRefParent;
+    }
     if (list.parentNode) {
       willRefParent.push(...list.clearParent());
     }
@@ -293,7 +307,8 @@ export function setParent(
 
   const oldParentNode = list.parentNode;
   list.parentNode = parent;
-  list.tab = Math.min(2, Math.max(0, tab));
+  const minTab = owner.isLockedInOutFrame && parent.type === 4 ? 1 : 0;
+  list.tab = Math.min(2, Math.max(minTab, tab));
   // если изменился родитель
   if (oldParentNode != parent) {
     owner.refresh();

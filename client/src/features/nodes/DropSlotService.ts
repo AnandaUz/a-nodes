@@ -246,12 +246,20 @@ export class DropSlotService {
     );
 
     // Собираем всех видимых потомков целевого дерева
+    const isOutProxyMove = Boolean(refNode.isLockedInOutFrame);
+    const activeOutFrameLID = isOutProxyMove ? refNode.outFrameLID : undefined;
     const visibleChildren: LNode[] = [];
     const gatherChildren = (node: LNode) => {
       if (!node.list.children) return;
       for (const child of node.list.children) {
         if (effectiveMovedNodes.has(child) || child.hidden)
           continue;
+        if (isOutProxyMove) {
+          if (child.isOutGroupHeader) continue;
+          if (activeOutFrameLID !== undefined && child.outFrameLID !== activeOutFrameLID) {
+            continue;
+          }
+        }
         visibleChildren.push(child);
         gatherChildren(child);
       }
@@ -280,7 +288,7 @@ export class DropSlotService {
       prevItem = targetRoot;
     } else if (refNode.y < items[0]!.y) {
       const first = items[0]!;
-      slotY = isFrame ? targetRoot.y + rootHeight : first.y;
+      slotY = isFrame && !isOutProxyMove ? targetRoot.y + rootHeight : first.y;
       byNode = first;
       isBefore = true;
       prevItem = null;
@@ -320,10 +328,10 @@ export class DropSlotService {
       maxAllowedTab = 2;
     }
 
-    const minAllowedTab = 0;
+    const minAllowedTab = isOutProxyMove ? 1 : 0;
     const globalTab = Math.max(
       minAllowedTab,
-      Math.min(rawGlobalTab, Math.max(0, maxAllowedTab)),
+      Math.min(rawGlobalTab, Math.max(minAllowedTab, maxAllowedTab)),
     );
 
     const indicatorX = targetRoot.x + globalTab * GRID.x;
@@ -383,6 +391,11 @@ export class DropSlotService {
         targetParent = targetRoot;
         insertIndex = (currItem.list.index ?? 0) + 1;
       }
+    }
+
+    if (isOutProxyMove && targetParent !== targetRoot && !targetParent.lID) {
+      targetParent = targetParent.list.parentNode || targetRoot;
+      insertIndex = targetParent.list.children?.size ?? 0;
     }
 
     return {

@@ -5,6 +5,7 @@ import {
   clearSelectedNodesRepeat,
   toggleSelectedNodesRepeatDay,
   setSelectedNodesRepeatDelay,
+  syncRepeatFamilyWithServer,
   calcDayDelay,
 } from "./nodeMenuActions";
 
@@ -80,12 +81,22 @@ export class RepeatSection {
             node.clones?.doForAll((clone) => {
               if (clone === node) return;
               clone.repeatMode.date = repeatDay;
-              clone.save();
             });
             node.repeatMode.date = repeatDay;
-            node.save();
             node.vNode?.render();
           }
+          void syncRepeatFamilyWithServer(targetNodes, {
+            date: repeatDay ? repeatDay.toISOString() : null,
+          }).then((synced) => {
+            if (synced) return;
+            for (const node of targetNodes) {
+              node.clones?.doForAll((clone) => {
+                if (clone === node) return;
+                clone.save();
+              });
+              node.save();
+            }
+          });
           activeNodes = [];
           this.inpEl.blur();
         }

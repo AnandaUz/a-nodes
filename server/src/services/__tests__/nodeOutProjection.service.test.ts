@@ -131,19 +131,19 @@ describe("nodeOutProjection.service: динамическая серверная
     const f1 = outFrames[0];
     expect(f1.lID).toBe(200);
     expect(f1.t).toBe("Аут-фрейм Задач");
-    expect(f1.ancestors).toEqual(["Главный проект"]);
+    expect(f1.ancestors).toEqual([{ title: "Главный проект" }]);
     expect(f1.items).toHaveLength(1);
     expect(f1.totalItems).toBe(1);
     expect(f1.items[0].lID).toBe(300);
     expect(f1.items[0].t).toBe("Реализовать фичу");
     expect(f1.items[0].outNodeTitle).toBe("Аут-фрейм Задач");
-    expect(f1.items[0].ancestors).toEqual(["Главный проект", "Аут-фрейм Задач"]);
+    expect(f1.items[0].ancestors).toEqual([{ title: "Главный проект" }]);
 
     // Проверка 2-го фрейма
     const f2 = outFrames[1];
     expect(f2.lID).toBe(210);
     expect(f2.t).toBe("Аут-фрейм Багов");
-    expect(f2.ancestors).toEqual(["Главный проект"]);
+    expect(f2.ancestors).toEqual([{ title: "Главный проект" }]);
     expect(f2.items).toHaveLength(1);
     expect(f2.totalItems).toBe(1);
     expect(f2.items[0].lID).toBe(310);
@@ -254,7 +254,7 @@ describe("nodeOutProjection.service: динамическая серверная
     expect(outFrames[0].ancestors).toBeUndefined(); // Скрытый родитель не должен попадать
     expect(outFrames[0].items).toHaveLength(1);
     expect(outFrames[0].items[0].lID).toBe(300);
-    expect(outFrames[0].items[0].ancestors).toEqual(["Открытый фрейм"]);
+    expect(outFrames[0].items[0].ancestors).toBeUndefined();
   });
 
   it("кэширует проекцию и инвалидирует её через invalidatePageOutCache", async () => {
@@ -498,5 +498,127 @@ describe("nodeOutProjection.service: динамическая серверная
       ]),
     );
     expect(resultMap.get(pageId)?.[0]?.items[0]?.t).toBe("");
+  });
+
+  it("включает в проекцию дочерние ноды-листья без s (nodeLID === 0)", async () => {
+    const pageId = new mongoose.Types.ObjectId().toString();
+    const pageObjId = new mongoose.Types.ObjectId(pageId);
+
+    const outFrame = {
+      _id: new mongoose.Types.ObjectId(),
+      pI: pageObjId,
+      s: patchFlagInS(patchLIDInS(0, 28), "isFrame", true),
+      t: "Коммерческое дело",
+      o: true,
+      y: 0,
+      x: 0,
+    };
+
+    const leafWithoutS = {
+      _id: new mongoose.Types.ObjectId(),
+      pI: pageObjId,
+      L: packL(1, 1, 28),
+      t: "Лист без s",
+    };
+
+    (Node.find as any).mockImplementation((filter: any) => {
+      if (filter.o === true) return createChainableQuery([outFrame]);
+      return createChainableQuery([outFrame, leafWithoutS]);
+    });
+
+    const resultMap = await buildPagesOutProjections([pageId]);
+    const items = resultMap.get(pageId)?.[0]?.items ?? [];
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      _id: String(leafWithoutS._id),
+      lID: 0,
+      parentLID: 28,
+      t: "Лист без s",
+    });
+  });
+
+  it("собирает путь без досок (имя аут-фрейма + родитель) и путь первоисточника клона от ближайшего к дальнему", async () => {
+    const pageObjId = new mongoose.Types.ObjectId();
+    const origDeskId = new mongoose.Types.ObjectId();
+
+    const outFrame = {
+      _id: new mongoose.Types.ObjectId(),
+      pI: pageObjId,
+      s: patchFlagInS(patchLIDInS(0, 10), "isFrame", true),
+      t: "Спринт",
+      o: true,
+      y: 0,
+      x: 0,
+    };
+
+    const parentTask = {
+      _id: new mongoose.Types.ObjectId(),
+      pI: pageObjId,
+      s: patchLIDInS(0, 20),
+      L: packL(1, 0, 10),
+      t: "Этап 1",
+    };
+
+    const origFrame = {
+      _id: new mongoose.Types.ObjectId(),
+      pI: origDeskId,
+      s: patchFlagInS(patchLIDInS(0, 50), "isFrame", true),
+      t: "Идеи",
+    };
+
+    const origParent = {
+      _id: new mongoose.Types.ObjectId(),
+      pI: origDeskId,
+      s: patchLIDInS(0, 51),
+      L: packL(1, 0, 50),
+      t: "Группа идей",
+    };
+
+    const origNode = {
+      _id: new mongoose.Types.ObjectId(),
+      pI: origDeskId,
+      s: patchLIDInS(0, 52),
+      L: packL(2, 0, 51),
+      t: "Первоисточник",
+    };
+
+    const cloneInOut = {
+      _id: new mongoose.Types.ObjectId(),
+      pI: pageObjId,
+      s: patchLIDInS(0, 30),
+      L: packL(2, 0, 20),
+      t: "",
+      c: origNode._id,
+    };
+
+    (Node.find as any).mockImplementation((filter: any) => {
+      if (filter.o === true) return createChainableQuery([outFrame]);
+      if (filter._id && filter._id.$in) {
+        const ids = filter._id.$in.map((id: any) => String(id));
+        const allDocs = [origNode];
+        return createChainableQuery(
+          allDocs.filter((d) => ids.includes(String(d._id))),
+        );
+      }
+      if (filter.pI && filter.pI.$in) {
+        const pIds = filter.pI.$in.map((id: any) => String(id));
+        const allSub = [outFrame, parentTask, cloneInOut, origFrame, origParent, origNode];
+        return createChainableQuery(
+          allSub.filter((d) => pIds.includes(String(d.pI))),
+        );
+      }
+      return createChainableQuery([]);
+    });
+
+    const resultMap = await buildPagesOutProjections([String(pageObjId)]);
+    const items = resultMap.get(String(pageObjId))?.[0]?.items ?? [];
+    const cloneItem = items.find((i) => i.lID === 30);
+
+    expect(cloneItem?.t).toBe("Первоисточник");
+    expect(cloneItem?.ancestors).toEqual([
+      { title: "Этап 1" },
+      { title: "Группа идей", sep: "frame" },
+      { title: "Идеи", sep: "parent" },
+    ]);
   });
 });

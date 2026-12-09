@@ -22,6 +22,13 @@ import {
   purgeTrashNode,
   restoreTrashNode,
 } from "../services/nodeTrash.service";
+import { reorderOutNodes } from "../services/nodeOutProjection.service";
+import {
+  deleteNodesWithFamilyLogic,
+  applyFamilySnapshots,
+  syncCloneFamilyRepeatMode,
+  type NodeMutationSnapshot,
+} from "../services/cloneFamily.service";
 
 export interface BroadcastAffectedDesksOptions {
   deskIds: Iterable<string>;
@@ -809,5 +816,181 @@ export const clearTrashController = async (req: Request, res: Response) => {
   } catch (err: unknown) {
     console.error("[clearTrash Error]:", err);
     return res.status(500).json({ message: "Ошибка очистки корзины" });
+  }
+};
+
+export const reorderOutNodesController = async (req: Request, res: Response) => {
+  try {
+    const userId = (req as AuthRequest).user?.id;
+    if (!userId) {
+      return res.status(401).json({ message: "Требуется авторизация" });
+    }
+    const { targetPageId, updates } = req.body as {
+      targetPageId: string;
+      updates: Array<{
+        nodeId: string;
+        parentLID: number;
+        tab: number;
+        index: number;
+      }>;
+    };
+
+    const { updatedIds, serverTime } = await reorderOutNodes(
+      targetPageId,
+      updates,
+      userId,
+    );
+
+    if (updatedIds.length > 0) {
+      const senderId = (req.headers["x-client-id"] as string | undefined) || undefined;
+      await broadcastAffectedDesks({
+        deskIds: [targetPageId],
+        nodeIds: updatedIds,
+        userId,
+        senderId,
+        serverTime,
+      });
+    }
+
+    return res.json({
+      success: true,
+      updatedCount: updatedIds.length,
+      serverTime: serverTime.toISOString(),
+    });
+  } catch (err: unknown) {
+    const status =
+      typeof (err as { status?: number })?.status === "number"
+        ? (err as { status: number }).status
+        : 500;
+    if (status >= 500) {
+      console.error("[reorderOutNodes Error]:", err);
+    }
+    return res.status(status).json({
+      message:
+        err instanceof Error ? err.message : "Ошибка обновления порядка OUT-нод",
+    });
+  }
+};
+
+export const deleteNodesFamilyController = async (req: Request, res: Response) => {
+  try {
+    const userId = (req as AuthRequest).user?.id;
+    if (!userId) {
+      return res.status(401).json({ message: "Требуется авторизация" });
+    }
+    const senderId = (req.headers["x-client-id"] as string | undefined) || undefined;
+    const { ids, withClones } = req.body as {
+      ids: string[];
+      withClones: boolean;
+    };
+
+    const result = await deleteNodesWithFamilyLogic(ids, Boolean(withClones), userId);
+    const allNodeIds = Array.from(new Set([...result.deletedIds, ...result.updatedIds]));
+
+    const affected =
+      result.affectedPageIds.length > 0 || allNodeIds.length > 0
+        ? await broadcastAffectedDesks({
+            deskIds: result.affectedPageIds,
+            nodeIds: allNodeIds,
+            userId,
+            senderId,
+            serverTime: result.serverTime,
+            extraPayload:
+              result.deletedIds.length > 0
+                ? { deletedIds: result.deletedIds }
+                : undefined,
+          })
+        : [];
+
+    return res.json({
+      success: true,
+      deletedIds: result.deletedIds,
+      updatedIds: result.updatedIds,
+      promotedIds: result.promotedIds,
+      affectedPageIds: affected || result.affectedPageIds,
+      beforeSnapshots: result.beforeSnapshots,
+      afterSnapshots: result.afterSnapshots,
+      serverTime: result.serverTime.toISOString(),
+    });
+  } catch (err: unknown) {
+    console.error("[deleteNodesFamily Error]:", err);
+    return res.status(500).json({ message: "Ошибка удаления нод с клонами" });
+  }
+};
+
+export const applyFamilySnapshotsController = async (req: Request, res: Response) => {
+  try {
+    const userId = (req as AuthRequest).user?.id;
+    if (!userId) {
+      return res.status(401).json({ message: "Требуется авторизация" });
+    }
+    const senderId = (req.headers["x-client-id"] as string | undefined) || undefined;
+    const { snapshots } = req.body as { snapshots: NodeMutationSnapshot[] };
+
+    const result = await applyFamilySnapshots(snapshots, userId);
+    const deletedIds = snapshots
+      .filter((s) => s.inTrash)
+      .map((s) => s._id);
+
+    const affected =
+      result.affectedPageIds.length > 0 || result.updatedIds.length > 0
+        ? await broadcastAffectedDesks({
+            deskIds: result.affectedPageIds,
+            nodeIds: result.updatedIds,
+            userId,
+            senderId,
+            serverTime: result.serverTime,
+            extraPayload: deletedIds.length > 0 ? { deletedIds } : undefined,
+          })
+        : [];
+
+    return res.json({
+      success: true,
+      updatedIds: result.updatedIds,
+      affectedPageIds: affected || result.affectedPageIds,
+      serverTime: result.serverTime.toISOString(),
+    });
+  } catch (err: unknown) {
+    console.error("[applyFamilySnapshots Error]:", err);
+    return res.status(500).json({ message: "Ошибка отката/повтора удаления семейства" });
+  }
+};
+
+export const syncRepeatFamilyController = async (req: Request, res: Response) => {
+  try {
+    const userId = (req as AuthRequest).user?.id;
+    if (!userId) {
+      return res.status(401).json({ message: "Требуется авторизация" });
+    }
+    const senderId = (req.headers["x-client-id"] as string | undefined) || undefined;
+    const body = req.body as {
+      nodeIds: string[];
+      mode?: number;
+      date?: string | null;
+      hiddenBD?: boolean;
+      clear?: boolean;
+    };
+
+    const result = await syncCloneFamilyRepeatMode(body, userId);
+    const affected =
+      result.affectedPageIds.length > 0 || result.updatedIds.length > 0
+        ? await broadcastAffectedDesks({
+            deskIds: result.affectedPageIds,
+            nodeIds: result.updatedIds,
+            userId,
+            senderId,
+            serverTime: result.serverTime,
+          })
+        : [];
+
+    return res.json({
+      success: true,
+      updatedIds: result.updatedIds,
+      affectedPageIds: affected || result.affectedPageIds,
+      serverTime: result.serverTime.toISOString(),
+    });
+  } catch (err: unknown) {
+    console.error("[syncRepeatFamily Error]:", err);
+    return res.status(500).json({ message: "Ошибка синхронизации режима повтора" });
   }
 };

@@ -6,6 +6,7 @@ import {
 } from "@/features/nodes/__tests__/nodeTestFactory";
 import { LNode_Page } from "../LNode_Page";
 import { LNode_OutProxy } from "../LNode_OutProxy";
+import { LNode_TEClone } from "../LNode_TEClone";
 import { LNode_TextEdit } from "../LNode_TextEdit";
 import { NODE_TYPES } from "../../node-registry";
 import { CNodeContextMenu } from "@/components/c-node-context-menu";
@@ -276,5 +277,53 @@ describe("LNode_OutProxy: изоляция прокси-нод (Этап 5)", ()
 
     const refreshedChild = [...pageNode.list.children!].find((ch) => ch._id === "remote-node-10");
     expect(refreshedChild!.list.isHiddenOpen).toBe(true);
+  });
+
+  it("рендерит цветные разделители из IOutAncestorItem и не вешает клик-ссылки на хлебные крошки", () => {
+    const proxy = new LNode_OutProxy();
+    proxy._id = "proxy-no-click";
+    proxy.targetPageId = "target-desk";
+    proxy.title = "Задача";
+    proxy.outAncestors = [
+      { title: "Проекты" },
+      { title: "А-нодс", sep: "frame" },
+      { title: "Этап 1", sep: "parent" },
+    ];
+
+    core.nodeRenderer.createVNode(proxy);
+    proxy.vNode?.render();
+
+    const lineEl = proxy.vNode?.body.querySelector(".el-lineOfParentsTitle");
+    expect(lineEl).not.toBeNull();
+    expect(lineEl?.querySelectorAll(".out-ancestor-link").length).toBe(0);
+    expect(lineEl?.querySelectorAll(".crumb-sep.sep-frame").length).toBe(1);
+    expect(lineEl?.querySelectorAll(".crumb-sep.sep-parent").length).toBe(1);
+  });
+
+  it("клон от LNode_OutProxy включает имя !нодаСтраница перед outAncestors", () => {
+    const pageNode = new LNode_Page();
+    pageNode._id = "polygon-1";
+    pageNode.lID = 10;
+    pageNode.title = "полигон 1";
+    core.nodeManager.nodes.add(pageNode);
+    core.nodeManager.nodesByLID.set(10, pageNode);
+
+    const outProxy = new LNode_OutProxy();
+    outProxy._id = "test-1-proxy";
+    outProxy.title = "тест1";
+    outProxy.outAncestors = [{ title: "4 вавава" }];
+    outProxy.list._parentNode = pageNode;
+    core.nodeManager.registerVirtualNode(outProxy);
+
+    const externalClone = new LNode_TEClone();
+    externalClone._id = "test-1-clone-in-p2";
+    externalClone.type = NODE_TYPES.TEXT_EDIT_CLONE.id;
+    externalClone.clones.mainNode = outProxy;
+
+    const crumbs = externalClone.collectParentsBreadcrumbs();
+    expect(crumbs).toEqual([
+      { title: "полигон 1", sepBefore: undefined },
+      { title: "4 вавава", sepBefore: "frame" },
+    ]);
   });
 });

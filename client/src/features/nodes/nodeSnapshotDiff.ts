@@ -9,7 +9,7 @@ import type { NodeManager } from "./NodeManager";
 import type { LNode } from "./LNode/LNode";
 import type { LNode_Page } from "./LNode/LNode_Page";
 import type { LNode_TextEdit } from "./LNode/LNode_TextEdit";
-import { applyTreeVisibility } from "./nodeTreeUtils";
+import { applyTreeVisibility, syncNodeDOMVisibility } from "./nodeTreeUtils";
 import { areNodesEqual } from "./snapshotUtils";
 import { processNodeLinksAndCompatibility } from "./nodeInstantiate";
 import { logTextEdit } from "./textEditDebugLogger";
@@ -95,6 +95,15 @@ export function diffDeskSnapshot(
 
   for (const rawData of snapshotNodes) {
     if (rawData.isLockedInOutFrame) continue;
+    if (
+      rawData.isExternalCloneSource ||
+      (rawData.pI &&
+        manager.pageNode?._id &&
+        String(rawData.pI) !== String(manager.pageNode._id))
+    ) {
+      manager.upsertExternalCloneSource(rawData);
+      continue;
+    }
     const id = rawData._id;
     if (!id) continue;
     const nodeData = { ...rawData };
@@ -229,6 +238,49 @@ export function diffDeskSnapshot(
         });
         continue;
       }
+      const incomingType = nodeData.T ?? (nodeData as { type?: number }).type;
+      if (incomingType !== undefined && incomingType !== existing.type) {
+        const prevParent = existing.list?.parentNode;
+        const prevChildren = Array.from(existing.list?.children ?? []);
+        if (prevParent?.list?.children) {
+          prevParent.list.children.delete(existing);
+        }
+        if (existing.clones?.mainNode) {
+          existing.clones.mainNode.clones?.nodes?.delete(existing);
+        }
+        if (existing.clones?.nodes && existing.clones.nodes.size > 0) {
+          for (const clone of existing.clones.nodes) {
+            if (clone.clones) {
+              clone.clones.mainNodeLID = 0;
+              (clone.clones as unknown as { _mainNode?: LNode | undefined })._mainNode = undefined;
+            }
+          }
+          existing.clones.nodes.clear();
+        }
+        core.selectManager?.selectedNodes.delete(existing);
+        existing.unselect();
+        existing.remove();
+        manager.unregisterNode(existing);
+        manager.spatialIndex.remove(existing);
+        existingMap.delete(id);
+
+        const replacement = manager.addNode(incomingType);
+        if (replacement) {
+          fromDB(nodeData, replacement);
+          manager.registerNode(replacement);
+          for (const ch of prevChildren) {
+            if (!ch.inTrash) {
+              if (!replacement.list.children) {
+                replacement.list.children = new Set();
+              }
+              replacement.list.children.add(ch);
+              ch.list.parentNode = replacement;
+            }
+          }
+          addedNodes.push(replacement);
+        }
+        continue;
+      }
       const currentDB: INodeSnapshot =
         existing.type === NODE_TYPES.PAGE.id && existing.out !== undefined
           ? { ...toDB(existing), out: existing.out }
@@ -337,8 +389,8 @@ export function diffDeskSnapshot(
     if (processNodeLinksAndCompatibility(node, manager, true)) {
       hasNormalizedChanges = true;
     }
-    node.vNode?.applyPosition();
-    node.vNode?.render();
+    node.vNode?.applyPosition?.();
+    node.vNode?.render?.();
     node.repeatMode.refreshIndicator();
     manager.spatialIndex.update(node);
     if (node.clones?.nodes && node.clones.nodes.size > 0) {
@@ -377,6 +429,8 @@ export function diffDeskSnapshot(
   // 4. Дерево видимости и связи
   manager.nodes.forEach((node) => {
     if (!node.list.parentNode) {
+      node.hidden = Boolean(node.hiddenBD);
+      syncNodeDOMVisibility(node);
       applyTreeVisibility(node);
     }
     if (node.type === NODE_TYPES.PAGE.id) {
@@ -397,9 +451,25 @@ export function diffDeskSnapshot(
 
   const hasCloneChanges =
     !isDelta ||
-    toRemove.some((n) => n.clones?.mainNodeLID || (n.clones?.nodes?.size ?? 0) > 0) ||
-    addedNodes.some((n) => n.clones?.mainNodeLID || (n.clones?.nodes?.size ?? 0) > 0) ||
-    updatedNodes.some((n) => n.clones?.mainNodeLID || (n.clones?.nodes?.size ?? 0) > 0);
+    toRemove.some(
+      (n) =>
+        n.clones?.mainNodeLID ||
+        n.clones?.sourceNodeId ||
+        (n.clones?.nodes?.size ?? 0) > 0,
+    ) ||
+    addedNodes.some(
+      (n) =>
+        n.clones?.mainNodeLID ||
+        n.clones?.sourceNodeId ||
+        (n.clones?.nodes?.size ?? 0) > 0,
+    ) ||
+    updatedNodes.some(
+      (n) =>
+        n.clones?.mainNodeLID ||
+        n.clones?.sourceNodeId ||
+        n.type === NODE_TYPES.PAGE.id ||
+        (n.clones?.nodes?.size ?? 0) > 0,
+    );
 
   if (hasCloneChanges) {
     manager.initCloneLinks();

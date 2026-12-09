@@ -7,7 +7,7 @@ export interface ViewportState {
 }
 
 export const HEADING_ZOOM_THRESHOLD = 0.56;
-export const LOD_COMPACT_THRESHOLD = 0.35;
+export const LOD_COMPACT_THRESHOLD = 0.5;
 
 export function calculateHeadingScale(
   scale: number,

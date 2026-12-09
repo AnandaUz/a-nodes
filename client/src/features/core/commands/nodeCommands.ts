@@ -1,9 +1,10 @@
 import { core } from "@features/core/core";
+import type { LNode } from "../../nodes/LNode/LNode";
 import { GRID } from "../CONST";
 import { NODE_TYPES } from "../../nodes/node-registry";
 import Tools from "../Tools";
 import type { LNode_TextEdit } from "../../nodes/LNode/LNode_TextEdit";
-import { BatchCommand } from "../history";
+import { deleteNodesFamilyWithHistory } from "../../nodes/nodeTrashManager";
 import {
   beginMoveHistoryTransaction,
   commitMoveHistoryTransaction,
@@ -117,14 +118,8 @@ export const nodeActionCommands: UICommand[] = [
       if (core.mode.textEditing) return;
       const nodes = Array.from(core.selectManager.selectedNodes.values());
       if (nodes.length === 0) return;
-      const deleteCommands = nodes.map((node) =>
-        core.nodeManager.createDeleteCommand(node, false),
-      );
-      nodes.forEach((node) => {
-        core.nodeManager.putNodeInTrash(node, false);
-      });
-      core.history.push(new BatchCommand(deleteCommands));
       core.selectManager.clearSelection();
+      await deleteNodesFamilyWithHistory(core.nodeManager, nodes, false);
     },
   },
   {
@@ -135,14 +130,8 @@ export const nodeActionCommands: UICommand[] = [
       if (core.mode.textEditing) return;
       const nodes = Array.from(core.selectManager.selectedNodes.values());
       if (nodes.length === 0) return;
-      const deleteCommands = nodes.map((node) =>
-        core.nodeManager.createDeleteCommand(node, true),
-      );
-      nodes.forEach((node) => {
-        core.nodeManager.putNodeInTrash(node, true);
-      });
-      core.history.push(new BatchCommand(deleteCommands));
       core.selectManager.clearSelection();
+      await deleteNodesFamilyWithHistory(core.nodeManager, nodes, true);
     },
   },
   {
@@ -169,12 +158,13 @@ export const nodeActionCommands: UICommand[] = [
       e?.preventDefault?.();
       beginMoveHistoryTransaction(selected);
       selected.forEach((node) => {
+        if (node.isOutGroupHeader) return;
         if (node.list.parentNode) {
           const siblings = node.list.parentNode.list.getSortedChildren();
           const myIdx = siblings.indexOf(node);
           if (myIdx > 0) {
             const prevSibling = siblings[myIdx - 1];
-            if (prevSibling) {
+            if (prevSibling && !prevSibling.isOutGroupHeader) {
               node.x = prevSibling.x + GRID.x;
               node.list.setParent(
                 prevSibling,
@@ -242,6 +232,7 @@ export const nodeActionCommands: UICommand[] = [
         }
       });
       commitMoveHistoryTransaction(selected);
+      syncOutOrderForNodes(selected);
     },
   },
   {
@@ -268,6 +259,7 @@ export const nodeActionCommands: UICommand[] = [
       e?.preventDefault?.();
       beginMoveHistoryTransaction(selected);
       selected.forEach((node) => {
+        if (node.isOutGroupHeader) return;
         const parent = node.list.parentNode;
         if (!parent) {
           node.moveTo({ x: node.x - GRID.x, y: node.y });
@@ -288,7 +280,7 @@ export const nodeActionCommands: UICommand[] = [
             root.vNode?.renderSVG();
           }
           node.save();
-        } else if (node.list.tab > 0) {
+        } else if (node.list.tab > (node.isLockedInOutFrame && parent.type === 4 ? 1 : 0)) {
           node.list.tab = node.list.tab - 1;
           node.x = parent.x + GRID.x * node.list.tab;
           const root = node.list.mainParent || parent;
@@ -297,7 +289,7 @@ export const nodeActionCommands: UICommand[] = [
             root.vNode?.renderSVG();
           }
           node.save();
-        } else {
+        } else if (!node.isLockedInOutFrame) {
           const oldRoot = node.list.mainParent || parent;
           node.list.clearParent();
           const targetY = (parent.y ?? 0) + (parent.vNode?.height || 25);
@@ -314,9 +306,27 @@ export const nodeActionCommands: UICommand[] = [
         }
       });
       commitMoveHistoryTransaction(selected);
+      syncOutOrderForNodes(selected);
     },
   },
 ];
+
+function syncOutOrderForNodes(nodes: LNode[]): void {
+  const synced = new Set<string>();
+  for (const node of nodes) {
+    if (node.isLockedInOutFrame && !node.isOutGroupHeader && node.outFrameLID) {
+      const pageNode = node.list.mainParent;
+      if (pageNode && pageNode.type === 4) {
+        const key = `${pageNode._id}:${node.outFrameLID}`;
+        if (!synced.has(key)) {
+          synced.add(key);
+          (pageNode as unknown as { syncOutFrameOrder?: (lid: number) => void })
+            .syncOutFrameOrder?.(node.outFrameLID);
+        }
+      }
+    }
+  }
+}
 
 export const nodeCommands: UICommand[] = [
   {

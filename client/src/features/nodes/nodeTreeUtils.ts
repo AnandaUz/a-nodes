@@ -43,12 +43,12 @@ export function gatherSubtree(
 
 export function syncNodeDOMVisibility(node: LNode): void {
   if (node.hidden || node.inTrash) {
-    node.vNode?.hide();
+    node.vNode?.hide?.();
   } else {
     if (!node.vNode && core.nodeRenderer) {
       core.nodeRenderer.createVNode(node);
     } else {
-      node.vNode?.show();
+      node.vNode?.show?.();
     }
   }
 }

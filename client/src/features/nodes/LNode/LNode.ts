@@ -3,7 +3,7 @@ import type { VNode } from "@/features/nodes/VNode/VNode";
 import TList from "./TList";
 import type { ILNode } from "@shared/types/ILNode";
 import type { IExData } from "@shared/types/IExData";
-import type { IOutFrameData } from "@shared/types/INodeDB";
+import type { IOutFrameData, OutAncestorEntry } from "@shared/types/INodeDB";
 
 import TRepeatMode from "./TRepeatMode";
 import TClones from "./TClones";
@@ -110,7 +110,7 @@ export class LNode implements ILNode {
   isLockedInOutFrame?: boolean;
   outFrameLID?: number | undefined;
   outFrameTitle?: string | undefined;
-  outAncestors?: string[] | undefined;
+  outAncestors?: OutAncestorEntry[] | undefined;
   outOrigParentLID?: number | undefined;
   isOutGroupHeader?: boolean;
   selectedOutLID?: number | undefined;

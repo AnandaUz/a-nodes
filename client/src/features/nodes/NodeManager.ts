@@ -33,12 +33,14 @@ import {
   deduplicateLIDs,
 } from "./nodeLIDManager";
 import { DropSlotService } from "./DropSlotService";
+import { fromDB, type INodeSnapshot } from "@shared/types/INodeDB";
 
 export class NodeManager {
   nodes = new Set<LNode>();
   virtualNodes = new Set<LNode>();
   nodesByLID = new Map<number, LNode>();
   nodesById = new Map<string, LNode>();
+  externalNodesById = new Map<string, LNode>();
   private maxLID = 1;
   pendingUpdatedNodes = new Set<LNode>();
   private isFlushScheduled = false;
@@ -124,6 +126,7 @@ export class NodeManager {
     this.virtualNodes.clear();
     this.nodesByLID.clear();
     this.nodesById.clear();
+    this.externalNodesById.clear();
     this.maxLID = 1;
     this.pendingUpdatedNodes.clear();
     this.spatialIndex.clear();
@@ -235,7 +238,20 @@ export class NodeManager {
         return node;
       }
     }
-    return undefined;
+    return this.externalNodesById.get(id);
+  }
+
+  upsertExternalCloneSource(nodeData: INodeSnapshot): void {
+    const id = nodeData._id ? String(nodeData._id) : "";
+    if (!id) return;
+    let extNode = this.externalNodesById.get(id);
+    if (!extNode) {
+      const rawType = nodeData.T ?? (nodeData as { type?: number }).type;
+      extNode = this.addNode(rawType || 0);
+      if (!extNode) return;
+      this.externalNodesById.set(id, extNode);
+    }
+    fromDB(nodeData, extNode);
   }
 
   initCloneLinks() {
@@ -409,6 +425,12 @@ export class NodeManager {
       cloneNode.clones.sourceNodeId = inheritedSourceId;
     }
     cloneNode.title = resolvedSource.title;
+    if (resolvedSource.repeatMode) {
+      cloneNode.repeatMode.mode = resolvedSource.repeatMode.mode;
+      cloneNode.repeatMode.date = resolvedSource.repeatMode.date
+        ? new Date(resolvedSource.repeatMode.date)
+        : null;
+    }
 
     core.nodeRenderer.createVNode(cloneNode);
 

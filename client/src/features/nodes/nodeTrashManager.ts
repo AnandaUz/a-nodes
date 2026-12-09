@@ -1,9 +1,11 @@
 import { core, EVENTS } from "../core/core";
 import api, { type RestoreTrashResult } from "../core/api";
 import Tools from "../core/Tools";
+import { BatchCommand } from "../core/history";
 import { NODE_TYPES } from "./node-registry";
 import type { LNode } from "./LNode/LNode";
 import type { LNode_TextEdit } from "./LNode/LNode_TextEdit";
+import type { LNode_OutProxy } from "./LNode/LNode_OutProxy";
 import type { Command } from "../core/interfaces";
 import type { NodeManager } from "./NodeManager";
 import { syncNodeDOMVisibility } from "./nodeTreeUtils";
@@ -60,6 +62,15 @@ export function putNodeInTrash(
     node.vNode = undefined;
   }
 
+  const clonesToTrash: LNode[] = [];
+  if (withClones) {
+    (node as LNode_TextEdit).clones?.doForAll((cloneNode) => {
+      if (cloneNode !== node) {
+        clonesToTrash.push(cloneNode);
+      }
+    });
+  }
+
   if (node.clones?.mainNode) {
     node.clones.mainNode.clones.nodes.delete(node);
   }
@@ -71,11 +82,9 @@ export function putNodeInTrash(
   }
 
   if (withClones) {
-    (node as LNode_TextEdit).clones?.doForAll((cloneNode) => {
-      if (cloneNode !== node) {
-        putNodeInTrash(manager, cloneNode, false);
-      }
-    });
+    for (const cloneNode of clonesToTrash) {
+      putNodeInTrash(manager, cloneNode, false);
+    }
     return;
   }
 
@@ -336,4 +345,69 @@ export async function restoreFromTrashModal(
   }
 
   return result;
+}
+
+/**
+ * Удаляет выделенные ноды (включая элементы внутри !нодПайдж / LNode_OutProxy)
+ * с серверной поддержкой каскада по клонам, промоута ближайшего клона и Ctrl+Z/Ctrl+Y.
+ * В офлайн/тестовом окружении без serverPersistence.refreshDelta выполняет локальное удаление.
+ */
+export async function deleteNodesFamilyWithHistory(
+  manager: NodeManager,
+  nodes: LNode[],
+  withClones: boolean,
+): Promise<void> {
+  const eligible = nodes.filter((n) => !n.isOutGroupHeader);
+  if (eligible.length === 0) return;
+
+  const sp = core.serverPersistence as unknown as
+    | {
+        refreshDelta?: (targetServerTime?: string) => Promise<void>;
+        hasPendingDirtyNodes?: () => boolean;
+        flushNow?: () => Promise<void>;
+      }
+    | undefined;
+  const canUseServer = Boolean(sp && typeof sp.refreshDelta === "function");
+
+  const targetIds = Array.from(
+    new Set(
+      eligible
+        .map((n) => (n as LNode_OutProxy).remoteNodeId || n._id)
+        .filter((id): id is string => Boolean(id && id.trim().length > 0)),
+    ),
+  );
+
+  if (canUseServer && targetIds.length > 0 && sp) {
+    if (sp.hasPendingDirtyNodes?.()) {
+      await sp.flushNow?.();
+    }
+    const res = await api.deleteNodesFamily(targetIds, withClones);
+    await sp.refreshDelta?.(res.serverTime);
+
+    if (res.beforeSnapshots.length > 0 && core.history) {
+      core.history.push({
+        undo: () => {
+          void api
+            .applyFamilySnapshots(res.beforeSnapshots)
+            .then((r) => core.serverPersistence?.refreshDelta(r.serverTime));
+        },
+        execute: () => {
+          void api
+            .applyFamilySnapshots(res.afterSnapshots)
+            .then((r) => core.serverPersistence?.refreshDelta(r.serverTime));
+        },
+      });
+    }
+    return;
+  }
+
+  const localNodes = eligible.filter((n) => !n.isLockedInOutFrame);
+  if (localNodes.length === 0) return;
+  const deleteCommands = localNodes.map((n) =>
+    createDeleteCommand(manager, n, withClones),
+  );
+  for (const n of localNodes) {
+    putNodeInTrash(manager, n, withClones);
+  }
+  core.history?.push(new BatchCommand(deleteCommands));
 }

@@ -1,16 +1,21 @@
 import mongoose from "mongoose";
 import { Node } from "../models/Node";
 import type {
+  IOutAncestorItem,
   IOutFrameData,
   IOutNodeItem,
 } from "../../../shared/types/INodeDB";
 import {
+  daysFromStartDay,
   extractLIDFromS,
   extractFlagsFromS,
+  extractRepeatFromD,
+  packL,
   unpackL,
 } from "../../../shared/types/INodeDB";
 import {
   isValidObjectId,
+  assertNodeOwned,
   getUserOwnedPageIds,
   PUBLIC_READONLY_PAGE_IDS,
 } from "./nodeAccess.service";
@@ -113,6 +118,47 @@ export async function touchPagesForOutDelta(
   await Node.updateMany({ _id: { $in: validIds } }, { $set: { lU: now } });
 }
 
+const MAX_CLONE_CHAIN_DEPTH = 10;
+
+function appendAncestor(
+  target: IOutAncestorItem[],
+  title: string,
+  sep: "frame" | "parent",
+): void {
+  const trimmed = title.trim();
+  if (!trimmed) return;
+  target.push(
+    target.length > 0 ? { title: trimmed, sep } : { title: trimmed },
+  );
+}
+
+function buildInDeskAncestors(
+  startLID: number,
+  nodeByLID: Map<number, LeanOutNode>,
+  getNodeTitle: (n: LeanOutNode) => string,
+  reverseOrder: boolean = true,
+): { title: string; isFrame: boolean }[] {
+  const chain: { title: string; isFrame: boolean }[] = [];
+  let curLID = startLID;
+  const seen = new Set<number>();
+  while (curLID > 0 && !seen.has(curLID)) {
+    seen.add(curLID);
+    const node = nodeByLID.get(curLID);
+    if (!node) break;
+    const flags = extractFlagsFromS(node.s);
+    if (!flags.hiddenBD) {
+      const title = getNodeTitle(node);
+      if (title) {
+        chain.push({ title, isFrame: Boolean(flags.isFrame) });
+      }
+    }
+    if (!node.L) break;
+    const { parentLID = 0 } = unpackL(node.L);
+    curLID = parentLID ?? 0;
+  }
+  return reverseOrder ? chain.reverse() : chain;
+}
+
 export async function buildPagesOutProjections(
   pageIds: string[],
   userId?: string,
@@ -196,7 +242,7 @@ export async function buildPagesOutProjections(
     list.push(n);
   }
 
-  // Серверный резолв текста клонов (item.c)
+  // Серверный резолв текста и цепочек клонов (item.c)
   const cloneSourceIds = new Set<string>();
   for (const n of subNodes) {
     if (n.c && isValidObjectId(String(n.c))) {
@@ -209,29 +255,25 @@ export async function buildPagesOutProjections(
     }
   }
 
-  const originalTitleById = new Map<string, string>();
+  let userOwnedPages: Set<string> | undefined;
+  let allowedCloneSourceFilter: Record<string, unknown> = {};
   if (cloneSourceIds.size > 0) {
-    const cloneSourceObjIds = [...cloneSourceIds].map(
-      (id) => new mongoose.Types.ObjectId(id),
-    );
-    const originalFilter: Record<string, unknown> = {
-      _id: { $in: cloneSourceObjIds },
-      inTrash: { $ne: true },
-    };
     if (userId && isValidObjectId(userId)) {
-      const ownedPages = await getUserOwnedPageIds(userId);
+      userOwnedPages = await getUserOwnedPageIds(userId);
       const allowedPageIds = new Set<string>([
-        ...ownedPages,
+        ...userOwnedPages,
         ...PUBLIC_READONLY_PAGE_IDS,
         ...missingPageIds,
       ]);
       const allowedPageObjIds = [...allowedPageIds]
         .filter((id) => isValidObjectId(id))
         .map((id) => new mongoose.Types.ObjectId(id));
-      originalFilter.$or = [
-        { pI: { $in: allowedPageObjIds } },
-        { pI: null, UI: new mongoose.Types.ObjectId(userId) },
-      ];
+      allowedCloneSourceFilter = {
+        $or: [
+          { pI: { $in: allowedPageObjIds } },
+          { pI: null, UI: new mongoose.Types.ObjectId(userId) },
+        ],
+      };
     } else {
       const allowedPageIds = new Set<string>([
         ...PUBLIC_READONLY_PAGE_IDS,
@@ -240,17 +282,65 @@ export async function buildPagesOutProjections(
       const allowedPageObjIds = [...allowedPageIds]
         .filter((id) => isValidObjectId(id))
         .map((id) => new mongoose.Types.ObjectId(id));
-      originalFilter.pI = { $in: allowedPageObjIds };
+      allowedCloneSourceFilter = {
+        pI: { $in: allowedPageObjIds },
+      };
     }
-    const originalDocs = await Node.find(originalFilter)
-      .select("_id t title")
-      .lean();
+  }
 
+  const cloneDocById = new Map<string, LeanOutNode>();
+  let cloneFrontier = [...cloneSourceIds];
+  for (
+    let depth = 0;
+    depth < MAX_CLONE_CHAIN_DEPTH && cloneFrontier.length > 0;
+    depth++
+  ) {
+    const frontierObjIds = cloneFrontier.map(
+      (id) => new mongoose.Types.ObjectId(id),
+    );
+    const originalFilter: Record<string, unknown> = {
+      _id: { $in: frontierObjIds },
+      inTrash: { $ne: true },
+      ...allowedCloneSourceFilter,
+    };
+    const originalDocs = (await Node.find(originalFilter)
+      .select("_id pI s L c t title")
+      .lean()) as unknown as LeanOutNode[];
+
+    const nextFrontier: string[] = [];
     for (const doc of originalDocs) {
-      const legacyDoc = doc as LeanOutNode;
-      const title = (legacyDoc.t ?? legacyDoc.title ?? "").trim();
-      originalTitleById.set(String(doc._id), title);
+      const idStr = String(doc._id);
+      if (cloneDocById.has(idStr)) continue;
+      cloneDocById.set(idStr, doc);
+
+      if (doc.c && isValidObjectId(String(doc.c))) {
+        const nextId = String(doc.c);
+        if (!cloneDocById.has(nextId)) {
+          nextFrontier.push(nextId);
+        }
+      }
     }
+    cloneFrontier = [...new Set(nextFrontier)];
+  }
+
+  const originalTitleById = new Map<string, string>();
+  const resolveFinalCloneTitle = (startId: string): string => {
+    let curId: string | null = startId;
+    const seen = new Set<string>();
+    let lastDoc: LeanOutNode | undefined;
+    for (let i = 0; i < MAX_CLONE_CHAIN_DEPTH && curId; i++) {
+      if (seen.has(curId)) break;
+      seen.add(curId);
+      const doc = cloneDocById.get(curId);
+      if (!doc) break;
+      lastDoc = doc;
+      curId = doc.c && isValidObjectId(String(doc.c)) ? String(doc.c) : null;
+    }
+    return lastDoc ? (lastDoc.t ?? lastDoc.title ?? "").trim() : "";
+  };
+
+  for (const id of cloneDocById.keys()) {
+    originalTitleById.set(id, resolveFinalCloneTitle(id));
   }
 
   const getNodeTitle = (n: LeanOutNode): string => {
@@ -261,6 +351,92 @@ export async function buildPagesOutProjections(
       }
     }
     return (n.t ?? n.title ?? "").trim();
+  };
+
+  // Загружаем узлы внешних досок, где лежат оригиналы клонов с parentLID > 0
+  const extraCloneDeskIds = new Set<string>();
+  for (const doc of cloneDocById.values()) {
+    const deskId = doc.pI ? String(doc.pI) : "";
+    if (deskId && isValidObjectId(deskId)) {
+      if (!subNodesByPageId.has(deskId) && doc.L) {
+        const { parentLID = 0 } = unpackL(doc.L);
+        if (parentLID > 0) {
+          extraCloneDeskIds.add(deskId);
+        }
+      }
+    }
+  }
+
+  if (extraCloneDeskIds.size > 0) {
+    const extraObjIds = [...extraCloneDeskIds].map(
+      (id) => new mongoose.Types.ObjectId(id),
+    );
+    const extraSubNodes = (await Node.find({
+      pI: { $in: extraObjIds },
+      inTrash: { $ne: true },
+    })
+      .select("_id pI s L c t title")
+      .lean()) as unknown as LeanOutNode[];
+
+    for (const n of extraSubNodes) {
+      const pId = String(n.pI);
+      let list = subNodesByPageId.get(pId);
+      if (!list) {
+        list = [];
+        subNodesByPageId.set(pId, list);
+      }
+      list.push(n);
+    }
+  }
+
+  const nodeByLIDByDeskId = new Map<string, Map<number, LeanOutNode>>();
+  const getDeskNodeByLIDMap = (deskId: string): Map<number, LeanOutNode> => {
+    let map = nodeByLIDByDeskId.get(deskId);
+    if (map) return map;
+    map = new Map<number, LeanOutNode>();
+    const deskNodes = subNodesByPageId.get(deskId) || [];
+    for (const n of deskNodes) {
+      const lid = extractLIDFromS(n.s);
+      if (lid > 0) map.set(lid, n);
+    }
+    nodeByLIDByDeskId.set(deskId, map);
+    return map;
+  };
+
+  const buildCloneOriginAncestors = (
+    startCloneId: string,
+  ): IOutAncestorItem[] => {
+    const chain: IOutAncestorItem[] = [];
+    const seen = new Set<string>();
+    let curId: string | null = startCloneId;
+
+    for (let i = 0; i < MAX_CLONE_CHAIN_DEPTH && curId; i++) {
+      if (seen.has(curId)) break;
+      seen.add(curId);
+      const doc = cloneDocById.get(curId);
+      if (!doc) break;
+
+      const deskId = doc.pI ? String(doc.pI) : "";
+      if (doc.L) {
+        const { parentLID = 0 } = unpackL(doc.L);
+        if (parentLID > 0 && deskId) {
+          const inDesk = buildInDeskAncestors(
+            parentLID,
+            getDeskNodeByLIDMap(deskId),
+            getNodeTitle,
+            false,
+          );
+          inDesk.forEach((anc, idx) => {
+            const sep: "frame" | "parent" = idx === 0 ? "frame" : "parent";
+            appendAncestor(chain, anc.title, sep);
+          });
+        }
+      }
+
+      curId = doc.c && isValidObjectId(String(doc.c)) ? String(doc.c) : null;
+    }
+
+    return chain;
   };
 
   for (const pageId of missingPageIds) {
@@ -276,35 +452,11 @@ export async function buildPagesOutProjections(
       (f) => String(f.pI) === pageId,
     );
 
-    const nodeByLID = new Map<number, LeanOutNode>();
-    for (const n of pageSubNodes) {
-      const lid = extractLIDFromS(n.s);
-      if (lid > 0) nodeByLID.set(lid, n);
-    }
+    const nodeByLID = getDeskNodeByLIDMap(pageId);
     for (const f of pageRawFrames) {
       const lid = extractLIDFromS(f.s);
       if (lid > 0 && !nodeByLID.has(lid)) nodeByLID.set(lid, f);
     }
-
-    const getAncestors = (startLID: number): string[] => {
-      const titles: string[] = [];
-      let curLID = startLID;
-      const seen = new Set<number>();
-      while (curLID > 0 && !seen.has(curLID)) {
-        seen.add(curLID);
-        const node = nodeByLID.get(curLID);
-        if (!node) break;
-        const flags = extractFlagsFromS(node.s);
-        if (!flags.hiddenBD) {
-          const title = getNodeTitle(node);
-          if (title) titles.push(title);
-        }
-        if (!node.L) break;
-        const { parentLID = 0 } = unpackL(node.L);
-        curLID = parentLID ?? 0;
-      }
-      return titles.reverse();
-    };
 
     type ParsedChild = {
       raw: LeanOutNode;
@@ -336,22 +488,47 @@ export async function buildPagesOutProjections(
       if (!outFrameLID) continue;
 
       const frameParentLID = frame.L ? (unpackL(frame.L).parentLID ?? 0) : 0;
-      const frameAncestors = getAncestors(frameParentLID);
+      const inDeskFrameAncestors = buildInDeskAncestors(
+        frameParentLID,
+        nodeByLID,
+        getNodeTitle,
+      );
+
+      const frameAncestors: IOutAncestorItem[] = [];
+      for (const anc of inDeskFrameAncestors) {
+        appendAncestor(frameAncestors, anc.title, anc.isFrame ? "frame" : "parent");
+      }
+
       const frameTitle = getNodeTitle(frame);
-      const baseAncestors = [...frameAncestors, ...(frameTitle ? [frameTitle] : [])];
+      const baseAncestors: IOutAncestorItem[] = [...frameAncestors];
 
       const items: IOutNodeItem[] = [];
       const visited = new Set<number>([outFrameLID]);
 
-      const walk = (pLID: number, parentAncestors: string[]) => {
+      const walk = (pLID: number, parentAncestors: IOutAncestorItem[]) => {
         const children = childrenByParentLID.get(pLID) || [];
         children.sort((a, b) => a.index - b.index);
         for (const ch of children) {
-          const { hiddenBD } = extractFlagsFromS(ch.raw.s);
-          if (hiddenBD || ch.nodeLID <= 0) continue;
+          const { hiddenBD, isFrame: chIsFrame } = extractFlagsFromS(ch.raw.s);
+          let isHidden = hiddenBD;
+          if (isHidden && ch.raw.D) {
+            const { days } = extractRepeatFromD(ch.raw.D);
+            const repeatDate = daysFromStartDay.getDate(days);
+            if (repeatDate && repeatDate.getTime() < nowMs) {
+              isHidden = false;
+            }
+          }
+          if (isHidden) continue;
           const itemTitle = getNodeTitle(ch.raw);
+          const itemAncestors: IOutAncestorItem[] = [...parentAncestors];
+          if (ch.raw.c && isValidObjectId(String(ch.raw.c))) {
+            const cloneChain = buildCloneOriginAncestors(String(ch.raw.c));
+            for (const cAnc of cloneChain) {
+              appendAncestor(itemAncestors, cAnc.title, cAnc.sep ?? "frame");
+            }
+          }
           const ancestors =
-            parentAncestors.length > 0 ? [...parentAncestors] : undefined;
+            itemAncestors.length > 0 ? itemAncestors : undefined;
           items.push({
             _id: String(ch.raw._id),
             lID: ch.nodeLID,
@@ -367,10 +544,15 @@ export async function buildPagesOutProjections(
           });
           if (ch.nodeLID > 0 && !visited.has(ch.nodeLID)) {
             visited.add(ch.nodeLID);
-            walk(
-              ch.nodeLID,
-              itemTitle ? [...parentAncestors, itemTitle] : parentAncestors,
-            );
+            const nextParentAncestors: IOutAncestorItem[] = [...parentAncestors];
+            if (itemTitle) {
+              appendAncestor(
+                nextParentAncestors,
+                itemTitle,
+                chIsFrame ? "frame" : "parent",
+              );
+            }
+            walk(ch.nodeLID, nextParentAncestors);
           }
         }
       };
@@ -405,4 +587,95 @@ export async function syncPageOutSnapshot(
   await touchPagesForOutDelta([idStr]);
   const map = await buildPagesOutProjections([idStr]);
   return map.get(idStr) ?? [];
+}
+
+export interface ReorderOutItemInput {
+  nodeId: string;
+  parentLID: number;
+  tab: number;
+  index: number;
+}
+
+export async function reorderOutNodes(
+  targetPageId: string,
+  updates: ReorderOutItemInput[],
+  userId: string,
+): Promise<{ updatedIds: string[]; serverTime: Date }> {
+  if (!isValidObjectId(targetPageId)) {
+    const err = new Error("Некорректный ID страницы") as Error & { status?: number };
+    err.status = 400;
+    throw err;
+  }
+
+  const pageObjId = new mongoose.Types.ObjectId(targetPageId);
+  const pageDoc = await Node.findOne({ _id: pageObjId, inTrash: { $ne: true } })
+    .select("_id UI pI")
+    .lean();
+
+  if (!pageDoc) {
+    const err = new Error("Целевая страница не найдена") as Error & { status?: number };
+    err.status = 404;
+    throw err;
+  }
+
+  await assertNodeOwned(pageDoc, userId);
+
+  const uniqueUpdates = new Map<string, ReorderOutItemInput>();
+  for (const u of updates) {
+    if (isValidObjectId(u.nodeId)) {
+      uniqueUpdates.set(u.nodeId, u);
+    }
+  }
+  if (uniqueUpdates.size === 0) {
+    return { updatedIds: [], serverTime: new Date() };
+  }
+
+  const targetNodeObjIds = [...uniqueUpdates.keys()].map(
+    (id) => new mongoose.Types.ObjectId(id),
+  );
+  const existingNodes = await Node.find({
+    _id: { $in: targetNodeObjIds },
+    pI: pageObjId,
+    inTrash: { $ne: true },
+  })
+    .select("_id L")
+    .lean();
+
+  const now = new Date();
+  const bulkOps: Array<{
+    updateOne: {
+      filter: { _id: mongoose.Types.ObjectId };
+      update: { $set: { L: number; lU: Date }; $inc: { v: number } };
+    };
+  }> = [];
+  const updatedIds: string[] = [];
+
+  for (const doc of existingNodes) {
+    const idStr = String(doc._id);
+    const input = uniqueUpdates.get(idStr);
+    if (!input) continue;
+
+    const nextL = packL(input.tab, input.index, input.parentLID);
+    if (nextL === undefined || nextL === null) continue;
+
+    if (doc.L !== nextL) {
+      bulkOps.push({
+        updateOne: {
+          filter: { _id: doc._id as mongoose.Types.ObjectId },
+          update: {
+            $set: { L: nextL, lU: now },
+            $inc: { v: 1 },
+          },
+        },
+      });
+      updatedIds.push(idStr);
+    }
+  }
+
+  if (bulkOps.length > 0) {
+    await Node.bulkWrite(bulkOps);
+    await touchPagesForOutDelta([targetPageId], now);
+  }
+
+  return { updatedIds, serverTime: now };
 }

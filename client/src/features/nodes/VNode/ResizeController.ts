@@ -1,4 +1,5 @@
 import type { VNode } from "./VNode";
+import { syncLineOfParentsOverflowFromBody } from "./lineOfParentsTitle";
 
 export class ResizeController {
   private vNode: VNode;
@@ -30,11 +31,23 @@ export class ResizeController {
     if (prevW !== this.width || prevH !== this.height) {
       this.vNode.node.list?.invalidateRectCache();
     }
+    syncLineOfParentsOverflowFromBody(this.vNode.body);
   }
 
   refreshBodyRect(): void {
     this.prepareMeasure();
     this.readMeasure();
+    this.restoreFrameHeaderWidth();
+  }
+
+  private restoreFrameHeaderWidth(): void {
+    const frameBg = this.vNode.elFrameBg;
+    if (!frameBg) return;
+    const bgWidth = parseFloat(frameBg.style.width) || 0;
+    const nextBodyWidth = `${Math.max(bgWidth, this.width)}px`;
+    if (this.vNode.body.style.width !== nextBodyWidth) {
+      this.vNode.body.style.width = nextBodyWidth;
+    }
   }
 
   /** проверяем точка над нодой */

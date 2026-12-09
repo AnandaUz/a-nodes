@@ -3,6 +3,10 @@ import { core } from "@/features/core/core";
 import { applyPendingRemoteUpdate } from "../nodeSnapshotDiff";
 import { escapeHtml } from "@/features/core/escapeHtml";
 import type { LNode_TextEdit } from "../LNode/LNode_TextEdit";
+import {
+  mapOutAncestorsToBreadcrumbs,
+  renderLineOfParentsTitle,
+} from "./lineOfParentsTitle";
 import { VNode } from "./VNode";
 import type { LNode } from "../LNode/LNode";
 import { setCaretFromPoint } from "./textEditSelection";
@@ -231,9 +235,10 @@ export default class VTextEdit extends VNode {
         lineEl.className = "el-lineOfParentsTitle";
         this.body.appendChild(lineEl);
       }
-      lineEl.innerHTML = this.node.outAncestors
-        .map((s) => `<span>${escapeHtml(s)}</span>`)
-        .join("");
+      renderLineOfParentsTitle(
+        lineEl,
+        mapOutAncestorsToBreadcrumbs(this.node.outAncestors),
+      );
     }
     (this.node as LNode_TextEdit).frame?.updateIoClasses();
     if (measure) {

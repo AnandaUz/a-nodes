@@ -2,9 +2,14 @@ import { LNode } from "./LNode";
 import { LNode_TextEdit } from "./LNode_TextEdit";
 import VTextEditClone from "../VNode/VTextEditClone";
 import { core } from "@/features/core/core";
-import { escapeHtml } from "@/features/core/escapeHtml";
 import { createTitleHistoryCommand } from "@/features/core/commands/historyCommands";
 import type VTextEdit from "../VNode/VTextEdit";
+import {
+  mapOutAncestorsToBreadcrumbs,
+  renderLineOfParentsTitle,
+  type BreadcrumbItem,
+  type BreadcrumbSeparator,
+} from "../VNode/lineOfParentsTitle";
 
 export class LNode_TEClone extends LNode_TextEdit {
   declare vNode?: VTextEditClone;
@@ -30,24 +35,21 @@ export class LNode_TEClone extends LNode_TextEdit {
     );
   }
 
-  setLineOfParentsTitle() {
-    const vNode = this.vNode;
-    if (!vNode || !vNode.elLineOfParentsTitle) return;
-    vNode.elLineOfParentsTitle.innerHTML = "";
-
+  collectParentsBreadcrumbs(): BreadcrumbItem[] {
     if (
       this.isLockedInOutFrame &&
       this.outAncestors &&
       this.outAncestors.length > 0
     ) {
-      vNode.elLineOfParentsTitle.innerHTML = this.outAncestors
-        .map((s) => `<span>${escapeHtml(s)}</span>`)
-        .join("");
-      return;
+      return mapOutAncestorsToBreadcrumbs(this.outAncestors);
     }
 
-    const mainNode = this.clones.mainNode;
-    if (!mainNode) return;
+    const startMain =
+      this.clones.mainNode ||
+      (this.clones.mainNodeLID
+        ? core.nodeManager?.getNodeByLID(this.clones.mainNodeLID)
+        : undefined);
+    if (!startMain) return [];
 
     const getTitle = (node: LNode): string => {
       if (node instanceof LNode_TextEdit) {
@@ -56,68 +58,119 @@ export class LNode_TEClone extends LNode_TextEdit {
       return node.title || "";
     };
 
-    const parentsTitles: string[] = [];
-    let sNode: LNode = mainNode;
-    let t = 10;
-    while (sNode.list.parentNode) {
-      sNode = sNode.list.parentNode;
-      const title = getTitle(sNode);
-      if (title && !parentsTitles.includes(title)) parentsTitles.push(title);
-      if (t-- < 0) break;
-    }
+    const items: BreadcrumbItem[] = [];
+    const visitedClones = new Set<LNode>([this]);
+    const visitedAncestors = new Set<LNode>();
 
-    if (parentsTitles.length === 0) {
-      const mainParent = mainNode.list?.mainParent;
-      if (mainParent && mainParent !== mainNode) {
-        const title = getTitle(mainParent);
-        if (title && !parentsTitles.includes(title)) {
-          parentsTitles.push(title);
+    const pushCrumb = (title: string, sep: BreadcrumbSeparator) => {
+      if (!title) return;
+      if (items.length > 0 && items[items.length - 1]?.title === title) return;
+      items.push({
+        title,
+        sepBefore: items.length > 0 ? sep : undefined,
+      });
+    };
+
+    let currentClone: LNode = this;
+    let currentMain: LNode | undefined = startMain;
+    let cloneDepth = 20;
+
+    while (currentMain && cloneDepth-- > 0) {
+      visitedClones.add(currentMain);
+
+      const stepNodes: LNode[] = [];
+      let isFrameFallback = false;
+
+      const stepVisited = new Set<LNode>([currentMain]);
+      let sNode: LNode = currentMain;
+      let depth = 20;
+      while (sNode.list.parentNode && depth-- > 0) {
+        sNode = sNode.list.parentNode;
+        if (stepVisited.has(sNode)) break;
+        stepVisited.add(sNode);
+        stepNodes.push(sNode);
+      }
+
+      if (stepNodes.length === 0) {
+        const mainParent = currentMain.list?.mainParent;
+        if (mainParent && mainParent !== currentMain) {
+          stepNodes.push(mainParent);
         }
       }
-    }
 
-    if (parentsTitles.length === 0) {
-      const frameNode = (mainNode as LNode_TextEdit).frame?.frameNode;
-      if (frameNode && frameNode !== mainNode) {
-        const title = getTitle(frameNode);
-        if (title && !parentsTitles.includes(title)) {
-          parentsTitles.push(title);
+      if (stepNodes.length === 0) {
+        const frameNode = (currentMain as LNode_TextEdit).frame?.frameNode;
+        if (frameNode && frameNode !== currentMain) {
+          stepNodes.push(frameNode);
         }
       }
-    }
 
-    if (parentsTitles.length === 0) {
-      const subFrame = (this.list.parentNode ||
-        this.list.mainParent) as LNode_TextEdit | null;
-      if (subFrame?.frame) {
-        if (subFrame.frame.parents.size > 0) {
-          for (const p of subFrame.frame.parents) {
-            const title = getTitle(p.node);
-            if (title && !parentsTitles.includes(title)) {
-              parentsTitles.push(title);
+      if (stepNodes.length === 0 && items.length === 0 && currentClone === this) {
+        const subFrame = (this.list.parentNode ||
+          this.list.mainParent) as LNode_TextEdit | null;
+        if (subFrame?.frame) {
+          isFrameFallback = true;
+          if (subFrame.frame.parents.size > 0) {
+            for (const p of subFrame.frame.parents) {
+              stepNodes.push(p.node);
             }
           }
-        }
-        if (
-          parentsTitles.length === 0 &&
-          subFrame.frame.parentsLID.length > 0
-        ) {
-          for (const lid of subFrame.frame.parentsLID) {
-            const pNode = core.nodeManager?.getNodeByLID(lid);
-            if (pNode) {
-              const title = getTitle(pNode);
-              if (title && !parentsTitles.includes(title)) {
-                parentsTitles.push(title);
+          if (stepNodes.length === 0 && subFrame.frame.parentsLID.length > 0) {
+            for (const lid of subFrame.frame.parentsLID) {
+              const pNode = core.nodeManager?.getNodeByLID(lid);
+              if (pNode) {
+                stepNodes.push(pNode);
               }
             }
           }
         }
       }
+
+      let addedFirstInStep = false;
+      for (const node of stepNodes) {
+        if (visitedAncestors.has(node)) continue;
+        visitedAncestors.add(node);
+        const title = getTitle(node);
+        if (!title) continue;
+        const sep: BreadcrumbSeparator =
+          !addedFirstInStep || isFrameFallback ? "frame" : "parent";
+        pushCrumb(title, sep);
+        addedFirstInStep = true;
+      }
+
+      if (currentMain.isLockedInOutFrame) {
+        if (currentMain.outAncestors && currentMain.outAncestors.length > 0) {
+          const mapped = mapOutAncestorsToBreadcrumbs(currentMain.outAncestors);
+          mapped.forEach((item, idx) => {
+            pushCrumb(
+              item.title,
+              idx === 0 ? "frame" : (item.sepBefore ?? "frame"),
+            );
+          });
+        }
+        break;
+      }
+
+      let nextMain: LNode | undefined = currentMain.clones?.mainNode;
+      if (!nextMain && currentMain.clones?.mainNodeLID) {
+        nextMain = core.nodeManager?.getNodeByLID(currentMain.clones.mainNodeLID);
+      }
+      if (!nextMain || visitedClones.has(nextMain)) break;
+
+      currentClone = currentMain;
+      currentMain = nextMain;
     }
 
-    vNode.elLineOfParentsTitle.innerHTML = parentsTitles
-      .map((s) => `<span>${escapeHtml(s)}</span>`)
-      .join("");
+    return items;
+  }
+
+  setLineOfParentsTitle() {
+    const vNode = this.vNode;
+    if (!vNode || !vNode.elLineOfParentsTitle) return;
+    renderLineOfParentsTitle(
+      vNode.elLineOfParentsTitle,
+      this.collectParentsBreadcrumbs(),
+    );
   }
   onInput(_inputType?: string) {
     const vNode = this.vNode;

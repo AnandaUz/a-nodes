@@ -236,6 +236,13 @@ export function packP(
   return packed > 0 ? packed : null;
 }
 
+export interface IOutAncestorItem {
+  title: string;
+  sep?: "frame" | "parent" | undefined;
+}
+
+export type OutAncestorEntry = string | IOutAncestorItem;
+
 export interface IOutNodeItem {
   _id?: string | undefined;
   lID: number;
@@ -246,7 +253,7 @@ export interface IOutNodeItem {
   c?: string | null | undefined;
   s?: number | null | undefined;
   D?: number | null | undefined;
-  ancestors?: string[] | undefined;
+  ancestors?: OutAncestorEntry[] | undefined;
   outNodeTitle?: string | undefined;
 }
 
@@ -254,7 +261,7 @@ export interface IOutFrameData {
   _id?: string | undefined;
   lID: number;
   t?: string | undefined;
-  ancestors?: string[] | undefined;
+  ancestors?: OutAncestorEntry[] | undefined;
   items: IOutNodeItem[];
   totalItems?: number | undefined;
 }
@@ -285,6 +292,7 @@ export interface INodeDB {
   A?: number | null | undefined; //переменные для клонов LNode_TEClone,
   P?: number | null | undefined; //настройки LNode_Page (selectedOutLID + outLimit)
   readonly out?: IOutFrameData[] | null | undefined; //read-only проекция OUT-фреймов из ответа сервера (клиент не сериализует в toDB())
+  readonly isExternalCloneSource?: boolean | undefined; //read-only маркер оригинала клона с другой страницы (не рендерить на холсте)
   c?: string | null | undefined; // ID оригинальной ноды для клона (sourceNodeId / clone of)
   exData?: IExData | undefined;
   f?: number[] | null | undefined;
@@ -346,6 +354,20 @@ export function extractRepeatFromD(d: number | null | undefined): {
   const mode = (unsigned & 0x7) >>> 0;
   const days = ((unsigned >>> 3) & 0x1fff) >>> 0;
   return { mode, days };
+}
+
+export function packD(
+  mode: number | undefined,
+  date: Date | null | undefined,
+): number | null {
+  const m =
+    mode !== undefined && Number.isFinite(mode)
+      ? Math.max(0, Math.min(7, Math.floor(mode))) & 0x7
+      : 0;
+  const rawDays = daysFromStartDay.getDays(date) ?? 0;
+  const d = Math.max(0, Math.min(0x1fff, Math.floor(rawDays))) & 0x1fff;
+  const packed = ((m & 0x7) | ((d & 0x1fff) << 3)) >>> 0;
+  return packed === 0 ? null : packed;
 }
 
 // function daysDiff(d1: Date, d2: Date): number {

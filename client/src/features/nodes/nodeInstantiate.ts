@@ -8,10 +8,16 @@ import type { LNode } from "./LNode/LNode";
 import type { LNode_TextEdit } from "./LNode/LNode_TextEdit";
 import { applyTreeVisibility } from "./nodeTreeUtils";
 
+export interface InstantiateSubgraphOptions {
+  moveCutPageNodes?: boolean;
+  canMoveCutNode?: (id: string) => boolean;
+}
+
 export function instantiateSubgraph(
   manager: NodeManager,
   rawNodes: INodeDB[],
   offset: { x: number; y: number },
+  options?: InstantiateSubgraphOptions,
 ): LNode[] {
   if (!rawNodes.length) return [];
 
@@ -33,9 +39,22 @@ export function instantiateSubgraph(
     }
 
     const oldId = nodeData._id;
-    node._id = Tools.generateObjectId();
-    if (oldId) {
-      idMap.set(oldId, node._id);
+    const existingActive = oldId ? manager.getNodeById(oldId) : undefined;
+    const shouldMoveCutPage =
+      Boolean(options?.moveCutPageNodes) &&
+      type === NODE_TYPES.PAGE.id &&
+      Boolean(oldId) &&
+      (options?.canMoveCutNode?.(oldId!) ?? true) &&
+      (!existingActive || Boolean(existingActive.inTrash));
+
+    if (shouldMoveCutPage && oldId) {
+      node._id = oldId;
+      node.pendingRestore = true;
+    } else {
+      node._id = Tools.generateObjectId();
+      if (oldId) {
+        idMap.set(oldId, node._id);
+      }
     }
 
     const oldLID = node.lID;

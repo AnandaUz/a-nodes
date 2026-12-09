@@ -109,3 +109,55 @@ export const deleteNodesDtoSchema = z.object({
     .min(1, "Список id не может быть пустым")
     .max(1000, "Превышен лимит на удаление нод"),
 });
+
+export const reorderOutDtoSchema = z.object({
+  targetPageId: objectIdSchema,
+  updates: z
+    .array(
+      z.object({
+        nodeId: objectIdSchema,
+        parentLID: z.number().int().min(1).max(131071),
+        tab: z.number().int().min(0).max(7),
+        index: z.number().int().min(0).max(4095),
+      }),
+    )
+    .min(1, "Список обновлений не может быть пустым")
+    .max(500, "Превышен лимит на обновление порядка"),
+});
+
+export const deleteFamilyDtoSchema = z.object({
+  ids: z
+    .array(objectIdSchema)
+    .min(1, "Список id не может быть пустым")
+    .max(1000, "Превышен лимит на удаление нод"),
+  withClones: z.boolean().default(false),
+});
+
+export const nodeMutationSnapshotSchema = z.object({
+  _id: objectIdSchema,
+  inTrash: z.boolean(),
+  T: z.number().int().optional(),
+  t: z.string().optional(),
+  c: objectIdSchema.nullable().optional(),
+  A: uint32Schema.nullable().optional(),
+  s: uint32Schema.nullable().optional(),
+  D: uint32Schema.nullable().optional(),
+});
+
+export const applyFamilySnapshotsDtoSchema = z.object({
+  snapshots: z
+    .array(nodeMutationSnapshotSchema)
+    .min(1, "Список снимков не может быть пустым")
+    .max(2000, "Превышен лимит снимков"),
+});
+
+export const repeatFamilyDtoSchema = z.object({
+  nodeIds: z
+    .array(objectIdSchema)
+    .min(1, "Список nodeIds не может быть пустым")
+    .max(500, "Превышен лимит нод"),
+  mode: z.number().int().min(0).max(7).optional(),
+  date: z.string().nullable().optional(),
+  hiddenBD: z.boolean().optional(),
+  clear: z.boolean().optional(),
+});
