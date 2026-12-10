@@ -15,10 +15,6 @@ import {
   getInvariantViolations,
   setInvariantMode,
 } from "../devInvariants";
-import {
-  isTextEditLoggingEnabled,
-  setTextEditLogging,
-} from "../textEditDebugLogger";
 import { packL, type INodeDB } from "@shared/types/INodeDB";
 
 function serverDoc(
@@ -115,19 +111,6 @@ describe("Конечный автомат редактирования", () => {
     expect(sm.isEditing).toBe(false);
     expect(sm.transition("idle")).toBe(true);
     expect(onChange).toHaveBeenCalledTimes(3);
-  });
-});
-
-describe("Флаг логирования textEdit", () => {
-  afterEach(() => setTextEditLogging(null));
-
-  it("localStorage-флаг имеет приоритет над режимом сборки", () => {
-    setTextEditLogging(false);
-    expect(isTextEditLoggingEnabled()).toBe(false);
-    setTextEditLogging(true);
-    expect(isTextEditLoggingEnabled()).toBe(true);
-    setTextEditLogging(null);
-    expect(typeof isTextEditLoggingEnabled()).toBe("boolean");
   });
 });
 

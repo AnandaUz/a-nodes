@@ -1,7 +1,6 @@
 import { core, EVENTS } from "../../core/core";
 import type { LNode } from "@/features/nodes/LNode/LNode";
 import { NODE_TYPES } from "../node-registry";
-import { logTextEdit } from "../textEditDebugLogger";
 import { DndController } from "./DndController";
 import { ResizeController } from "./ResizeController";
 import { layoutAnimator } from "./LayoutAnimator";
@@ -150,9 +149,6 @@ export class VNode {
     },
   };
   hide() {
-    if (!core.nodeManager?.isHydrating) {
-      logTextEdit("node:hidden:vNodeHide", this.node);
-    }
     this.hidden = true;
     this.body.style.display = "none";
     if (this.elSVG) {
@@ -176,9 +172,6 @@ export class VNode {
           this.body.contains(document.activeElement))
       ) {
         return;
-      }
-      if ((this.node as { isEditMode?: boolean }).isEditMode) {
-        logTextEdit("node:offscreen:setOffscreen", this.node, { offscreen });
       }
     }
     this.isOffscreen = offscreen;
@@ -214,7 +207,6 @@ export class VNode {
     this.applyPosition();
   }
   remove() {
-    logTextEdit("node:unmounted:vNodeRemove", this.node);
     if (this.redrawPathsTimer) {
       clearTimeout(this.redrawPathsTimer);
       this.redrawPathsTimer = null;

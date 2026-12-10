@@ -15,7 +15,6 @@ import {
   clearPendingMutationsSyncBackup,
 } from "@services/storage";
 import { flushPendingViaKeepalive } from "../persistenceKeepalive";
-import { logTextEdit } from "@/features/nodes/textEditDebugLogger";
 
 export interface BatchItem {
   node?: LNode;
@@ -369,14 +368,7 @@ export class PersistenceQueue {
             this.pendingCreateCallbacks.delete(item.node);
             cb(savedId);
           }
-          const prevId = targetNode._id;
           targetNode._id = savedId;
-          if (!prevId && savedId) {
-            logTextEdit("persistence:assignedId", targetNode, {
-              savedId,
-              nextV: versions?.[savedId],
-            });
-          }
           targetNode.pendingRestore = false;
           if (updateDate) {
             targetNode.lastUpdate = updateDate;
@@ -393,13 +385,7 @@ export class PersistenceQueue {
           if (reassignedLIDs && savedId) {
             const newLID = reassignedLIDs[savedId];
             if (typeof newLID === "number" && newLID !== targetNode.lID) {
-              const prevLID = targetNode.lID;
               core.nodeManager?.reassignNodeLID(targetNode, newLID, true);
-              logTextEdit("persistence:reassignedLID", targetNode, {
-                prevLID,
-                newLID,
-                savedId,
-              });
               if (targetNode.lastSyncedSnapshot) {
                 targetNode.lastSyncedSnapshot = {
                   ...targetNode.lastSyncedSnapshot,
@@ -431,30 +417,17 @@ export class PersistenceQueue {
               this.dirtyNodes.has(targetNode);
 
             if (isEditing) {
-              logTextEdit("persistence:postponedToPending", targetNode, {
-                isEditing,
-                serverTitle: mergedDoc.t,
-                localTitle: targetNode.title,
-              });
               applyIncomingState(targetNode, mergedDoc, {
                 source: "saveResponse",
                 isProtected: true,
               });
               targetNode.lastSyncedSnapshot = serverSnap;
             } else {
-              const prevTitle = targetNode.title;
               applyIncomingState(targetNode, mergedDoc, {
                 source: "saveResponse",
                 isProtected: false,
                 apply: { manager: core.nodeManager, isEditMode: false },
               });
-              if (prevTitle !== targetNode.title) {
-                logTextEdit("persistence:fromDB_overwroteTitle", targetNode, {
-                  prevText: prevTitle,
-                  currentText: targetNode.title,
-                  serverTitle: mergedDoc.t,
-                });
-              }
               targetNode.lastSyncedSnapshot = serverSnap;
             }
           } else {
@@ -504,7 +477,6 @@ export class PersistenceQueue {
             (n) => n._id === rejId,
           );
           if (localNode && !localNode.inTrash) {
-            logTextEdit("persistence:rejectedDeleted", localNode, { rejId });
             localNode.inTrash = true;
             core.nodeManager.unregisterNode(localNode);
             core.nodeManager.spatialIndex.remove(localNode);

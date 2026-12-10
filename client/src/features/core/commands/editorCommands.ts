@@ -1,6 +1,5 @@
 import { core } from "@features/core/core";
 import type { UICommand } from "./types";
-import { logTextEdit } from "@/features/nodes/textEditDebugLogger";
 
 export const editorCommands: UICommand[] = [
   {
@@ -28,13 +27,6 @@ export const editorCommands: UICommand[] = [
     when: "editing",
     execute: (e) => {
       if (!core.mode.textEditing) return;
-
-      const selected = core.selectManager?.selectedNodes?.values()?.next()?.value;
-      logTextEdit("command:enter", selected, {
-        activeElement: (document.activeElement as HTMLElement)?.className,
-        domText: (selected as any)?.vNode?.titleEl?.innerText,
-        nodeTitle: (selected as any)?.title,
-      });
 
       core.nodeManager.addTextEditNode_byEnter(e as KeyboardEvent);
     },

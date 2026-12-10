@@ -12,7 +12,6 @@ import type { LNode_TextEdit } from "./LNode/LNode_TextEdit";
 import { applyTreeVisibility, syncNodeDOMVisibility } from "./nodeTreeUtils";
 import { areNodesEqual } from "./snapshotUtils";
 import { processNodeLinksAndCompatibility } from "./nodeInstantiate";
-import { logTextEdit } from "./textEditDebugLogger";
 
 export interface DiffSnapshotOptions {
   isDelta?: boolean | undefined;
@@ -60,7 +59,6 @@ export function applyPendingRemoteUpdate(
     manager.spatialIndex.remove(node);
     return;
   }
-  const prevTitle = node.title;
   applyIncomingState(node, data, {
     source: "pending",
     isProtected: false,
@@ -69,12 +67,6 @@ export function applyPendingRemoteUpdate(
   if (options?.preserveTitle) {
     node.lastSyncedSnapshot = { ...data, t: data.t ?? "" };
   }
-  logTextEdit("applyPendingRemoteUpdate", node, {
-    prevText: prevTitle,
-    currentText: node.title,
-    remoteText: data.t,
-    preserveTitle: options?.preserveTitle,
-  });
 }
 
 export function diffDeskSnapshot(
@@ -131,11 +123,6 @@ export function diffDeskSnapshot(
 
     if (isNodeBeingEdited(node, dirtyNodes, dirtyNodeIds)) {
       if (isNodeRemoved) {
-        logTextEdit("snapshot:postponedRemove", node, {
-          isDelta,
-          inRemovedIds: removedIdsSet.has(node._id),
-          remoteInTrash: Boolean(freshData?.inTrash),
-        });
         node.pendingRemoteUpdate = freshData ?? { _id: node._id, inTrash: true };
       }
       continue;
@@ -150,11 +137,6 @@ export function diffDeskSnapshot(
 
   // 1. Удаляем отсутствующие / помеченные в корзину с санитацией связей
   for (const node of toRemove) {
-    logTextEdit("snapshot:remove", node, {
-      isDelta,
-      inRemovedIds: Boolean(node._id && removedIdsSet.has(node._id)),
-      hadFreshData: Boolean(node._id && snapshotMap.has(node._id)),
-    });
     const listRoot = node.list?.mainParent || node.list?.parentNode;
     if (listRoot && listRoot !== node) {
       removedListParents.add(listRoot);
@@ -237,11 +219,6 @@ export function diffDeskSnapshot(
 
     if (existing) {
       if (isNodeBeingEdited(existing, dirtyNodes, dirtyNodeIds)) {
-        logTextEdit("snapshot:postponedUpdate", existing, {
-          isDelta,
-          remoteText: nodeData.t,
-          remoteV: nodeData.v,
-        });
         applyIncomingState(existing, nodeData, {
           source: "sse",
           isProtected: true,
@@ -296,24 +273,12 @@ export function diffDeskSnapshot(
           ? { ...toDB(existing), out: existing.out }
           : toDB(existing);
       if (!areNodesEqual(currentDB, nodeData)) {
-        const oldLID = existing.lID;
-        const prevTitle = existing.title;
         const result = applyIncomingState(existing, nodeData, {
           source: "sse",
           isProtected: false,
           apply: { manager, recalculateListPosition: false, render: false },
         });
         if (result !== "applied") continue;
-        if (prevTitle !== existing.title || oldLID !== existing.lID) {
-          logTextEdit("snapshot:update", existing, {
-            isDelta,
-            prevText: prevTitle,
-            currentText: existing.title,
-            oldLID,
-            newLID: existing.lID,
-            remoteV: nodeData.v,
-          });
-        }
         updatedNodes.push(existing);
       }
     } else {
@@ -333,12 +298,6 @@ export function diffDeskSnapshot(
       }
       manager.registerNode(newNode);
       addedNodes.push(newNode);
-      if (isDelta || existingMap.size > 0) {
-        logTextEdit("snapshot:add", newNode, {
-          isDelta,
-          remoteV: nodeData.v,
-        });
-      }
     }
   }
 

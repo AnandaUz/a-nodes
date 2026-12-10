@@ -2,7 +2,6 @@ import { LNode } from "./LNode";
 import { core } from "@/features/core/core";
 import { createTitleHistoryCommand } from "@/features/core/commands/historyCommands";
 import VTextEdit from "../VNode/VTextEdit";
-import { logTextEdit } from "../textEditDebugLogger";
 import { TextEditStateMachine } from "../textEditState";
 
 
@@ -64,9 +63,6 @@ export class LNode_TextEdit extends LNode {
 
   turnOn_EditTitleMode() {
     if (core.mode.selectedVNodeCount > 1) {
-      logTextEdit("turnOn_EditTitleMode:aborted", this, {
-        selectedVNodeCount: core.mode.selectedVNodeCount,
-      });
       return;
     }
     this.startTitle = this.title;
@@ -77,7 +73,6 @@ export class LNode_TextEdit extends LNode {
     core.mode.textEditing = true; // = DESK_MODE.TEXT_EDIT
     core.mode.textNode = true;
     this.editState.transition("editing");
-    logTextEdit("turnOn_EditTitleMode", this, { startTitle: this.startTitle });
     // this.title = this.title; //так надо
     // this.elMove.turnOff()
     const vNode = this.vNode as VTextEdit;
@@ -98,12 +93,6 @@ export class LNode_TextEdit extends LNode {
   }
 
   protected commitTitleEdit() {
-    logTextEdit("turnOff_EditTitleMode", this, {
-      title: this.title,
-      startTitle: this.startTitle,
-      domText: this.vNode?.titleEl?.innerText,
-      hadText: Boolean(this.title?.trim() || this.vNode?.titleEl?.innerText?.trim()),
-    });
     core.mode.textEditing = false;
     core.mode.textNode = false;
     document.removeEventListener("keydown", this.turnOf_edit_byEsc);
@@ -165,12 +154,6 @@ export class LNode_TextEdit extends LNode {
     putInInnerHTML = false,
     initFromClone: any = null,
   ) {
-    logTextEdit("setTitleText", this, {
-      prevText: this.title,
-      currentText: v,
-      putInInnerHTML,
-      initFromClone: Boolean(initFromClone),
-    });
     const vNode = this.vNode;
     if (vNode) {
       if (putInInnerHTML) vNode.titleEl.innerText = v || "";
@@ -218,19 +201,12 @@ export class LNode_TextEdit extends LNode {
   unhighlight() {
     this.vNode?.unhighlight?.();
   }
-  onInput(inputType?: string) {
+  onInput() {
     const vNode = this.vNode as VTextEdit;
     if (!vNode) return;
 
-    const prevTitle = this.title;
     const rawText = vNode.titleEl.innerText;
     this.title = rawText.trim() === "" ? "" : rawText;
-    logTextEdit("onInput", this, {
-      prevText: prevTitle,
-      currentText: this.title,
-      innerHTML: vNode.titleEl.innerHTML,
-      inputType,
-    });
     this.setTitleText(this.title);
     if (this.title?.trim()) {
       this.save();

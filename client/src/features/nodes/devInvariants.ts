@@ -1,10 +1,9 @@
 /**
  * Рантайм-инварианты модели нод (dev-режим).
  *
- * По умолчанию нарушение только фиксируется (console.error, `window.__nodeInvariantViolations`
- * и лог textEdit) и не ломает работу приложения. В тестах режим можно переключить на `throw`.
+ * По умолчанию нарушение только фиксируется (console.error и `window.__nodeInvariantViolations`)
+ * и не ломает работу приложения. В тестах режим можно переключить на `throw`.
  */
-import { logTextEdit } from "./textEditDebugLogger";
 
 export interface InvariantViolation {
   name: string;
@@ -51,7 +50,7 @@ export function getInvariantViolations(): InvariantViolation[] {
 export function assertInvariant(
   condition: boolean,
   name: string,
-  node?: unknown,
+  _node?: unknown,
   details?: Record<string, unknown>,
 ): void {
   if (condition || mode === "off") return;
@@ -61,7 +60,6 @@ export function assertInvariant(
     list.push(violation);
     if (list.length > MAX_VIOLATIONS) list.shift();
   }
-  logTextEdit(`invariant:${name}`, node, details);
   if (mode === "throw") {
     throw new Error(`[invariant] ${name}: ${JSON.stringify(details ?? {})}`);
   }

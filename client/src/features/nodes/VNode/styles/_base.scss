@@ -6,12 +6,12 @@
 }
 
 .vNode {
-    --color: 156;
+    --color: #000000a0;
     --bg-color: none;
     position: absolute;
     top: 0;
     left: 0;
-    color: hsl(var(--color), 70%, 40%);
+    color: var(--color); // hsl(var(--color), 70%, 40%);
     z-index: 100;
     box-sizing: border-box;
     overflow: visible; // якоря выглядывают за края

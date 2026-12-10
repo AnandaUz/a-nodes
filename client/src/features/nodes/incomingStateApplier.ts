@@ -5,7 +5,6 @@ import {
   isStaleServerState,
   type ApplyServerStateContext,
 } from "./applyServerState";
-import { logTextEdit } from "./textEditDebugLogger";
 
 /**
  * Единый упорядоченный применитель входящего серверного состояния.
@@ -36,11 +35,6 @@ export function applyIncomingState(
   ctx: IncomingStateContext,
 ): IncomingResult {
   if (isStaleServerState(node, data)) {
-    logTextEdit("mutation:stale", node, {
-      source: ctx.source,
-      remoteV: data.v,
-      baseV: node.baseV,
-    });
     return "stale";
   }
 
@@ -54,11 +48,6 @@ export function applyIncomingState(
     if (!pendingIsNewer) {
       node.pendingRemoteUpdate = data as INodeSnapshot;
     }
-    logTextEdit("mutation:postponed", node, {
-      source: ctx.source,
-      remoteV: data.v,
-      keptPendingV: node.pendingRemoteUpdate?.v,
-    });
     return "postponed";
   }
 
