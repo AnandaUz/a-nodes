@@ -99,6 +99,50 @@
         z-index: 99999 !important;
     }
 
+    .el-deadline-badge {
+        position: absolute;
+        left: -30px;
+        top: -6px;
+        height: 12px;
+        padding: 0 3px;
+        border-radius: 5px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        box-sizing: border-box;
+        font-family: "Montserrat", sans-serif;
+        font-weight: 700;
+        font-size: 10px;
+        line-height: 1;
+        white-space: nowrap;
+        pointer-events: none;
+        z-index: 2;
+
+        &.status-overdue {
+            background-color: #fbd2d2;
+            color: #b91c1c;
+        }
+
+        &.status-today {
+            background-color: #fde0c2;
+            color: #c2410c;
+        }
+
+        &.status-soon {
+            background-color: #fbe6cb;
+            color: rgba(255, 0, 0, 0.7);
+        }
+
+        &.status-later {
+            background-color: #d6f5df;
+            color: #15803d;
+        }
+
+        .is-plan-mode & {
+            display: none !important;
+        }
+    }
+
     &.is-editing {
         .desk-node__text {
             pointer-events: auto;

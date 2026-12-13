@@ -8,6 +8,15 @@ import {
 } from "../commands/historyCommands";
 import type { LNode } from "@/features/nodes/LNode/LNode";
 import { DropSlotService } from "@/features/nodes/DropSlotService";
+import { BatchCommand } from "../history";
+import type { Command } from "../interfaces";
+import type { ILinkKey } from "../LinksManager";
+import {
+  createDetachNodesLinksCommand,
+  createSplitLinkCommands,
+} from "../commands/linkCommands";
+import { hitTestRectToBezier } from "@/features/links/linkGeometry";
+import { getNodeBodyRect } from "@/features/links/LinksRenderer";
 
 export class TransformMove {
   private active = false;
@@ -17,6 +26,7 @@ export class TransformMove {
   private startWorld = { x: 0, y: 0 };
   private startPositions = new Map<LNode, { x: number; y: number }>();
   private createdNodesForTransaction: LNode[] | null = null;
+  private insertCandidate: ILinkKey | null = null;
 
   constructor(selectManager: SelectManager) {
     this.selectManager = selectManager;
@@ -121,6 +131,66 @@ export class TransformMove {
       this.selectManager.selectedNodes,
       isShift,
     );
+
+    this.updateLinkInsertCandidate(e);
+  }
+
+  private updateLinkInsertCandidate(e: PointerEvent): void {
+    const renderer = core.linksRenderer;
+    const linksManager = core.links;
+    if (!renderer || !linksManager) {
+      this.insertCandidate = null;
+      return;
+    }
+
+    const isAlt = Boolean(e.altKey || core.mode.mouseStatus.alt);
+    if (isAlt || this.selectManager.selectedNodes.size !== 1) {
+      this.insertCandidate = null;
+      renderer.setInsertCandidate(null);
+      return;
+    }
+
+    const node = this.selectManager.selectedNodes.values().next().value as
+      | LNode
+      | undefined;
+    if (!node || node.links.items.length > 0) {
+      this.insertCandidate = null;
+      renderer.setInsertCandidate(null);
+      return;
+    }
+    if (node.lID && linksManager.getIncoming(node.lID).length > 0) {
+      this.insertCandidate = null;
+      renderer.setInsertCandidate(null);
+      return;
+    }
+
+    const rect = getNodeBodyRect(node);
+    let best: ILinkKey | null = null;
+    let bestRectDistSq = Infinity;
+    let bestCenterDistSq = Infinity;
+
+    for (const item of renderer.getRenderedLinks()) {
+      if (
+        node.lID &&
+        (item.sourceLID === node.lID || item.targetLID === node.lID)
+      ) {
+        continue;
+      }
+      const res = hitTestRectToBezier(rect, item.curve, 6);
+      if (!res.hit) continue;
+      if (
+        res.distSqToRect < bestRectDistSq ||
+        (res.distSqToRect === bestRectDistSq &&
+          res.distSqToCenter < bestCenterDistSq)
+      ) {
+        bestRectDistSq = res.distSqToRect;
+        bestCenterDistSq = res.distSqToCenter;
+        best = { sourceLID: item.sourceLID, index: item.index };
+      }
+    }
+
+    this.insertCandidate = best;
+    renderer.setInsertCandidate(best);
   }
 
   private renderMove = () => {
@@ -156,6 +226,12 @@ export class TransformMove {
     });
     this.startPositions.clear();
 
+    const wasMoving = core.mode.wasMoving;
+    const isAlt = Boolean(e.altKey || core.mode.mouseStatus.alt);
+    const pendingInsert = this.insertCandidate;
+    this.insertCandidate = null;
+    core.linksRenderer?.setInsertCandidate(null);
+
     this.active = false;
     core.mode.selectMoving = false;
     core.mode.wasMoving = false;
@@ -168,28 +244,65 @@ export class TransformMove {
     if (movedList.length > 0) {
       core.store.emit(EVENTS.node.selectedMoved, movedList);
     }
-    const moveCmd = commitMoveHistoryTransaction(movedList);
+    const moveCmd = commitMoveHistoryTransaction(movedList, false);
+
+    const extraCommands: Command[] = [];
+    if (isAlt && wasMoving && movedList.length > 0) {
+      const detachCmd = createDetachNodesLinksCommand(movedList);
+      if (detachCmd) {
+        detachCmd.execute();
+        extraCommands.push(detachCmd);
+      }
+    } else if (pendingInsert && movedList.length === 1) {
+      const middleNode = movedList[0]!;
+      const sourceNode = core.nodeManager?.getNodeByLID(pendingInsert.sourceLID);
+      const targetLink = sourceNode?.links.items[pendingInsert.index];
+      if (targetLink) {
+        const splitCmds = createSplitLinkCommands(
+          {
+            sourceLID: pendingInsert.sourceLID,
+            index: pendingInsert.index,
+            link: targetLink,
+          },
+          middleNode,
+        );
+        if (splitCmds.length > 0) {
+          for (const cmd of splitCmds) {
+            cmd.execute();
+          }
+          extraCommands.push(...splitCmds);
+        }
+      }
+    }
 
     const createdNodes = this.createdNodesForTransaction;
     this.createdNodesForTransaction = null;
     if (createdNodes && createdNodes.length > 0) {
-      if (moveCmd) {
-        (core.history as any).past?.pop?.();
-      }
       core.history.push({
         execute: () => {
           createdNodes.forEach((node) =>
             core.nodeManager.restoreNodeFromTrash(node),
           );
           moveCmd?.execute();
+          extraCommands.forEach((cmd) => cmd.execute());
         },
         undo: () => {
+          for (let i = extraCommands.length - 1; i >= 0; i--) {
+            extraCommands[i]!.undo();
+          }
           moveCmd?.undo();
           createdNodes.forEach((node) =>
             core.nodeManager.putNodeInTrash(node),
           );
         },
       });
+    } else if (extraCommands.length > 0) {
+      const batch = moveCmd
+        ? new BatchCommand([moveCmd, ...extraCommands])
+        : new BatchCommand(extraCommands);
+      core.history.push(batch);
+    } else if (moveCmd) {
+      core.history.push(moveCmd);
     }
   };
 
@@ -200,6 +313,8 @@ export class TransformMove {
       this.rafId = null;
     }
     this.lastPointerEvent = null;
+    this.insertCandidate = null;
+    core.linksRenderer?.setInsertCandidate(null);
     DropSlotService.getInstance().hideIndicator();
     const affectedParents = new Set<LNode>();
     this.startPositions.forEach((startPos, node) => {

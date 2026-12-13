@@ -182,6 +182,7 @@ export const clipboardCommands: UICommand[] = [
           db.x = n.x;
           db.y = n.y;
         }
+        db.K = null;
         return db;
       });
 

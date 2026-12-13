@@ -9,7 +9,10 @@ import { FrameIoSection } from "./FrameIoSection";
 import { PageOutSection } from "./PageOutSection";
 import { UrlSection } from "./UrlSection";
 import { RepeatSection } from "./RepeatSection";
+import { DeadlineSection } from "./DeadlineSection";
+import { LinkSection } from "./LinkSection";
 import type { OptionsBlock } from "./MenuControls";
+import { isRerouteNode } from "@/features/nodes/nodeGuards";
 
 export class CNodesMenu extends DisposableComponent {
   private styleSection?: StyleSection;
@@ -17,6 +20,8 @@ export class CNodesMenu extends DisposableComponent {
   private pageOutSection?: PageOutSection;
   private urlSection?: UrlSection;
   private repeatSection?: RepeatSection;
+  private deadlineSection?: DeadlineSection;
+  private linkSection?: LinkSection;
 
   get optionsBlocks(): OptionsBlock[] {
     const blocks: OptionsBlock[] = [];
@@ -24,7 +29,54 @@ export class CNodesMenu extends DisposableComponent {
     if (this.frameIoSection) blocks.push(this.frameIoSection.block);
     if (this.pageOutSection) blocks.push(this.pageOutSection.block);
     if (this.urlSection) blocks.push(this.urlSection.block);
+    if (this.deadlineSection) blocks.push(this.deadlineSection.block);
+    if (this.linkSection) blocks.push(this.linkSection.block);
     return blocks;
+  }
+
+  private syncSections(): void {
+    const hasLinks = core.links?.hasSelection() ?? false;
+    if (hasLinks) {
+      this.styleSection?.hide();
+      this.frameIoSection?.hide();
+      this.pageOutSection?.hide();
+      this.urlSection?.hide();
+      this.repeatSection?.hide();
+      this.deadlineSection?.hide();
+      this.linkSection?.render();
+      return;
+    }
+
+    this.linkSection?.hide();
+
+    if (core.mode.selectedVNodeCount > 0) {
+      const selected = Array.from(core.selectManager.selectedNodes.values());
+      const nonReroute = selected.filter((n) => !isRerouteNode(n));
+      if (nonReroute.length === 0) {
+        this.styleSection?.hide();
+        this.frameIoSection?.hide();
+        this.pageOutSection?.hide();
+        this.urlSection?.hide();
+        this.repeatSection?.hide();
+        this.deadlineSection?.hide();
+        return;
+      }
+      const firstNode = nonReroute[0];
+      this.styleSection?.render();
+      this.frameIoSection?.render(firstNode);
+      this.pageOutSection?.render(firstNode);
+      this.urlSection?.render();
+      this.repeatSection?.render();
+      this.deadlineSection?.render();
+      return;
+    }
+
+    this.styleSection?.hide();
+    this.frameIoSection?.hide();
+    this.pageOutSection?.hide();
+    this.urlSection?.hide();
+    this.repeatSection?.hide();
+    this.deadlineSection?.hide();
   }
 
   connectedCallback() {
@@ -38,40 +90,14 @@ export class CNodesMenu extends DisposableComponent {
     this.pageOutSection = new PageOutSection(this);
     this.urlSection = new UrlSection(this);
     this.repeatSection = new RepeatSection(this);
+    this.deadlineSection = new DeadlineSection(this);
+    this.linkSection = new LinkSection(this);
 
-    this.onStore(EVENTS.node.selected, (node) => {
-      if (core.mode.selectedVNodeCount === 0) return;
-      this.styleSection?.render();
-      this.frameIoSection?.render(node);
-      this.pageOutSection?.render(node);
-      this.urlSection?.render();
-      this.repeatSection?.render();
-    });
-    this.onStore(EVENTS.node.unselected, (_node) => {
-      if (core.mode.selectedVNodeCount > 0) {
-        const remainingNode =
-          core.selectManager?.selectedNodes.values().next().value;
-        this.styleSection?.render();
-        this.frameIoSection?.render(remainingNode);
-        this.pageOutSection?.render(remainingNode);
-        this.urlSection?.render();
-        this.repeatSection?.render();
-        return;
-      }
-      this.styleSection?.hide();
-      this.frameIoSection?.hide();
-      this.pageOutSection?.hide();
-      this.urlSection?.hide();
-      this.repeatSection?.hide();
-    });
+    this.onStore(EVENTS.node.selected, () => this.syncSections());
+    this.onStore(EVENTS.node.unselected, () => this.syncSections());
+    this.onStore(EVENTS.link.selectionChanged, () => this.syncSections());
 
-    if (core.mode.selectedVNodeCount > 0) {
-      this.styleSection?.render();
-      this.frameIoSection?.render();
-      this.pageOutSection?.render();
-      this.urlSection?.render();
-      this.repeatSection?.render();
-    }
+    this.syncSections();
   }
 
   disconnectedCallback() {

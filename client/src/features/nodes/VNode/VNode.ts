@@ -4,6 +4,7 @@ import { NODE_TYPES } from "../node-registry";
 import { DndController } from "./DndController";
 import { ResizeController } from "./ResizeController";
 import { layoutAnimator } from "./LayoutAnimator";
+import { formatDeadlineShort, getDeadlineStatus } from "../deadlineUtils";
 
 export { DndController } from "./DndController";
 export { ResizeController } from "./ResizeController";
@@ -98,7 +99,31 @@ export class VNode {
     this.movingElement?.classList.add("moving-element");
     this.bind();
   }
+  refreshDeadlineBadge() {
+    const existing = this.body.querySelector(".el-deadline-badge");
+    if (this.hidden || core.mode?.planMode || this.node.isOutGroupHeader) {
+      existing?.remove();
+      return;
+    }
+    const deadline = this.node.deadline;
+    const status = getDeadlineStatus(deadline);
+    const label = formatDeadlineShort(deadline);
+    if (!status || !label) {
+      existing?.remove();
+      return;
+    }
+    let badge = existing as HTMLElement | null;
+    if (!badge) {
+      badge = document.createElement("div");
+      this.body.appendChild(badge);
+    }
+    badge.className = `el-deadline-badge status-${status}`;
+    if (badge.textContent !== label) {
+      badge.textContent = label;
+    }
+  }
   refreshIndicators() {
+    this.refreshDeadlineBadge();
     let elIndBlock = this.body.querySelector(".el-indicators") as HTMLElement;
     const needRepeat =
       (this.node.repeatMode.mode > 0 || !!this.node.repeatMode.date) &&

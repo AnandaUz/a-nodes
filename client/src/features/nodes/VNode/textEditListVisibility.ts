@@ -86,6 +86,7 @@ function updateLayoutAfterVisibilityToggle(
   }
   view.refreshListBtns();
   node.save();
+  core.linksRenderer?.scheduleRenderAll();
 }
 
 export function toggleListOpen(view: VTextEdit): void {

@@ -687,4 +687,45 @@ describe("Конкурентная синхронизация и версион�
     const childL = childOp?.update?.$set?.L;
     expect(unpackL(childL).parentLID).toBe(newLID);
   });
+
+  it("полевой merge при baseV < v сохраняет серверный deadline, если клиент менял только planY", async () => {
+    const nodeId = new mongoose.Types.ObjectId().toString();
+
+    (Node.find as any).mockImplementation((filter: any) => {
+      if (filter._id && filter._id.$in) {
+        return createChainableQuery([
+          {
+            _id: new mongoose.Types.ObjectId(nodeId),
+            pI: null,
+            UI: new mongoose.Types.ObjectId(userId),
+            T: 0,
+            v: 3,
+            deadline: "2026-12-30",
+            planY: 50,
+          },
+        ]);
+      }
+      return createChainableQuery([]);
+    });
+
+    await bulkSaveNodes(
+      [
+        {
+          _id: nodeId,
+          pI: "root",
+          deadline: null,
+          planY: 220,
+          dirtyFields: ["plan"],
+          baseV: 2,
+        },
+      ],
+      userId,
+    );
+
+    expect(Node.bulkWrite).toHaveBeenCalledTimes(1);
+    const ops = (Node.bulkWrite as any).mock.calls[0][0];
+    const updateOp = ops[0].updateOne;
+    expect(updateOp.update.$set.deadline).toBe("2026-12-30");
+    expect(updateOp.update.$set.planY).toBe(220);
+  });
 });

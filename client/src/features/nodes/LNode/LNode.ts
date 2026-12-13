@@ -7,6 +7,7 @@ import type { IOutFrameData, OutAncestorEntry } from "@shared/types/INodeDB";
 
 import TRepeatMode from "./TRepeatMode";
 import TClones from "./TClones";
+import TLinks from "./TLinks";
 import type TFrame from "./TFrame";
 
 export class LNode implements ILNode {
@@ -27,6 +28,10 @@ export class LNode implements ILNode {
   type: number = 0;
   repeatMode = new TRepeatMode(this);
   clones = new TClones(this);
+  links = new TLinks(this);
+  deadline: string | null = null;
+  planY: number = 0;
+  planReroute: boolean = false;
   private _title: string | undefined;
   get title(): string | undefined {
     return this._title;
@@ -74,6 +79,47 @@ export class LNode implements ILNode {
   setRawCoord(x: number, y: number): void {
     this._x = x;
     this._y = y;
+  }
+
+  setDeadline(deadline: string | null, save = true): void {
+    const normalized =
+      typeof deadline === "string" && /^\d{4}-\d{2}-\d{2}$/.test(deadline.trim())
+        ? deadline.trim()
+        : null;
+    if (this.deadline === normalized) return;
+    this.deadline = normalized;
+    this.vNode?.refreshDeadlineBadge?.();
+    if (save) this.save();
+  }
+
+  clearDeadline(save = true): void {
+    if (this.deadline === null) return;
+    this.deadline = null;
+    this.vNode?.refreshDeadlineBadge?.();
+    if (save) this.save();
+  }
+
+  setPlanY(y: number, save = true): void {
+    const nextY = Number.isFinite(y) ? Math.round(y) : 0;
+    if (this.planY === nextY) return;
+    this.planY = nextY;
+    if (save) this.save();
+  }
+
+  setPlanCoords(deadline: string | null, planY: number, save = true): void {
+    const normalized =
+      typeof deadline === "string" && /^\d{4}-\d{2}-\d{2}$/.test(deadline.trim())
+        ? deadline.trim()
+        : null;
+    const nextY = Number.isFinite(planY) ? Math.round(planY) : 0;
+    if (this.deadline === normalized && this.planY === nextY) return;
+    const deadlineChanged = this.deadline !== normalized;
+    this.deadline = normalized;
+    this.planY = nextY;
+    if (deadlineChanged) {
+      this.vNode?.refreshDeadlineBadge?.();
+    }
+    if (save) this.save();
   }
 
   exData?: IExData | undefined;

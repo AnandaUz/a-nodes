@@ -1,6 +1,7 @@
 import { core } from "@/features/core/core";
 import { GRID } from "@/features/core/CONST";
 import type { LNode } from "./LNode/LNode";
+import { NODE_TYPES } from "./node-registry";
 import { getNodeGlobalTab } from "./LNode/listHierarchy";
 import { getRectForNodes, gatherSubtree } from "./nodeTreeUtils";
 
@@ -133,6 +134,9 @@ export class DropSlotService {
     }
 
     const movedList = [...movedNodes];
+    if (movedList.some((n) => n.type === NODE_TYPES.REROUTE.id)) {
+      return null;
+    }
     const hasFrames = movedList.some(
       (n) => (n as unknown as { frame?: { isFrame: boolean } }).frame?.isFrame,
     );
@@ -155,7 +159,8 @@ export class DropSlotService {
     if (allNodes) {
       for (const node of allNodes) {
         if (effectiveMovedNodes.has(node)) continue;
-        if (node.hidden || node.inTrash) continue;
+        if (node.hidden || node.inTrash || node.type === NODE_TYPES.REROUTE.id)
+          continue;
         const isRoot = !node.list?.parentNode;
         if (isRoot) {
           candidateTrees.push(node);

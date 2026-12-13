@@ -21,7 +21,7 @@
                           │
                           ▼
         ┌───────────────────────────────────┐
-        │       Logic Model (LNode)         │ ◄─── LNode_TextEdit, LNode_TEClone, LNode_Page
+        │       Logic Model (LNode)         │ ◄─── LNode_TextEdit, LNode_TEClone, LNode_Page, LNode_Reroute
         │  TList, TFrame, bitmasks (s, L)   │      (Иерархия, инварианты, геометрия графа)
         └─────────────────┬─────────────────┘
                           │ (save dirty / batch sync)
@@ -36,8 +36,9 @@
 
 | Путь | Назначение и ограничения |
 |---|---|
-| `client/src/features/core/` | Ядро приложения: шина `core.store`, `core.history`, `SelectManager`, `ServerPersistence`, команды и хоткеи. |
-| `client/src/features/nodes/LNode/` | Логическая модель: базовый `LNode`, `TList` (списки), `TFrame` (фреймы), `TClones`, `TRepeatMode`. |
+| `client/src/features/core/` | Ядро приложения: шина `core.store`, `core.history`, `SelectManager`, `LinksManager`, `ServerPersistence`, команды и хоткеи. |
+| `client/src/features/links/` | Универсальные связи между нодами: геометрия (`linkGeometry`), рендер (`LinksRenderer`), рисование по `Q` (`LinkDrawController`), нож (`LinkCutController`), замыкание обходом (`linkDissolve`). |
+| `client/src/features/nodes/LNode/` | Логическая модель: базовый `LNode`, `TList` (списки), `TFrame` (фреймы), `TClones`, `TRepeatMode`, `TLinks`. |
 | `client/src/features/nodes/VNode/` | Визуальное представление: `VTextEdit`, `VTextEditClone`, `VPage` (OUT-фреймы), нативный DOM/SVG. |
 | `client/src/features/nodes/spatial/` | `SpatialIndex` (`RTree.ts`) для быстрого пространственного поиска и `ViewportCuller`. |
 | `client/src/features/nodes/` | Менеджеры графа: `NodeManager`, `nodeHierarchy`, `nodeSerialization`, `nodeTrashManager`, `nodeDiagnostics`. |

@@ -10,18 +10,21 @@ export class DeskSVG {
   svg: SVGElement;
   private bgLayer: SVGGElement;
   arrowLayer: SVGGElement;
+  linksLayer: SVGGElement;
 
   constructor(container: HTMLElement) {
     this.svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     this.svg.classList.add("desk-svg-layer");
-    this.svg.style.cssText = "position:absolute;top:0;left:0;overflow:visible;";
+    this.svg.style.cssText =
+      "position:absolute;top:0;left:0;overflow:visible;pointer-events:none;";
 
     this.bgLayer = this.createGroup("bg-layer");
     this.arrowLayer = this.createGroup("arrow-layer");
+    this.linksLayer = this.createGroup("links-layer");
 
     this.defs = document.createElementNS("http://www.w3.org/2000/svg", "defs");
     this.initBaseFramePattern();
-    this.svg.append(this.defs, this.bgLayer, this.arrowLayer);
+    this.svg.append(this.defs, this.bgLayer, this.arrowLayer, this.linksLayer);
     container.prepend(this.svg); // под нодами
   }
 

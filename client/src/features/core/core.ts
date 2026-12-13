@@ -7,6 +7,10 @@ import { NodeManager } from "@features/nodes/NodeManager";
 import { initCommands, resetCommands } from "./commands";
 import { History } from "@features/core/history";
 import { SelectManager } from "@/features/core/SelectManager/SelectManager";
+import { LinksManager } from "@/features/core/LinksManager";
+import { LinksRenderer } from "@/features/links/LinksRenderer";
+import { LinkDrawController } from "@/features/links/LinkDrawController";
+import { LinkCutController } from "@/features/links/LinkCutController";
 import { Clipboard } from "@features/core/Clipboard";
 import { CPopupSort } from "@/components/c-popup-sort/c-popup-sort";
 import { CNodeContextMenu } from "@/components/c-node-context-menu";
@@ -22,6 +26,10 @@ export class Core {
   nodeManager!: NodeManager;
   nodeRenderer!: NodeRenderer;
   selectManager!: SelectManager;
+  links!: LinksManager;
+  linksRenderer!: LinksRenderer;
+  linkDraw!: LinkDrawController;
+  linkCut!: LinkCutController;
   desk!: Desk;
   viewportCuller!: ViewportCuller;
   // localPersistence: LocalPersistence;
@@ -65,6 +73,7 @@ export class Core {
           alt: false,
         },
         isShiftDrag: false,
+        planMode: false,
       },
       (key, value) => {
         this.store?.emit(EVENTS.mode.changed, { key, value });
@@ -133,6 +142,7 @@ export class Core {
     this.mode.wasMoving = false;
     this.mode.isPinching = false;
     this.mode.isShiftDrag = false;
+    this.mode.planMode = false;
     this.mode.mobile_mode = {
       navigation: false,
       adding: false,
@@ -152,6 +162,10 @@ export class Core {
     const currentPath = window.location.pathname.replace(/\/+$/, "");
     const deskId = _params.id || currentPath.split("/").pop() || "root";
     this.resetMode(deskId);
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      this.mode.planMode = params.get("mode") === "plan";
+    }
 
     this.store = new Store();
 
@@ -185,6 +199,10 @@ export class Core {
 
     this.desk = new Desk();
     this.nodeManager = new NodeManager();
+    this.links = new LinksManager();
+    this.linksRenderer = new LinksRenderer();
+    this.linkDraw = new LinkDrawController();
+    this.linkCut = new LinkCutController();
     this.nodeRenderer = new NodeRenderer();
     this.viewportCuller = new ViewportCuller();
     this.unsubscribers.push(() => this.viewportCuller.destroy());
@@ -201,6 +219,8 @@ export class Core {
       this.desk.mount(container);
       this.nodeManager.init();
       this.nodeRenderer.init();
+      this.linksRenderer.init();
+      this.linkCut.init();
 
       this.selectManager = new SelectManager();
       initCommands();
@@ -242,8 +262,40 @@ export class Core {
     if (this.selectManager) {
       this.selectManager.unmount();
     }
+    this.linkDraw?.cancel();
+    this.linkCut?.destroy();
+    this.linksRenderer?.destroy();
+    this.links?.unmount();
     this.unsubscribers.forEach((fn) => fn());
     this.unsubscribers = [];
+    this.mode.planMode = false;
+  }
+
+  setPlanMode(enabled: boolean): void {
+    if (this.mode.planMode === enabled) return;
+    this.mode.planMode = enabled;
+    this.syncPlanModeUrl(enabled);
+    this.desk?.viewport?.onPlanModeChanged(enabled);
+    this.nodeManager?.nodes?.forEach((node) => {
+      node.vNode?.refreshDeadlineBadge?.();
+    });
+  }
+
+  togglePlanMode(): void {
+    this.setPlanMode(!this.mode.planMode);
+  }
+
+  private syncPlanModeUrl(enabled: boolean): void {
+    if (typeof window === "undefined") return;
+    try {
+      const url = new URL(window.location.href);
+      if (enabled) {
+        url.searchParams.set("mode", "plan");
+      } else {
+        url.searchParams.delete("mode");
+      }
+      window.history.replaceState(window.history.state, "", url);
+    } catch {}
   }
 }
 

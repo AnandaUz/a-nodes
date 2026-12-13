@@ -2,6 +2,7 @@ import { core, EVENTS } from "../core/core";
 import api, { type RestoreTrashResult } from "../core/api";
 import Tools from "../core/Tools";
 import { BatchCommand } from "../core/history";
+import { createDissolveLinksCommand } from "../core/commands/linkCommands";
 import { NODE_TYPES } from "./node-registry";
 import type { LNode } from "./LNode/LNode";
 import type { LNode_TextEdit } from "./LNode/LNode_TextEdit";
@@ -186,6 +187,7 @@ export function createDeleteCommand(
   manager: NodeManager,
   node: LNode,
   withClones: boolean = false,
+  skipDissolve: boolean = false,
 ): Command {
   const parentNode = node.list?.parentNode;
   const parentLID = node.list?.parentLID;
@@ -207,13 +209,20 @@ export function createDeleteCommand(
     ? new Date(node.repeatMode.date)
     : null;
   const savedFrameLID = (node as any).frame?.frameLID;
+  const isRepeatHide =
+    node.repeatMode.mode > 0 ||
+    Boolean(node.repeatMode.date && node.repeatMode.date > new Date());
+  const dissolveCmd =
+    !skipDissolve && !isRepeatHide ? createDissolveLinksCommand([node]) : null;
 
   return {
     execute: () => {
+      dissolveCmd?.execute();
       putNodeInTrash(manager, node, withClones);
     },
     undo: () => {
       restoreNodeFromTrash(manager, node, withClones);
+      dissolveCmd?.undo();
       node.x = posX;
       node.y = posY;
       node.repeatMode.mode = savedRepeatMode;
@@ -256,6 +265,7 @@ export function removeAllClones(manager: NodeManager, node: LNode): void {
 
 export function hardDeleteNode(manager: NodeManager, node: LNode): void {
   if (node.isLockedInOutFrame) return;
+  core.links?.detachNodeLinks(node, false);
   if (node.type === NODE_TYPES.TEXT_EDIT_CLONE.id) {
     (node as any).cleanupHighlight?.();
   }
@@ -348,9 +358,15 @@ export async function deleteNodesFamilyWithHistory(
   manager: NodeManager,
   nodes: LNode[],
   withClones: boolean,
+  preCommands?: Command[],
 ): Promise<void> {
   const eligible = nodes.filter((n) => !n.isOutGroupHeader);
-  if (eligible.length === 0) return;
+  if (eligible.length === 0) {
+    if (preCommands && preCommands.length > 0) {
+      core.history?.push(new BatchCommand(preCommands));
+    }
+    return;
+  }
 
   const sp = core.serverPersistence as unknown as
     | {
@@ -387,7 +403,7 @@ export async function deleteNodesFamilyWithHistory(
       await sp.refreshDelta?.(res.serverTime);
 
       if (res.beforeSnapshots.length > 0 && core.history) {
-        core.history.push({
+        const serverCmd: Command = {
           undo: () => {
             void api
               .applyFamilySnapshots(res.beforeSnapshots)
@@ -398,7 +414,14 @@ export async function deleteNodesFamilyWithHistory(
               .applyFamilySnapshots(res.afterSnapshots)
               .then((r) => core.serverPersistence?.refreshDelta(r.serverTime));
           },
-        });
+        };
+        core.history.push(
+          preCommands && preCommands.length > 0
+            ? new BatchCommand([...preCommands, serverCmd])
+            : serverCmd,
+        );
+      } else if (preCommands && preCommands.length > 0 && core.history) {
+        core.history.push(new BatchCommand(preCommands));
       }
     } catch (error) {
       for (const n of optimisticNodes) {
@@ -412,12 +435,31 @@ export async function deleteNodesFamilyWithHistory(
   }
 
   const localNodes = eligible.filter((n) => !n.isLockedInOutFrame);
-  if (localNodes.length === 0) return;
+  if (localNodes.length === 0) {
+    if (preCommands && preCommands.length > 0) {
+      core.history?.push(new BatchCommand(preCommands));
+    }
+    return;
+  }
+  const nodesToDissolve = localNodes.filter((n) => {
+    const isRepeatHide =
+      n.repeatMode.mode > 0 ||
+      Boolean(n.repeatMode.date && n.repeatMode.date > new Date());
+    return !isRepeatHide;
+  });
+  const dissolveCmd = createDissolveLinksCommand(nodesToDissolve);
   const deleteCommands = localNodes.map((n) =>
-    createDeleteCommand(manager, n, withClones),
+    createDeleteCommand(manager, n, withClones, true),
   );
+  dissolveCmd?.execute();
   for (const n of localNodes) {
     putNodeInTrash(manager, n, withClones);
   }
-  core.history?.push(new BatchCommand(deleteCommands));
+  const batchList: Command[] = [];
+  if (preCommands && preCommands.length > 0) {
+    batchList.push(...preCommands);
+  }
+  if (dissolveCmd) batchList.push(dissolveCmd);
+  batchList.push(...deleteCommands);
+  core.history?.push(new BatchCommand(batchList));
 }

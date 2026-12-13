@@ -118,6 +118,35 @@ describe("DTO Валидация (Zod)", () => {
       });
       expect(invalidDirty.success).toBe(false);
     });
+
+    it("валидирует поля планирования deadline, planY, planReroute и группы dirtyFields", () => {
+      const valid = saveNodesDtoSchema.safeParse({
+        nodes: [
+          {
+            deadline: "2026-12-15",
+            planY: 120.7,
+            planReroute: true,
+            dirtyFields: ["deadline", "plan"],
+          },
+        ],
+      });
+      expect(valid.success).toBe(true);
+      if (valid.success) {
+        expect(valid.data.nodes[0].deadline).toBe("2026-12-15");
+        expect(valid.data.nodes[0].planY).toBe(121);
+        expect(valid.data.nodes[0].planReroute).toBe(true);
+      }
+
+      const cleared = saveNodesDtoSchema.safeParse({
+        nodes: [{ deadline: null, planY: null, planReroute: null }],
+      });
+      expect(cleared.success).toBe(true);
+
+      const invalidDate = saveNodesDtoSchema.safeParse({
+        nodes: [{ deadline: "15.12.2026" }],
+      });
+      expect(invalidDate.success).toBe(false);
+    });
   });
 
   describe("deleteNodesDtoSchema", () => {

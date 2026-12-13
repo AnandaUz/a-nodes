@@ -70,6 +70,7 @@ export function instantiateSubgraph(
     node.inTrash = false;
     node.hiddenBD = false;
     node.hidden = false;
+    node.links.clear();
 
     const originalX = nodeData.x ?? 0;
     const originalY = nodeData.y ?? 0;

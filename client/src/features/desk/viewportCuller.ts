@@ -128,6 +128,7 @@ export class ViewportCuller {
 
     core.nodeManager.nodes.forEach(processNode);
     core.nodeManager.virtualNodes.forEach(processNode);
+    core.linksRenderer?.scheduleRenderAll();
   }
 
   destroy(): void {

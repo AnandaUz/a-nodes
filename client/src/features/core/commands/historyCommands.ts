@@ -102,6 +102,9 @@ export function areHistoryStatesEqual(a: INodeSnapshot | INodeDB, b: INodeSnapsh
   if ((snapA.outFrameLID ?? 0) !== (snapB.outFrameLID ?? 0)) return false;
   if (!areFrameArraysEqual(a.f, b.f)) return false;
   if (!areExDataEqual(a.exData, b.exData)) return false;
+  if ((a.deadline ?? null) !== (b.deadline ?? null)) return false;
+  if ((a.planY ?? 0) !== (b.planY ?? 0)) return false;
+  if (Boolean(a.planReroute) !== Boolean(b.planReroute)) return false;
 
   return true;
 }
@@ -428,6 +431,7 @@ export function cancelMoveHistoryTransaction(): void {
 
 export function commitMoveHistoryTransaction(
   extraNodes?: Iterable<LNode>,
+  push = true,
 ): SnapshotDiffCommand | null {
   if (!activeMoveBefore) return null;
 
@@ -458,8 +462,10 @@ export function commitMoveHistoryTransaction(
   }
 
   const command = new SnapshotDiffCommand(beforeMap, afterMap);
-  if (command.hasChanges && typeof core.history?.push === "function") {
-    core.history.push(command);
+  if (command.hasChanges) {
+    if (push && typeof core.history?.push === "function") {
+      core.history.push(command);
+    }
     return command;
   }
   return null;

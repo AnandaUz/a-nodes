@@ -497,6 +497,7 @@ export function diffDeskSnapshot(
   for (const node of addedNodes) {
     node.vNode?.renderSVG();
   }
+  core.links?.rebuildIndex();
   } finally {
     manager.isHydrating = prevHydrating;
   }

@@ -26,6 +26,7 @@ function getTypeLabel(type: number): string {
   if (type === NODE_TYPES.TEXT_EDIT.id) return "Текст";
   if (type === NODE_TYPES.TEXT_EDIT_CLONE.id) return "Клон";
   if (type === NODE_TYPES.PAGE.id) return "Страница";
+  if (type === NODE_TYPES.REROUTE.id) return "Точка связи";
   return getNodeDescriptor(type)?.label || `Тип ${type}`;
 }
 

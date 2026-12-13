@@ -9,6 +9,7 @@ import {
   type ViewportState,
 } from "./viewportTransform";
 import { ViewportGestureController } from "./viewportGestures";
+import { createDefaultPlanViewport } from "./planScale";
 
 export type { ViewportState };
 
@@ -62,7 +63,7 @@ export class Viewport {
         );
         this.applyTransform();
         core.viewportCuller?.scheduleUpdate();
-        viewportStore.saveViewport(core.mode.deskId, this.state);
+        viewportStore.saveViewport(this.getStorageKey(), this.state);
         this.scheduleUrlSync(300);
       },
       getOnDoubleTap: () => this.onDoubleTap,
@@ -70,17 +71,59 @@ export class Viewport {
 
     this.bindEvents();
 
+    const storageKey = this.getStorageKey();
     const fromUrl = this.readViewportFromUrl();
     if (fromUrl) {
       this.state = fromUrl;
-      viewportStore.saveViewport(core.mode.deskId, this.state);
+      viewportStore.saveViewport(storageKey, this.state);
     } else {
-      const st = viewportStore.getViewport(core.mode.deskId);
+      const st = viewportStore.getViewport(storageKey);
       if (st) {
         this.state = st;
+      } else if (core.mode.planMode) {
+        this.state = this.getDefaultPlanState();
       }
     }
     this.applyTransform();
+    this.scheduleUrlSync(0);
+  }
+
+  private getStorageKey(planMode = core.mode.planMode): string {
+    return planMode ? `${core.mode.deskId}:plan` : core.mode.deskId;
+  }
+
+  private getDefaultPlanState(): ViewportState {
+    const rect = this.scene.getBoundingClientRect();
+    const width =
+      rect.width > 0
+        ? rect.width
+        : typeof window !== "undefined"
+          ? window.innerWidth
+          : 1200;
+    const height =
+      rect.height > 0
+        ? rect.height
+        : typeof window !== "undefined"
+          ? window.innerHeight
+          : 800;
+    return createDefaultPlanViewport(width, height);
+  }
+
+  onPlanModeChanged(enabled: boolean) {
+    if (this.isPanning) {
+      this.stopPan();
+    }
+    const nextKey = this.getStorageKey(enabled);
+    const saved = viewportStore.getViewport(nextKey);
+    if (saved) {
+      this.state = saved;
+    } else if (enabled) {
+      this.state = this.getDefaultPlanState();
+    } else {
+      this.state = { x: 0, y: 0, scale: 1 };
+    }
+    this.applyTransform();
+    core.viewportCuller?.update();
     this.scheduleUrlSync(0);
   }
 
@@ -147,7 +190,7 @@ export class Viewport {
     if (fromUrl) {
       this.state = fromUrl;
       this.applyTransform();
-      viewportStore.saveViewport(core.mode.deskId, this.state);
+      viewportStore.saveViewport(this.getStorageKey(), this.state);
       core.viewportCuller?.scheduleUpdate();
     }
   };
@@ -207,7 +250,7 @@ export class Viewport {
     this.isPanning = false;
     this.el.classList.remove("is-panning");
     core.viewportCuller?.update();
-    viewportStore.saveViewport(core.mode.deskId, this.state);
+    viewportStore.saveViewport(this.getStorageKey(), this.state);
     this.scheduleUrlSync(0);
   }
 
@@ -312,7 +355,7 @@ export class Viewport {
           this.reanchorPan(clientX, clientY);
         }
         this.applyTransform();
-        viewportStore.saveViewport(core.mode.deskId, this.state);
+        viewportStore.saveViewport(this.getStorageKey(), this.state);
         this.scheduleUrlSync(300);
       }
       return;
@@ -330,7 +373,7 @@ export class Viewport {
       this.reanchorPan(clientX, clientY);
     }
 
-    viewportStore.saveViewport(core.mode.deskId, this.state);
+    viewportStore.saveViewport(this.getStorageKey(), this.state);
     this.scheduleUrlSync(300);
   };
 

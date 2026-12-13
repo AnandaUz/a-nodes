@@ -13,6 +13,9 @@ export const NODE_TYPES = {
   PAGE: {
     id: 4,
   },
+  REROUTE: {
+    id: 5,
+  },
 };
 export type NodeType = (typeof NODE_TYPES)[keyof typeof NODE_TYPES];
 

@@ -92,6 +92,7 @@ export class Clipboard {
         db.x = n.x;
         db.y = n.y;
       }
+      db.K = null;
       return db;
     });
 

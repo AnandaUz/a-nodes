@@ -9,6 +9,8 @@ import {
   patchFlagInS,
   mergePackedS,
   computeDirtyFieldGroups,
+  toDB,
+  fromDB,
   toDBWithDirtyFields,
   S_BITMASKS,
   type INodeDB,
@@ -254,6 +256,74 @@ describe("Контракт календарных дат и упаковки б�
       }
       const snapSame = toDBWithDirtyFields(mockNode);
       expect(snapSame.baseS).toBeUndefined();
+    });
+
+    it("сериализует deadline, planY и planReroute в toDB/fromDB и корректно читает старые ноды", () => {
+      const node = {
+        _id: "node-plan",
+        userId: "u1",
+        pageId: "p1",
+        inTrash: false,
+        lastUpdate: undefined,
+        type: 0,
+        x: 10,
+        y: 20,
+        lID: 12,
+        repeatMode: { mode: 0, date: null },
+        deadline: "2026-12-20",
+        planY: 140,
+        planReroute: true,
+      } as unknown as ILNode;
+
+      const db = toDB(node);
+      expect(db.deadline).toBe("2026-12-20");
+      expect(db.planY).toBe(140);
+      expect(db.planReroute).toBe(true);
+
+      const restored = {
+        _id: "",
+        userId: undefined,
+        pageId: undefined,
+        inTrash: undefined,
+        lastUpdate: undefined,
+        type: 0,
+        x: 0,
+        y: 0,
+        repeatMode: { mode: 0, date: null },
+      } as unknown as ILNode;
+
+      fromDB(db, restored);
+      expect(restored.deadline).toBe("2026-12-20");
+      expect(restored.planY).toBe(140);
+      expect(restored.planReroute).toBe(true);
+
+      // Старая нода без полей планирования
+      fromDB({ _id: "old-node", T: 0, t: "old" }, restored);
+      expect(restored.deadline).toBeNull();
+      expect(restored.planY).toBe(0);
+      expect(restored.planReroute).toBe(false);
+    });
+
+    it("computeDirtyFieldGroups фиксирует изменения deadline и plan независимо", () => {
+      const base: INodeDB = {
+        _id: "n1",
+        t: "Task",
+        deadline: null,
+        planY: null,
+        planReroute: null,
+      };
+
+      expect(
+        computeDirtyFieldGroups(base, { ...base, deadline: "2026-12-25" }),
+      ).toEqual(["deadline"]);
+
+      expect(computeDirtyFieldGroups(base, { ...base, planY: 80 })).toEqual([
+        "plan",
+      ]);
+
+      expect(
+        computeDirtyFieldGroups(base, { ...base, planReroute: true }),
+      ).toEqual(["plan"]);
     });
   });
 });

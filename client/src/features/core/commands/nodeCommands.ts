@@ -1,10 +1,14 @@
-import { core } from "@features/core/core";
+import { core, EVENTS } from "@features/core/core";
 import type { LNode } from "../../nodes/LNode/LNode";
 import { GRID } from "../CONST";
 import { NODE_TYPES } from "../../nodes/node-registry";
 import Tools from "../Tools";
 import type { LNode_TextEdit } from "../../nodes/LNode/LNode_TextEdit";
 import { deleteNodesFamilyWithHistory } from "../../nodes/nodeTrashManager";
+import { BatchCommand } from "@features/core/history";
+import { RemoveLinksCommand } from "./linkCommands";
+import type { IDissolveInputLink } from "@features/links/linkDissolve";
+import type { ILinkKey } from "@features/core/LinksManager";
 import {
   beginMoveHistoryTransaction,
   commitMoveHistoryTransaction,
@@ -111,15 +115,51 @@ export const nodeActionCommands: UICommand[] = [
     },
   },
   {
+    label: "связать",
+    description: "Провести связь от выделенных нод (Q)",
+    shortcuts: ["q"],
+    execute: (e) => {
+      if (core.mode.textEditing) return;
+      Tools.stopEvent(e);
+      core.linkDraw?.start();
+    },
+  },
+  {
     label: "удаление",
-    description: "Удалить выделенные ноды",
+    description: "Удалить выделенные ноды и связи",
     shortcuts: ["x", "delete"],
     execute: async () => {
       if (core.mode.textEditing) return;
       const nodes = Array.from(core.selectManager.selectedNodes.values());
-      if (nodes.length === 0) return;
+      const selectedLinks = core.links?.getSelectedLinks() ?? [];
+      if (nodes.length === 0 && selectedLinks.length === 0) return;
+
+      const linkEntries = collectLinkEntriesForRemoval(selectedLinks);
+      const removeLinksCmd =
+        linkEntries.length > 0 ? new RemoveLinksCommand(linkEntries) : null;
+
+      if (selectedLinks.length > 0) {
+        core.links.clearSelection();
+      }
+
+      if (nodes.length === 0) {
+        if (removeLinksCmd) {
+          core.history.execute(new BatchCommand([removeLinksCmd]));
+        }
+        return;
+      }
+
+      if (removeLinksCmd) {
+        removeLinksCmd.execute();
+      }
       core.selectManager.clearSelection();
-      await deleteNodesFamilyWithHistory(core.nodeManager, nodes, false);
+      core.store?.emit(EVENTS.node.unselected, null);
+      await deleteNodesFamilyWithHistory(
+        core.nodeManager,
+        nodes,
+        false,
+        removeLinksCmd ? [removeLinksCmd] : undefined,
+      );
     },
   },
   {
@@ -310,6 +350,25 @@ export const nodeActionCommands: UICommand[] = [
     },
   },
 ];
+
+function collectLinkEntriesForRemoval(
+  keys: ILinkKey[],
+): IDissolveInputLink[] {
+  const entries: IDissolveInputLink[] = [];
+  if (!core.nodeManager) return entries;
+  for (const key of keys) {
+    const sourceNode = core.nodeManager.getNodeByLID(key.sourceLID);
+    const link = sourceNode?.links.items[key.index];
+    if (link) {
+      entries.push({
+        sourceLID: key.sourceLID,
+        index: key.index,
+        link,
+      });
+    }
+  }
+  return entries;
+}
 
 function syncOutOrderForNodes(nodes: LNode[]): void {
   const synced = new Set<string>();

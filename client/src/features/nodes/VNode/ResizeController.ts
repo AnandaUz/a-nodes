@@ -1,3 +1,4 @@
+import { core } from "@/features/core/core";
 import type { VNode } from "./VNode";
 import { syncLineOfParentsOverflowFromBody } from "./lineOfParentsTitle";
 
@@ -30,6 +31,7 @@ export class ResizeController {
     this.height = this.vNode.body.offsetHeight || this.height || 0;
     if (prevW !== this.width || prevH !== this.height) {
       this.vNode.node.list?.invalidateRectCache();
+      core.linksRenderer?.scheduleUpdateForNode(this.vNode.node);
     }
     syncLineOfParentsOverflowFromBody(this.vNode.body);
   }

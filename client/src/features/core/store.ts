@@ -30,6 +30,9 @@ export const EVENTS = {
     inTrash: "node:inTrash",
     selectedMoved: "nodes:selectedMoved",
   },
+  link: {
+    selectionChanged: "link:selectionChanged",
+  },
   vNode: {
     pointer: {
       down: "pointer:down",
@@ -69,6 +72,7 @@ export type DeskEvents = AssertExactEvents<{
   [EVENTS.server.updated]: DeskSnapshot;
   [EVENTS.server.error]: Error;
   [EVENTS.node.selectedMoved]: LNode[];
+  [EVENTS.link.selectionChanged]: void;
   [EVENTS.renderer.refreshAllVNodes]: void;
   [EVENTS.vNode.pointer.down]: VNode;
   [EVENTS.vNode.pointer.move]: VNode;

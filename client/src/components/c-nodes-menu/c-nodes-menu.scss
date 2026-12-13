@@ -120,6 +120,19 @@ c-nodes-menu {
         }
     }
 
+    .deadline-block {
+        .deadline-input {
+            width: 100%;
+            box-sizing: border-box;
+            font-family: inherit;
+            padding: 4px 6px;
+        }
+
+        .btn-clear {
+            margin: 4px 0 0;
+        }
+    }
+
     .frame-io-block {
         c-tri-toggle {
             width: 100%;
@@ -150,6 +163,12 @@ c-nodes-menu {
         display: flex;
         gap: 2px;
         padding: 4px 0;
+    }
+}
+
+.link-style-block {
+    .btn-group {
+        padding: 2px 0;
     }
 }
 

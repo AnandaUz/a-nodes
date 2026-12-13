@@ -31,7 +31,18 @@ export const dirtyFieldGroupSchema = z.enum([
   "repeat",
   "pageSettings",
   "io",
+  "links",
+  "deadline",
+  "plan",
 ]);
+
+export const linkItemSchema = z.object({
+  t: uint32Schema,
+  c: z.string().max(64).optional(),
+  w: finiteNumberSchema.min(0.1).max(100).optional(),
+  a: z.union([z.literal(0), z.literal(1)]).optional(),
+  d: z.union([z.literal(0), z.literal(1), z.literal(2)]).optional(),
+});
 
 export const saveNodeItemSchema = z.object({
   _id: z.union([objectIdSchema, z.literal(""), z.null()]).optional(),
@@ -50,6 +61,15 @@ export const saveNodeItemSchema = z.object({
   A: uint32Schema.nullable().optional(),
   P: uint32Schema.nullable().optional(),
   D: uint32Schema.nullable().optional(),
+  K: z.array(linkItemSchema).nullable().optional(),
+  deadline: z
+    .union([
+      z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Неверный формат даты дедлайна (YYYY-MM-DD)"),
+      z.null(),
+    ])
+    .optional(),
+  planY: coordinateSchema.optional(),
+  planReroute: z.boolean().nullable().optional(),
   c: z.union([objectIdSchema, z.literal(""), z.null()]).optional(),
   exData: z.record(z.string(), z.any()).nullable().optional(),
   f: z.union([z.array(finiteNumberSchema), finiteNumberSchema, z.null()]).optional(),
@@ -58,7 +78,7 @@ export const saveNodeItemSchema = z.object({
   v: z.number().int().min(0).nullable().optional(),
   baseV: z.number().int().min(0).nullable().optional(),
   baseS: uint32Schema.nullable().optional(),
-  dirtyFields: z.array(dirtyFieldGroupSchema).max(10).nullable().optional(),
+  dirtyFields: z.array(dirtyFieldGroupSchema).max(12).nullable().optional(),
   restore: z.boolean().nullable().optional(),
   w: finiteNumberSchema.nullable().optional(),
   h: finiteNumberSchema.nullable().optional(),

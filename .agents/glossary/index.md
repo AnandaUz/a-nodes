@@ -34,4 +34,5 @@
 | `!миниИконкаДозагрузки`, `!miniLoading`, `!миниЛоадер` | [.agents/glossary/mini-loading.md](file:///a:/a-node_2.0/.agents/glossary/mini-loading.md) |
 | `!пПрод`, `!pProd`, `!предпрод` | [.agents/glossary/pprod.md](file:///a:/a-node_2.0/.agents/glossary/pprod.md) |
 | `!бот`, `!ТГБот`, `!bot`, `!tgBot` | [.agents/glossary/bot.md](file:///a:/a-node_2.0/.agents/glossary/bot.md) |
-| `!стрПлан`, `!planPage` | [.agents/glossary/plan-page.md](file:///a:/a-node_2.0/.agents/glossary/plan-page.md) |
+| `!планёр`, `!планирование`, `!planPage` | [.agents/glossary/plan-page.md](file:///a:/a-node_2.0/.agents/glossary/plan-page.md) |
+| `!связи`, `!links` | [.agents/glossary/links.md](file:///a:/a-node_2.0/.agents/glossary/links.md) |

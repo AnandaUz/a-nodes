@@ -11,11 +11,12 @@ import { instantiateSubgraph } from "./nodeSerialization";
  * Обход дерева с отступами "  " по list.tab и заголовками "# " для фреймов.
  */
 export function exportNodesToMarkdown(nodes: LNode[]): string {
-  if (!nodes || nodes.length === 0) return "";
+  const exportable = nodes?.filter((n) => n.type !== NODE_TYPES.REROUTE.id);
+  if (!exportable || exportable.length === 0) return "";
 
-  const nodeSet = new Set(nodes);
+  const nodeSet = new Set(exportable);
   // Находим корневые узлы в выборке (у которых нет родителя среди переданных нод)
-  const rootNodes = nodes.filter(
+  const rootNodes = exportable.filter(
     (n) => !n.list?.parentNode || !nodeSet.has(n.list.parentNode),
   );
 

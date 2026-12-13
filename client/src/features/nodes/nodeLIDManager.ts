@@ -1,4 +1,5 @@
 import type { LNode } from "./LNode/LNode";
+import { core } from "../core/core";
 
 /**
  * @contract
@@ -164,6 +165,20 @@ export function reassignNodeLID(
 
   // Глобальный проход по старому oldLID выполняется только если нет коллизии (oldLID не остался у выжившей ноды)
   if (oldLID && !remainingOwner) {
+    // Обновляем self-links на самой ноде
+    if (node.links.items.length > 0) {
+      let selfChanged = false;
+      for (let i = 0; i < node.links.items.length; i++) {
+        if (node.links.items[i]!.t === oldLID) {
+          node.links.update(i, { t: newLID });
+          selfChanged = true;
+        }
+      }
+      if (selfChanged && !silent) {
+        node.save();
+      }
+    }
+
     for (const other of nodes) {
       if (other === node || other.isLockedInOutFrame) continue;
       let changed = false;
@@ -190,10 +205,21 @@ export function reassignNodeLID(
         changed = true;
       }
 
+      if (other.links.items.length > 0) {
+        for (let i = 0; i < other.links.items.length; i++) {
+          if (other.links.items[i]!.t === oldLID) {
+            other.links.update(i, { t: newLID });
+            changed = true;
+          }
+        }
+      }
+
       if (changed && !silent) {
         other.save();
       }
     }
+
+    core.links?.onNodeLIDReassigned(oldLID, newLID);
   }
 
   if (!silent) {

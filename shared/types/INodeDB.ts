@@ -266,6 +266,14 @@ export interface IOutFrameData {
   totalItems?: number | undefined;
 }
 
+export interface ILinkDB {
+  t: number;
+  c?: string | undefined;
+  w?: number | undefined;
+  a?: 0 | 1 | undefined;
+  d?: 0 | 1 | 2 | undefined;
+}
+
 export type DirtyFieldGroup =
   | "text"
   | "pos"
@@ -275,7 +283,10 @@ export type DirtyFieldGroup =
   | "sFlags"
   | "repeat"
   | "pageSettings"
-  | "io";
+  | "io"
+  | "links"
+  | "deadline"
+  | "plan";
 
 export interface INodeDB {
   _id?: string | undefined;
@@ -297,6 +308,10 @@ export interface INodeDB {
   exData?: IExData | undefined;
   f?: number[] | null | undefined;
   D?: number | null | undefined; //переменные для repeatMode и разных дат
+  K?: ILinkDB[] | null | undefined; //исходящие связи ноды
+  deadline?: string | null | undefined; //календарная дата дедлайна YYYY-MM-DD
+  planY?: number | null | undefined; //координата Y на !стрПлан
+  planReroute?: boolean | null | undefined; //reroute-нода, созданная на !стрПлан
   i?: boolean | null | undefined;
   o?: boolean | null | undefined;
   v?: number | undefined;
@@ -640,6 +655,16 @@ export function toDB(node: ILNode): INodeSnapshot {
   // переменные для repeatMode и разных дат
   res.D = blockD.pack(node) ?? null;
 
+  const serializedLinks = node.links?.toDB();
+  res.K = serializedLinks && serializedLinks.length > 0 ? serializedLinks : null;
+
+  res.deadline = node.deadline ?? null;
+  res.planY =
+    typeof node.planY === "number" && Number.isFinite(node.planY) && node.planY !== 0
+      ? Math.round(node.planY)
+      : null;
+  res.planReroute = node.planReroute ? true : null;
+
   if (node.exData) {
     res.exData = {
       ownerNodesIds: node.exData.ownerNodesIds ?? undefined,
@@ -716,6 +741,24 @@ export function computeDirtyFieldGroups(
     JSON.stringify(current.exData ?? null)
   ) {
     dirty.push("styles");
+  }
+
+  if (
+    JSON.stringify(baseline.K ?? null) !==
+    JSON.stringify(current.K ?? null)
+  ) {
+    dirty.push("links");
+  }
+
+  if ((baseline.deadline ?? null) !== (current.deadline ?? null)) {
+    dirty.push("deadline");
+  }
+
+  if (
+    (baseline.planY ?? 0) !== (current.planY ?? 0) ||
+    Boolean(baseline.planReroute) !== Boolean(current.planReroute)
+  ) {
+    dirty.push("plan");
   }
 
   return dirty;
@@ -829,6 +872,16 @@ export function fromDB(db: INodeSnapshot | INodeDB, node: ILNode) {
     node.frame.isFrameIn = Boolean(db.i);
     node.frame.isFrameOut = Boolean(db.o);
   }
+  // переменные связей
+  if (node.links) {
+    node.links.fromDB(db.K);
+  }
+  node.deadline = db.deadline ?? null;
+  node.planY =
+    typeof db.planY === "number" && Number.isFinite(db.planY)
+      ? Math.round(db.planY)
+      : 0;
+  node.planReroute = Boolean(db.planReroute);
   const snapshot = db as INodeSnapshot;
   if (db.v !== undefined) {
     node.v = db.v;

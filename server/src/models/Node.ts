@@ -26,6 +26,17 @@ const exDataSchema = new mongoose.Schema(
   { _id: false },
 );
 
+const linkSchema = new mongoose.Schema(
+  {
+    t: { type: Number, required: true },
+    c: { type: String },
+    w: { type: Number },
+    a: { type: Number },
+    d: { type: Number },
+  },
+  { _id: false },
+);
+
 const nodeSchema = new mongoose.Schema<INodeDocument>({
   s: { type: Number }, // разные переменные
   v: { type: Number, default: 1 }, // ревизия узла
@@ -51,6 +62,10 @@ const nodeSchema = new mongoose.Schema<INodeDocument>({
   c: { type: mongoose.Schema.Types.ObjectId, ref: "Nodes" }, // ID оригинальной ноды для клона (sourceNodeId / clone of)
   f: { type: [Number], default: undefined }, //родители фреймов
   D: { type: Number }, //переменные для repeatMode и разных дат,
+  K: { type: [linkSchema], default: undefined }, //исходящие связи ноды
+  deadline: { type: String }, //календарная дата дедлайна YYYY-MM-DD
+  planY: { type: Number }, //координата Y на !стрПлан
+  planReroute: { type: Boolean }, //reroute-нода, созданная на !стрПлан
   i: { type: Boolean },
   o: { type: Boolean },
 });

@@ -29,7 +29,7 @@ export default class SelectionRect {
     }
     const target = e.target as HTMLElement | null;
     if (document.querySelector(".desk-scene") && !target?.closest(".desk-scene")) return;
-    if (target?.closest(".vNode, .frame-bg, c-nodes-menu, c-mobi-submenu, .c-popup, .page-title, .desk-hint-popup")) return;
+    if (target?.closest(".vNode, .frame-bg, .desk-link-hit, .desk-link-path, c-nodes-menu, c-mobi-submenu, .c-popup, .page-title, .desk-hint-popup")) return;
 
     if (core.mode.textEditing) {
       (document.activeElement as HTMLElement)?.blur();

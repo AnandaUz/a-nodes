@@ -12,9 +12,11 @@ import { registerNodeTypeDescriptor, NODE_TYPES } from "@features/nodes/node-reg
 import { LNode_TextEdit } from "@features/nodes/LNode/LNode_TextEdit";
 import { LNode_TEClone } from "@features/nodes/LNode/LNode_TEClone";
 import { LNode_Page } from "@features/nodes/LNode/LNode_Page";
+import { LNode_Reroute } from "@features/nodes/LNode/LNode_Reroute";
 import VTextEdit from "@features/nodes/VNode/VTextEdit";
 import VTextEditClone from "@features/nodes/VNode/VTextEditClone";
 import { VPage } from "@features/nodes/VNode/VPage";
+import VReroute from "@features/nodes/VNode/VReroute";
 
 registerNodeTypeDescriptor({
   type: NODE_TYPES.TEXT_EDIT.id,
@@ -41,6 +43,14 @@ registerNodeTypeDescriptor({
   LNodeClass: LNode_Page,
   VNodeClass: VPage,
   capabilities: { canClone: false, canFrame: true, canList: false },
+});
+registerNodeTypeDescriptor({
+  type: NODE_TYPES.REROUTE.id,
+  key: "reroute",
+  label: "Точка связи",
+  LNodeClass: LNode_Reroute,
+  VNodeClass: VReroute,
+  capabilities: { canClone: false, canFrame: false, canList: false },
 });
 
 const LOADER_DELAY_MS = 300;

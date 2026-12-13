@@ -29,6 +29,7 @@ export interface CoreModeState {
   mobile_mode: CoreMobileMode;
   mouseStatus: CoreMouseStatus;
   isShiftDrag: boolean;
+  planMode: boolean;
 }
 
 export type ModeChangeCallback = (key: string, value: unknown) => void;

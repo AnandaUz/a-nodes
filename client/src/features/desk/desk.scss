@@ -40,6 +40,26 @@
             white-space: nowrap;
         }
 
+        .plan-mode-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 24px;
+            height: 24px;
+            padding: 0;
+            margin: 2px 0 0 0;
+            border: none;
+            background: transparent;
+            color: #a3938a;
+            cursor: pointer;
+            transition: color 0.15s ease;
+
+            &:hover,
+            &.is-active {
+                color: #ff8f20;
+            }
+        }
+
         a {
             background: url("@/assets/icon-a-nodes.svg") no-repeat center;
             background-size: contain;
@@ -274,4 +294,92 @@
         opacity: 1;
         transform: translate(-50%, 0) scale(1);
     }
+}
+
+.desk-svg-layer {
+    pointer-events: none;
+
+    .links-layer {
+        pointer-events: none;
+
+        &.has-node-selection .desk-link-item:not(.is-path-highlighted):not(.is-selected) .desk-link-path {
+            opacity: 0.35;
+        }
+    }
+
+    .desk-link-item {
+        pointer-events: none;
+
+        .desk-link-path {
+            fill: none;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+            opacity: 0.8;
+            pointer-events: none;
+            transition: opacity 0.12s ease, stroke 0.12s ease;
+        }
+
+        .desk-link-hit {
+            fill: none;
+            stroke: transparent;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+            pointer-events: stroke;
+            cursor: pointer;
+        }
+
+        &:hover .desk-link-path {
+            opacity: 1;
+        }
+
+        &.is-path-highlighted .desk-link-path {
+            opacity: 1;
+            stroke: #0ea5e9;
+            filter: drop-shadow(0 0 2px rgba(14, 165, 233, 0.45));
+        }
+
+        &.is-selected .desk-link-path {
+            opacity: 1;
+            stroke: #2563eb;
+            filter: drop-shadow(0 0 3px rgba(37, 99, 235, 0.5));
+        }
+
+        &.is-insert-candidate .desk-link-path {
+            opacity: 1;
+            stroke: #10b981;
+            filter: drop-shadow(0 0 4px rgba(16, 185, 129, 0.6));
+        }
+
+        &.is-cut-candidate .desk-link-path {
+            opacity: 1;
+            stroke: #ef4444;
+            filter: drop-shadow(0 0 4px rgba(239, 68, 68, 0.6));
+        }
+    }
+
+    .desk-link-preview {
+        fill: none;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        opacity: 0.8;
+        pointer-events: none;
+        stroke-dasharray: 6 4;
+    }
+
+    .desk-link-knife {
+        fill: none;
+        stroke: #ef4444;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        stroke-dasharray: 6 4;
+        opacity: 0.9;
+        pointer-events: none;
+    }
+}
+
+.is-link-target {
+    outline: 2px solid #2563eb;
+    outline-offset: 2px;
+    border-radius: 6px;
 }

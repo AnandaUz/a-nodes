@@ -1,5 +1,5 @@
 import type { IExData } from "./IExData";
-import type { IOutFrameData, OutAncestorEntry } from "./INodeDB";
+import type { ILinkDB, IOutFrameData, OutAncestorEntry } from "./INodeDB";
 
 export interface ITList {
   parentLID?: number | undefined;
@@ -25,6 +25,14 @@ export interface IRepeatMode {
   mode?: number;
   date?: Date | null;
 }
+export interface ILinks {
+  readonly items: readonly ILinkDB[];
+  add(link: ILinkDB, at?: number): number;
+  removeAt(index: number): ILinkDB | undefined;
+  update(index: number, patch: Partial<ILinkDB>): boolean;
+  toDB(): ILinkDB[] | null;
+  fromDB(raw?: ILinkDB[] | null): void;
+}
 
 /** интерфейс для LNode */
 export interface ILNode {
@@ -44,6 +52,10 @@ export interface ILNode {
   exData?: IExData | undefined;
   clones?: IClones | undefined;
   repeatMode: IRepeatMode;
+  links?: ILinks | undefined;
+  deadline?: string | null | undefined;
+  planY?: number | undefined;
+  planReroute?: boolean | undefined;
   pendingRestore?: boolean | undefined;
   isLockedInOutFrame?: boolean | undefined;
   outFrameLID?: number | undefined;

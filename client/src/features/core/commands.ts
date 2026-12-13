@@ -60,6 +60,21 @@ export const commands: UICommand[] = [
     ],
   },
   {
+    label: "инструменты",
+    children: [
+      {
+        label: "планёр",
+        description: "Переключить режим планирования",
+        shortcuts: ["Backquote"],
+        when: "canvas",
+        execute: (e?: KeyboardEvent) => {
+          e?.preventDefault?.();
+          core.togglePlanMode();
+        },
+      },
+    ],
+  },
+  {
     label: "корзина",
     description: "Открыть корзину удалённых нод",
     execute: () => openTrashModal(),

@@ -74,6 +74,10 @@ const ALLOWED_NODE_FIELDS = new Set([
   "exData",
   "f",
   "D",
+  "K",
+  "deadline",
+  "planY",
+  "planReroute",
   "i",
   "o",
 ]);
@@ -88,6 +92,9 @@ const DIRTY_GROUP_FIELDS: Record<string, readonly string[]> = {
   repeat: ["D"],
   pageSettings: ["P"],
   io: ["i", "o"],
+  links: ["K"],
+  deadline: ["deadline"],
+  plan: ["planY", "planReroute"],
 };
 
 interface LeanExistingNode {
@@ -106,6 +113,10 @@ interface LeanExistingNode {
   A?: number;
   P?: number;
   D?: number;
+  K?: unknown;
+  deadline?: string | null;
+  planY?: number | null;
+  planReroute?: boolean | null;
   c?: mongoose.Types.ObjectId | null;
   i?: unknown;
   o?: unknown;
@@ -154,7 +165,7 @@ export async function bulkSaveNodes(
   const existingDocs: LeanExistingNode[] =
     incomingIds.length > 0
       ? await Node.find({ _id: { $in: incomingIds } })
-          .select("_id pI UI T inTrash v t x y L f s A P D c i o exData")
+          .select("_id pI UI T inTrash v t x y L f s A P D K c i o exData")
           .lean<LeanExistingNode[]>()
       : [];
   const existingMap = new Map<string, LeanExistingNode>(
@@ -380,6 +391,8 @@ export async function bulkSaveNodes(
         setFields.x = Number(setFields.x);
       if (setFields.y !== undefined && setFields.y !== null)
         setFields.y = Number(setFields.y);
+      if (setFields.planY !== undefined && setFields.planY !== null)
+        setFields.planY = Number(setFields.planY);
       if (setFields.T !== undefined && setFields.T !== null)
         setFields.T = Number(setFields.T);
 
@@ -782,7 +795,7 @@ export async function bulkSaveNodes(
     const freshDocs: LeanExistingNode[] =
       candidateIds.length > 0
         ? await Node.find({ _id: { $in: candidateIds } })
-            .select("_id pI UI T inTrash v t x y L f s A P D c i o exData lU")
+            .select("_id pI UI T inTrash v t x y L f s A P D K c i o exData lU")
             .lean<LeanExistingNode[]>()
         : [];
 

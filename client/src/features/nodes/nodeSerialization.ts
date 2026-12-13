@@ -100,6 +100,7 @@ export function loadDeskSnapshot(
     });
 
     manager.initCloneLinks();
+    core.links?.rebuildIndex();
 
     core.store.emit(EVENTS.NodeManager.reInitAlnodes, undefined);
   } finally {

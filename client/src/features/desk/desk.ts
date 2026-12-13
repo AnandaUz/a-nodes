@@ -23,6 +23,7 @@ export class Desk {
 
   private sceneEl!: HTMLElement;
   private h1El!: HTMLHeadingElement;
+  private planModeBtnEl: HTMLButtonElement | null = null;
   viewport!: Viewport;
   svgLayer!: DeskSVG;
   pointer = { x: 0, y: 0 };
@@ -81,6 +82,17 @@ export class Desk {
     core.store.on(EVENTS.NodeManager.reInitAlnodes, () => {
       this.updateTitle();
     });
+    core.store.on(EVENTS.mode.changed, ({ key, value }) => {
+      if (key === "planMode") {
+        this.syncPlanModeButton(Boolean(value));
+      }
+    });
+  }
+
+  private syncPlanModeButton(isActive: boolean) {
+    if (!this.planModeBtnEl) return;
+    this.planModeBtnEl.classList.toggle("is-active", isActive);
+    this.planModeBtnEl.setAttribute("aria-pressed", String(isActive));
   }
   updateTitle() {
     const title = core.nodeManager.pageNode?.title || "a-nodes";
@@ -129,6 +141,18 @@ export class Desk {
   mount(container: HTMLElement) {
     container.innerHTML = html;
     this.h1El = container.querySelector("h1")!;
+    this.planModeBtnEl = container.querySelector<HTMLButtonElement>(".plan-mode-btn");
+    if (this.planModeBtnEl) {
+      this.syncPlanModeButton(core.mode.planMode);
+      this.planModeBtnEl.addEventListener(
+        "click",
+        (e) => {
+          e.stopPropagation();
+          core.togglePlanMode();
+        },
+        { signal: this.abortController.signal },
+      );
+    }
 
     const viewportEl = container.querySelector<HTMLElement>(".desk-viewport")!;
     // const svgLayerEl = container.querySelector<HTMLElement>('.desk-svg-layer')!;

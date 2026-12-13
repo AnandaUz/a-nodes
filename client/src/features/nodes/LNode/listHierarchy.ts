@@ -3,6 +3,7 @@ import { GRID } from "@/features/core/CONST";
 import { core } from "@/features/core/core";
 import type { LNode } from "./LNode";
 import type TList from "./TList";
+import { NODE_TYPES } from "../node-registry";
 
 export function getNodeGlobalTab(node: LNode, root: LNode): number {
   let total = 0;
@@ -234,6 +235,12 @@ export function setParent(
 ): LNode[] {
   const willRefParent: LNode[] = [];
   if (owner.isOutGroupHeader || parent.isOutGroupHeader) {
+    return willRefParent;
+  }
+  if (
+    owner.type === NODE_TYPES.REROUTE.id ||
+    parent.type === NODE_TYPES.REROUTE.id
+  ) {
     return willRefParent;
   }
   if (parent === owner || isDescendant(parent, owner)) {
