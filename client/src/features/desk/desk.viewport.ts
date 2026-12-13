@@ -131,6 +131,7 @@ export class Viewport {
 
   private applyTransform() {
     applyViewportTransform(this.el, this.scene, this.state, this.gridSize);
+    core.desk?.planGrid?.update(this.state, core.mode.planMode);
   }
 
   private readViewportFromUrl(): ViewportState | null {

@@ -18,6 +18,8 @@ import {
   addTextEditNodeByEnter,
   addTextEditNodeUnderSelected,
 } from "./nodeTextCreation";
+import { isNodeVisibleInMode } from "../desk/planVisibility";
+import { planXToDate } from "../desk/planScale";
 import { SpatialIndex } from "./spatial/SpatialIndex";
 import {
   putNodeInTrash,
@@ -304,11 +306,20 @@ export class NodeManager {
       core.desk.pointer.x,
       core.desk.pointer.y,
     );
-    const newNode = this.createNode({
-      x: Tools.getDiskPosition(x),
-      y: Math.round(y),
-      type,
-    });
+    const isPlanMode = Boolean(core.mode?.planMode);
+    const newNode = isPlanMode
+      ? this.createNode({
+          x: 0,
+          y: 0,
+          type,
+          deadline: planXToDate(x),
+          planY: Math.round(y),
+        })
+      : this.createNode({
+          x: Tools.getDiskPosition(x),
+          y: Math.round(y),
+          type,
+        });
     if (newNode) {
       core.nodeRenderer.createVNode(newNode);
       newNode.select();
@@ -330,15 +341,27 @@ export class NodeManager {
     y = 0,
     type = 0,
     exData = null,
+    deadline = undefined,
+    planY = undefined,
+    planReroute = undefined,
   }: {
     x?: number;
     y?: number;
     type: number;
     exData?: IExData | null;
+    deadline?: string | null | undefined;
+    planY?: number | undefined;
+    planReroute?: boolean | undefined;
   }) {
     const node = this.addNode(type);
     node.x = Tools.getDiskPosition(x);
     node.y = Math.round(y);
+
+    if (deadline !== undefined) node.deadline = deadline;
+    if (planY !== undefined && Number.isFinite(planY)) {
+      node.planY = Math.round(planY);
+    }
+    if (planReroute !== undefined) node.planReroute = Boolean(planReroute);
 
     if (exData) node.exData = exData;
 
@@ -525,13 +548,17 @@ export class NodeManager {
   ): LNode[] {
     this.ensureSpatialIndexSynced();
     const result = this.spatialIndex.searchRect(rect);
-    return includeHidden ? result : result.filter((n) => !n.hidden && !n.inTrash);
+    if (includeHidden) return result;
+    const planMode = Boolean(core.mode?.planMode);
+    return result.filter((n) => isNodeVisibleInMode(n, planMode));
   }
 
   searchAtPoint(x: number, y: number, includeHidden = false): LNode[] {
     this.ensureSpatialIndexSynced();
     const result = this.spatialIndex.searchPoint(x, y);
-    return includeHidden ? result : result.filter((n) => !n.hidden && !n.inTrash);
+    if (includeHidden) return result;
+    const planMode = Boolean(core.mode?.planMode);
+    return result.filter((n) => isNodeVisibleInMode(n, planMode));
   }
 
   getNodeAtPoint(x: number, y: number): LNode | undefined {

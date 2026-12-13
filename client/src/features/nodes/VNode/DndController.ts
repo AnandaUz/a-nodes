@@ -7,6 +7,9 @@ import {
 import Tools from "../../core/Tools";
 import type { VNode } from "./VNode";
 import { DropSlotService } from "../DropSlotService";
+import { NODE_TYPES } from "../node-registry";
+import { getEffectiveNodeCoords } from "../../desk/planVisibility";
+import { snapPlanXToDate } from "../../desk/planScale";
 
 interface Position {
   x: number;
@@ -83,6 +86,10 @@ export class DndController {
       this.dragRafId = null;
     }
     this.targetPos = null;
+    if (this.vNode.planDragPos) {
+      this.vNode.planDragPos = null;
+      this.vNode.applyPosition();
+    }
     this.lastPointerEvent = null;
     core.mode.isShiftDrag = false;
     DropSlotService.getInstance().clear();
@@ -164,13 +171,17 @@ export class DndController {
     // core.store.emit(EVENTS.node.pointer.down, this);
 
     const worldPos = core.desk.viewport.screenToWorld(e.clientX, e.clientY);
+    const startCoords = getEffectiveNodeCoords(
+      this.vNode.node,
+      Boolean(core.mode?.planMode),
+    );
 
     this.pointerOffset = {
-      x: worldPos.x - (this.vNode.node.x || 0),
-      y: worldPos.y - (this.vNode.node.y || 0),
+      x: worldPos.x - startCoords.x,
+      y: worldPos.y - startCoords.y,
     };
 
-    this.startPos = { x: this.vNode.node.x, y: this.vNode.node.y };
+    this.startPos = { x: startCoords.x, y: startCoords.y };
     beginMoveHistoryTransaction([
       this.vNode.node,
       ...(core.selectManager?.selectedNodes ?? []),
@@ -189,6 +200,14 @@ export class DndController {
       this.dragRafId = null;
     }
     if (!this.targetPos) return;
+
+    if (core.mode?.planMode) {
+      this.vNode.planDragPos = this.targetPos;
+      this.targetPos = null;
+      this.vNode.applyPosition(true);
+      core.store.emit(EVENTS.node.moving, this.vNode.node);
+      return;
+    }
 
     this.vNode.node.x = this.targetPos.x;
     this.vNode.node.y = this.targetPos.y;
@@ -269,7 +288,7 @@ export class DndController {
     const worldPos = core.desk.viewport.screenToWorld(e.clientX, e.clientY);
 
     let x = Math.round(worldPos.x - this.pointerOffset.x);
-    if (1) {
+    if (!core.mode?.planMode) {
       x = Tools.getDiskPosition(x);
     }
     const y = Math.round(worldPos.y - this.pointerOffset.y);
@@ -301,17 +320,42 @@ export class DndController {
     this.vNode.body.classList.remove("is-dragging");
     this.isDragging = false;
     if (!this.isMoved && !core.mode.selectMoving) {
+      this.vNode.planDragPos = null;
       cancelMoveHistoryTransaction();
       this.vNode.toggleSelect();
       core.selectManager.onVNodeClick(e, this.vNode);
       return;
     }
-    this.vNode.node.moveTo({ x: this.vNode.node.x, y: this.vNode.node.y });
 
-    core.store.emit(EVENTS.node.moved, this.vNode.node);
+    if (core.mode?.planMode) {
+      const finalPos = this.vNode.planDragPos ?? this.startPos;
+      this.vNode.planDragPos = null;
+      if (
+        this.vNode.node.type === NODE_TYPES.REROUTE.id &&
+        this.vNode.node.planReroute
+      ) {
+        this.vNode.node.x = Math.round(finalPos.x);
+        this.vNode.node.setPlanY(Math.round(finalPos.y), true);
+        this.vNode.node.save();
+      } else {
+        const snapped = snapPlanXToDate(finalPos.x);
+        this.vNode.node.setPlanCoords(
+          snapped.date,
+          Math.round(finalPos.y),
+          true,
+        );
+      }
+      this.vNode.applyPosition();
+      core.store.emit(EVENTS.node.moved, this.vNode.node);
+      commitMoveHistoryTransaction([this.vNode.node]);
+    } else {
+      this.vNode.node.moveTo({ x: this.vNode.node.x, y: this.vNode.node.y });
 
-    core.selectManager.onNodeMoveEnd(this.vNode);
-    commitMoveHistoryTransaction([this.vNode.node]);
+      core.store.emit(EVENTS.node.moved, this.vNode.node);
+
+      core.selectManager.onNodeMoveEnd(this.vNode);
+      commitMoveHistoryTransaction([this.vNode.node]);
+    }
 
     if (core.selectManager.selectedNodes.size <= 1) {
       core.mode.selectMoving = false;

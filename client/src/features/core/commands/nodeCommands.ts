@@ -27,7 +27,7 @@ export const nodeCreationCommands: UICommand[] = [
       const selectedNodes = Array.from(
         core.selectManager.selectedNodes.values(),
       );
-      if (selectedNodes.length === 1) {
+      if (!core.mode.planMode && selectedNodes.length === 1) {
         const selectedNode = selectedNodes[0] as LNode_TextEdit;
         const isNodeInList = !!(
           selectedNode.list?.parentNode ||

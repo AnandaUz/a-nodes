@@ -1,4 +1,5 @@
 import { Store, EVENTS } from "./store";
+import { isNodeVisibleInMode } from "../desk/planVisibility";
 import { NodeRenderer } from "@/features/nodes/nodeRenderer";
 import { Desk } from "@features/desk/desk";
 import { getToken, getUser } from "@services/auth.service";
@@ -275,10 +276,20 @@ export class Core {
     if (this.mode.planMode === enabled) return;
     this.mode.planMode = enabled;
     this.syncPlanModeUrl(enabled);
-    this.desk?.viewport?.onPlanModeChanged(enabled);
+    this.nodeManager?.rebuildSpatialIndex();
     this.nodeManager?.nodes?.forEach((node) => {
-      node.vNode?.refreshDeadlineBadge?.();
+      const visible = isNodeVisibleInMode(node, enabled);
+      if (node.vNode) {
+        node.vNode.setPlanHidden(!visible);
+        if (visible) {
+          node.vNode.applyPosition();
+          node.vNode.render();
+        }
+        node.vNode.refreshDeadlineBadge?.();
+      }
     });
+    this.desk?.viewport?.onPlanModeChanged(enabled);
+    this.linksRenderer?.scheduleRenderAll();
   }
 
   togglePlanMode(): void {

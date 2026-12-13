@@ -1,5 +1,6 @@
 import { core } from "../core/core";
 import type { LNode } from "../nodes/LNode/LNode";
+import { isNodeVisibleInMode } from "./planVisibility";
 
 export class ViewportCuller {
   private rafId: number | null = null;
@@ -57,34 +58,37 @@ export class ViewportCuller {
     const visibleRect = this.getVisibleWorldRect(this.defaultMargin);
     if (!visibleRect) return;
 
+    const planMode = Boolean(core.mode?.planMode);
     const visibleNodes = new Set<LNode>(
       core.nodeManager.searchInRect(visibleRect, false),
     );
 
-    // Если ребенок виден, гарантируем видимость всей цепочки предков до корневого узла списка (для фонов elSVG и линий)
-    const rootsToKeep = new Set<LNode>();
-    for (const node of visibleNodes) {
-      let curr: LNode | null = node;
-      while (curr) {
-        rootsToKeep.add(curr);
-        curr = curr.list?.parentNode ?? null;
+    if (!planMode) {
+      // Если ребенок виден, гарантируем видимость всей цепочки предков до корневого узла списка (для фонов elSVG и линий)
+      const rootsToKeep = new Set<LNode>();
+      for (const node of visibleNodes) {
+        let curr: LNode | null = node;
+        while (curr) {
+          rootsToKeep.add(curr);
+          curr = curr.list?.parentNode ?? null;
+        }
       }
-    }
-    for (const root of rootsToKeep) {
-      visibleNodes.add(root);
-    }
+      for (const root of rootsToKeep) {
+        visibleNodes.add(root);
+      }
 
-    // Защищаем корневые узлы всех списков, чья геометрия (cachedRect) пересекает видимую область (для фонов elSVG)
-    for (const node of core.nodeManager.nodes) {
-      if (node.list?.children?.size && !node.list.parentNode && !node.hidden && !node.inTrash) {
-        const rect = node.list._cachedRect ?? node.getNodeRect();
-        if (
-          rect.x < visibleRect.x + visibleRect.width &&
-          rect.x + rect.width > visibleRect.x &&
-          rect.y < visibleRect.y + visibleRect.height &&
-          rect.y + rect.height > visibleRect.y
-        ) {
-          visibleNodes.add(node);
+      // Защищаем корневые узлы всех списков, чья геометрия (cachedRect) пересекает видимую область (для фонов elSVG)
+      for (const node of core.nodeManager.nodes) {
+        if (node.list?.children?.size && !node.list.parentNode && !node.hidden && !node.inTrash) {
+          const rect = node.list._cachedRect ?? node.getNodeRect();
+          if (
+            rect.x < visibleRect.x + visibleRect.width &&
+            rect.x + rect.width > visibleRect.x &&
+            rect.y < visibleRect.y + visibleRect.height &&
+            rect.y + rect.height > visibleRect.y
+          ) {
+            visibleNodes.add(node);
+          }
         }
       }
     }
@@ -92,7 +96,10 @@ export class ViewportCuller {
     const keepRect = this.getVisibleWorldRect(this.hysteresisMargin);
 
     const processNode = (node: LNode) => {
-      if (node.hidden || node.inTrash) return;
+      if (!isNodeVisibleInMode(node, planMode)) {
+        node.vNode?.setPlanHidden(true);
+        return;
+      }
 
       const isCandidateVisible = visibleNodes.has(node);
 
@@ -100,6 +107,7 @@ export class ViewportCuller {
         if (!node.vNode && core.nodeRenderer) {
           core.nodeRenderer.createVNode(node, true);
         }
+        node.vNode?.setPlanHidden(false);
         node.vNode?.setOffscreen(false);
       } else {
         if (node.vNode && !node.vNode.isOffscreen) {

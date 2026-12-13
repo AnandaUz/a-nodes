@@ -3,6 +3,7 @@ import { VNode } from "./VNode/VNode";
 import { core, EVENTS } from "../core/core";
 import type { LNode } from "@/features/nodes/LNode/LNode";
 import { getNodeDescriptor } from "./node-registry";
+import { isNodeVisibleInMode } from "../desk/planVisibility";
 
 export class NodeRenderer {
   // private vNodes = new Map<string, VNode>();
@@ -53,8 +54,9 @@ export class NodeRenderer {
     if (this.nodesEl) {
       this.nodesEl.replaceChildren();
     }
+    const planMode = Boolean(core.mode?.planMode);
     core.nodeManager.nodes.forEach((node) => {
-      if (node.hidden) return;
+      if (!isNodeVisibleInMode(node, planMode)) return;
       this.createVNode(node, false);
     });
 

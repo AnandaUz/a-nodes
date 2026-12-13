@@ -300,11 +300,13 @@ export class SnapshotDiffCommand implements Command {
 
     // 4. Пересчитываем геометрию и видимость всех затронутых корневых деревьев
     for (const { node } of resolved.values()) {
+      node.vNode?.syncPlanVisibility?.();
       node.vNode?.render();
       node.vNode?.refreshBodyRect();
-      if (!node.list.parentNode) {
+      if (!node.list.parentNode || core.mode?.planMode) {
         node.vNode?.applyPosition();
       }
+      core.linksRenderer?.scheduleUpdateForNode(node);
     }
 
     const currentRoots = new Set<LNode>();

@@ -5,6 +5,10 @@ import { DndController } from "./DndController";
 import { ResizeController } from "./ResizeController";
 import { layoutAnimator } from "./LayoutAnimator";
 import { formatDeadlineShort, getDeadlineStatus } from "../deadlineUtils";
+import {
+  getEffectiveNodeCoords,
+  isNodeVisibleInMode,
+} from "../../desk/planVisibility";
 
 export { DndController } from "./DndController";
 export { ResizeController } from "./ResizeController";
@@ -15,6 +19,8 @@ export class VNode {
   node!: LNode;
   hidden: boolean = false;
   isOffscreen: boolean = false;
+  isPlanHidden: boolean = false;
+  planDragPos: { x: number; y: number } | null = null;
 
   movingElement!: HTMLElement;
   protected unsubscribers: Array<() => void> = [];
@@ -38,8 +44,30 @@ export class VNode {
     this.body = document.createElement("div");
     this.body.className = "vNode";
     this.syncDataAttrs();
+    this.syncPlanVisibility();
     this.applyPosition(true);
     this.container.appendChild(this.body);
+  }
+
+  setPlanHidden(hidden: boolean): void {
+    if (this.isPlanHidden === hidden) return;
+    this.isPlanHidden = hidden;
+    this.body.classList.toggle("is-plan-hidden", hidden);
+    if (hidden) {
+      if (this.elSVG) {
+        core.desk?.svgLayer?.removeRect(this.elSVG);
+        this.elSVG = null;
+      }
+      if (this.elFrameBg) {
+        this.elFrameBg.remove();
+        this.elFrameBg = null;
+      }
+    }
+  }
+
+  syncPlanVisibility(): void {
+    const planMode = Boolean(core.mode?.planMode);
+    this.setPlanHidden(!isNodeVisibleInMode(this.node, planMode));
   }
 
   get width(): number {
@@ -212,8 +240,8 @@ export class VNode {
     this.movingElement = this.body;
   }
   applyPosition(skipSVG = false) {
-    const x = this.node.x || 0;
-    const y = this.node.y || 0;
+    const planMode = Boolean(core.mode?.planMode);
+    const { x, y } = getEffectiveNodeCoords(this.node, planMode);
     const nextTransform = `translate(${x}px, ${y}px)`;
     if (this.body.style.transform !== nextTransform) {
       this.body.style.transform = nextTransform;
@@ -427,8 +455,17 @@ export class VNode {
     }
   }
   private renderBgSVG(animate = false, oldFrameRect: DOMRect | null = null) {
-    // только у топовых родителей
-    if (this.node.list.parentNode || this.hidden || this.node.hidden) {
+    // только у топовых родителей (и не на !стрПлан)
+    if (
+      core.mode?.planMode ||
+      this.isPlanHidden ||
+      this.node.list.parentNode ||
+      this.hidden ||
+      this.node.hidden
+    ) {
+      if (core.mode?.planMode && this.body.style.width !== "") {
+        this.body.style.width = "";
+      }
       if (this.elSVG) {
         core.desk.svgLayer.removeRect(this.elSVG);
         this.elSVG = null;

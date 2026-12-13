@@ -3,6 +3,11 @@ import { core, EVENTS } from "@/features/core/core";
 import { createRerouteOnLink } from "@/features/core/commands/linkCommands";
 import { DEFAULT_LINK_STYLE } from "@/features/core/LinksManager";
 import type { LNode } from "@/features/nodes/LNode/LNode";
+import { NODE_TYPES } from "@/features/nodes/node-registry";
+import {
+  getEffectiveNodeCoords,
+  isNodeVisibleInMode,
+} from "@/features/desk/planVisibility";
 import {
   computeLinkPathBetweenRects,
   type IBezierCurve,
@@ -25,6 +30,16 @@ export interface IResolvedEndpoint {
  */
 export function resolveLinkEndpoint(node: LNode): IResolvedEndpoint | null {
   if (!node || node.inTrash) return null;
+
+  const planMode = Boolean(core.mode?.planMode);
+  if (planMode) {
+    if (!isNodeVisibleInMode(node, true)) return null;
+    return { anchorNode: node, collapsedDot: false };
+  }
+
+  if (node.type === NODE_TYPES.REROUTE.id && node.planReroute) {
+    return null;
+  }
 
   if (node.hiddenBD && !node.list.parentNode?.list.isHiddenOpen) {
     return null;
@@ -52,6 +67,7 @@ export function resolveLinkEndpoint(node: LNode): IResolvedEndpoint | null {
 }
 
 export function getNodeBodyRect(node: LNode): IRect {
+  const { x, y } = getEffectiveNodeCoords(node, Boolean(core.mode?.planMode));
   const bodyRect = node.vNode?.bodyRect;
   const width =
     bodyRect && bodyRect.width > 0
@@ -65,7 +81,7 @@ export function getNodeBodyRect(node: LNode): IRect {
       : node.vNode && node.vNode.height > 0
         ? node.vNode.height
         : 25;
-  return { x: node.x, y: node.y, width, height };
+  return { x, y, width, height };
 }
 
 function linkKey(sourceLID: number, index: number): string {

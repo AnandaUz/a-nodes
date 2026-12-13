@@ -12,6 +12,7 @@ import { core } from "../core/core";
 import { DeskSVG } from "./DeskSVG/DeskSVG";
 import type { Ge_Path } from "./DeskSVG/Ge_Path";
 import { FrameLinkDrag } from "./FrameLinkDrag";
+import { PlanGridLayer } from "./PlanGridLayer";
 import type { LNode_TextEdit } from "../nodes/LNode/LNode_TextEdit";
 
 export class Desk {
@@ -26,6 +27,7 @@ export class Desk {
   private planModeBtnEl: HTMLButtonElement | null = null;
   viewport!: Viewport;
   svgLayer!: DeskSVG;
+  planGrid: PlanGridLayer | null = null;
   pointer = { x: 0, y: 0 };
   linkDrag = new FrameLinkDrag();
   selectedPath: Ge_Path | null = null;
@@ -158,7 +160,13 @@ export class Desk {
     // const svgLayerEl = container.querySelector<HTMLElement>('.desk-svg-layer')!;
     this.sceneEl = container.querySelector<HTMLElement>(".desk-scene")!;
     this.nodesEl = container.querySelector<HTMLElement>(".desk-nodes")!;
+    const planGridEl = container.querySelector<HTMLElement>(".desk-plan-grid");
+    const planLabelsEl = container.querySelector<HTMLElement>(".desk-plan-labels");
+    if (planGridEl && planLabelsEl) {
+      this.planGrid = new PlanGridLayer(planGridEl, planLabelsEl, this.sceneEl);
+    }
     this.viewport = new Viewport(viewportEl, this.sceneEl);
+    this.planGrid?.update(this.viewport.state, core.mode.planMode);
 
     const svgLayerEl = container.querySelector<HTMLElement>(".desk-svg-layer")!;
     this.svgLayer = new DeskSVG(svgLayerEl);
@@ -234,6 +242,8 @@ export class Desk {
   unmount() {
     this.abortController.abort();
     this.linkDrag?.destroy();
+    this.planGrid?.destroy();
+    this.planGrid = null;
     this.svgLayer.destroy();
     this.viewport?.destroy();
   }

@@ -1,11 +1,15 @@
+import { core } from "../../core/core";
+import { getEffectiveNodeCoords } from "../../desk/planVisibility";
 import type { LNode } from "../LNode/LNode";
 import { RTree, type BBox, type RTreeLeafEntry } from "./RTree";
 
 export type { BBox };
 
 export function getNodeBBox(node: LNode): BBox {
-  const minX = node.x;
-  const minY = node.y;
+  const { x: minX, y: minY } = getEffectiveNodeCoords(
+    node,
+    Boolean(core.mode?.planMode),
+  );
   const bodyRect = node.vNode?.bodyRect;
   const w =
     bodyRect?.width ??

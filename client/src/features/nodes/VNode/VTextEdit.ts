@@ -7,6 +7,8 @@ import {
   mapOutAncestorsToBreadcrumbs,
   renderLineOfParentsTitle,
 } from "./lineOfParentsTitle";
+import { buildPlanListAncestorBreadcrumbs } from "@/features/desk/planVisibility";
+import { NODE_TYPES } from "../node-registry";
 import { VNode } from "./VNode";
 import type { LNode } from "../LNode/LNode";
 import { setCaretFromPoint } from "./textEditSelection";
@@ -190,23 +192,45 @@ export default class VTextEdit extends VNode {
       this.dividerEl = null;
     }
     this.body.classList.toggle("out-group-header", Boolean(this.node.isOutGroupHeader));
+    const existingLineEl = this.body.querySelector(
+      ".el-lineOfParentsTitle",
+    ) as HTMLElement | null;
+
     if (
       this.node.isLockedInOutFrame &&
       this.node.outAncestors &&
       this.node.outAncestors.length > 0
     ) {
-      let lineEl = this.body.querySelector(
-        ".el-lineOfParentsTitle",
-      ) as HTMLElement | null;
+      let lineEl = existingLineEl;
       if (!lineEl) {
         lineEl = document.createElement("div");
         lineEl.className = "el-lineOfParentsTitle";
         this.body.appendChild(lineEl);
       }
+      delete lineEl.dataset.planBreadcrumbs;
       renderLineOfParentsTitle(
         lineEl,
         mapOutAncestorsToBreadcrumbs(this.node.outAncestors),
       );
+    } else if (
+      core.mode?.planMode &&
+      this.node.type !== NODE_TYPES.TEXT_EDIT_CLONE.id
+    ) {
+      const items = buildPlanListAncestorBreadcrumbs(this.node);
+      if (items.length > 0) {
+        let lineEl = existingLineEl;
+        if (!lineEl) {
+          lineEl = document.createElement("div");
+          lineEl.className = "el-lineOfParentsTitle";
+          this.body.appendChild(lineEl);
+        }
+        lineEl.dataset.planBreadcrumbs = "1";
+        renderLineOfParentsTitle(lineEl, items);
+      } else if (existingLineEl?.dataset.planBreadcrumbs === "1") {
+        existingLineEl.remove();
+      }
+    } else if (existingLineEl?.dataset.planBreadcrumbs === "1") {
+      existingLineEl.remove();
     }
     (this.node as LNode_TextEdit).frame?.updateIoClasses();
     if (measure) {

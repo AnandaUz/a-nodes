@@ -17,6 +17,9 @@ import {
 } from "../commands/linkCommands";
 import { hitTestRectToBezier } from "@/features/links/linkGeometry";
 import { getNodeBodyRect } from "@/features/links/LinksRenderer";
+import { NODE_TYPES } from "@/features/nodes/node-registry";
+import { getEffectiveNodeCoords } from "@/features/desk/planVisibility";
+import { snapPlanXToDate } from "@/features/desk/planScale";
 
 export class TransformMove {
   private active = false;
@@ -44,8 +47,9 @@ export class TransformMove {
     this.startWorld =
       initialWorld ?? core.desk.viewport.screenToWorld(clientX, clientY);
 
+    const planMode = Boolean(core.mode?.planMode);
     this.selectManager.selectedNodes.forEach((node) => {
-      this.startPositions.set(node, { x: node.x, y: node.y });
+      this.startPositions.set(node, getEffectiveNodeCoords(node, planMode));
       if (node.vNode) {
         node.vNode.cancelDrag();
         node.vNode.isMoved = true;
@@ -94,6 +98,23 @@ export class TransformMove {
     const isShift = Boolean(
       e.shiftKey || core.mode.mouseStatus.shift || core.mode.isShiftDrag,
     );
+
+    const planMode = Boolean(core.mode?.planMode);
+
+    if (planMode) {
+      this.selectManager.selectedNodes.forEach((node) => {
+        const startPos = this.startPositions.get(node);
+        if (!startPos || !node.vNode) return;
+        node.vNode.planDragPos = {
+          x: Math.round(startPos.x + dx),
+          y: Math.round(startPos.y + dy),
+        };
+        node.vNode.applyPosition(true);
+        core.store.emit(EVENTS.node.moving, node);
+      });
+      this.updateLinkInsertCandidate(e);
+      return;
+    }
 
     const rootNodesToMove = new Set<LNode>();
     this.selectManager.selectedNodes.forEach((node) => {
@@ -216,10 +237,27 @@ export class TransformMove {
     Tools.stopEvent(e);
     DropSlotService.getInstance().hideIndicator();
 
+    const planMode = Boolean(core.mode?.planMode);
     const movedList: LNode[] = [];
-    this.startPositions.forEach((_startPos, node) => {
+    this.startPositions.forEach((startPos, node) => {
       node.vNode?.body.classList.remove("is-dragging");
-      node.moveTo({ x: node.x, y: node.y });
+      if (planMode) {
+        const finalPos = node.vNode?.planDragPos ?? startPos;
+        if (node.vNode) {
+          node.vNode.planDragPos = null;
+        }
+        if (node.type === NODE_TYPES.REROUTE.id && node.planReroute) {
+          node.x = Math.round(finalPos.x);
+          node.setPlanY(Math.round(finalPos.y), true);
+          node.save();
+        } else {
+          const snapped = snapPlanXToDate(finalPos.x);
+          node.setPlanCoords(snapped.date, Math.round(finalPos.y), true);
+        }
+        node.vNode?.applyPosition();
+      } else {
+        node.moveTo({ x: node.x, y: node.y });
+      }
       core.store.emit(EVENTS.node.moved, node);
       node.vNode?.onStop();
       movedList.push(node);
@@ -316,9 +354,18 @@ export class TransformMove {
     this.insertCandidate = null;
     core.linksRenderer?.setInsertCandidate(null);
     DropSlotService.getInstance().hideIndicator();
+    const planMode = Boolean(core.mode?.planMode);
     const affectedParents = new Set<LNode>();
     this.startPositions.forEach((startPos, node) => {
       node.vNode?.body.classList.remove("is-dragging");
+      if (planMode) {
+        if (node.vNode) {
+          node.vNode.planDragPos = null;
+        }
+        node.vNode?.applyPosition(false);
+        node.vNode?.onStop();
+        return;
+      }
       node.x = startPos.x;
       node.y = startPos.y;
       node.vNode?.applyPosition(false);

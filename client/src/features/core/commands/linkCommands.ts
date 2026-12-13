@@ -224,14 +224,21 @@ export function createRerouteOnLink(
   const half = REROUTE_SIZE / 2;
   const x = Math.round(worldX - half);
   const y = Math.round(worldY - half);
+  const isPlanMode = Boolean(core.mode?.planMode);
 
   const rerouteNode = manager.createNode({
     x,
-    y,
+    y: isPlanMode ? 0 : y,
     type: NODE_TYPES.REROUTE.id,
+    planY: isPlanMode ? y : undefined,
+    planReroute: isPlanMode ? true : undefined,
   });
   rerouteNode.x = x;
-  rerouteNode.y = y;
+  rerouteNode.y = isPlanMode ? 0 : y;
+  if (isPlanMode) {
+    rerouteNode.planY = y;
+    rerouteNode.planReroute = true;
+  }
 
   core.nodeRenderer?.createVNode(rerouteNode);
   rerouteNode.save();

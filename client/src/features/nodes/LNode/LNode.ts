@@ -81,6 +81,15 @@ export class LNode implements ILNode {
     this._y = y;
   }
 
+  private syncAfterPlanChange(): void {
+    if (!core.mode?.planMode) return;
+    this.vNode?.syncPlanVisibility?.();
+    this.vNode?.applyPosition?.();
+    core.nodeManager?.scheduleNodeUpdate(this);
+    core.linksRenderer?.scheduleUpdateForNode(this);
+    core.viewportCuller?.scheduleUpdate();
+  }
+
   setDeadline(deadline: string | null, save = true): void {
     const normalized =
       typeof deadline === "string" && /^\d{4}-\d{2}-\d{2}$/.test(deadline.trim())
@@ -89,6 +98,7 @@ export class LNode implements ILNode {
     if (this.deadline === normalized) return;
     this.deadline = normalized;
     this.vNode?.refreshDeadlineBadge?.();
+    this.syncAfterPlanChange();
     if (save) this.save();
   }
 
@@ -96,6 +106,7 @@ export class LNode implements ILNode {
     if (this.deadline === null) return;
     this.deadline = null;
     this.vNode?.refreshDeadlineBadge?.();
+    this.syncAfterPlanChange();
     if (save) this.save();
   }
 
@@ -103,6 +114,7 @@ export class LNode implements ILNode {
     const nextY = Number.isFinite(y) ? Math.round(y) : 0;
     if (this.planY === nextY) return;
     this.planY = nextY;
+    this.syncAfterPlanChange();
     if (save) this.save();
   }
 
@@ -119,6 +131,7 @@ export class LNode implements ILNode {
     if (deadlineChanged) {
       this.vNode?.refreshDeadlineBadge?.();
     }
+    this.syncAfterPlanChange();
     if (save) this.save();
   }
 

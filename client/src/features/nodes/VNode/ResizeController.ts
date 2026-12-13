@@ -1,4 +1,5 @@
 import { core } from "@/features/core/core";
+import { getEffectiveNodeCoords } from "@/features/desk/planVisibility";
 import type { VNode } from "./VNode";
 import { syncLineOfParentsOverflowFromBody } from "./lineOfParentsTitle";
 
@@ -12,9 +13,13 @@ export class ResizeController {
   }
 
   get bodyRect(): DOMRect {
+    const { x, y } = getEffectiveNodeCoords(
+      this.vNode.node,
+      Boolean(core.mode?.planMode),
+    );
     return {
-      x: this.vNode.node.x,
-      y: this.vNode.node.y,
+      x,
+      y,
       width: this.width,
       height: this.height,
     } as DOMRect;
@@ -43,6 +48,7 @@ export class ResizeController {
   }
 
   private restoreFrameHeaderWidth(): void {
+    if (core.mode?.planMode) return;
     const frameBg = this.vNode.elFrameBg;
     if (!frameBg) return;
     const bgWidth = parseFloat(frameBg.style.width) || 0;
@@ -57,10 +63,10 @@ export class ResizeController {
     const rect = this.bodyRect; // Получаем координаты и размеры элемента
     // Проверяем, находится ли точка внутри границ элемента
     return (
-      x >= this.vNode.node.x &&
-      x <= this.vNode.node.x + rect.width &&
-      y >= this.vNode.node.y &&
-      y <= this.vNode.node.y + rect.height
+      x >= rect.x &&
+      x <= rect.x + rect.width &&
+      y >= rect.y &&
+      y <= rect.y + rect.height
     );
   }
 

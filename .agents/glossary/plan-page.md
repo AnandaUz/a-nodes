@@ -14,7 +14,9 @@
 - План: [.tasks/планёр.md](file:///a:/a-node_2.0/.tasks/планёр.md), [.tasks/разраб2.md](file:///a:/a-node_2.0/.tasks/разраб2.md).
 - Точки интеграции:
   - `client/src/features/core/core.ts` (`setPlanMode`, `togglePlanMode`, URL `?mode=plan`, сброс при смене страницы).
-  - `client/src/features/desk/` (`desk.ts`, `desk.html`, `desk.scss`, `desk.viewport.ts`, `planScale.ts`) — переключатель режима под заголовком, отдельная камера `!стрПлан`, расчёт позиции «сегодня».
+  - `client/src/features/desk/` (`desk.ts`, `desk.html`, `desk.scss`, `desk.viewport.ts`, `planScale.ts`, `PlanGridLayer.ts`, `planVisibility.ts`, `viewportCuller.ts`) — переключатель режима под заголовком, отдельная камера `!стрПлан`, шкала дней с sticky-подписями, фильтрация и позиционирование нод.
+  - `client/src/features/nodes/` (`VNode/VNode.ts`, `VNode/VTextEdit.ts`, `VNode/ResizeController.ts`, `VNode/DndController.ts`, `NodeManager.ts`, `spatial/SpatialIndex.ts`) — отображение карточек, `!строкаПредков` для элементов списков, перетаскивание с прилипанием и создание нод на `!стрПлан`.
+  - `client/src/features/links/LinksRenderer.ts`, `client/src/features/core/SelectManager/TransformMove.ts`, `client/src/features/core/commands/linkCommands.ts` — перерисовка видимых связей, мульти-перетаскивание и `planReroute`.
   - `client/src/features/core/commands.ts` — шорткат `Backquote` (`ё`/`` ` ``) и пункт «инструменты» → «планёр» в `!главноеМеню`.
   - `client/src/components/c-nodes-menu/` — блок настройки дедлайна в `!менюНоды`.
   - `shared/types/INodeDB.ts`, `client/src/features/nodes/LNode/` — поля дедлайна, высоты `!стрПлан` и связей.
