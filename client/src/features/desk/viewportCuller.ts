@@ -94,6 +94,7 @@ export class ViewportCuller {
     }
 
     const keepRect = this.getVisibleWorldRect(this.hysteresisMargin);
+    const rootsToRelayout = !planMode ? new Set<LNode>() : null;
 
     const processNode = (node: LNode) => {
       if (!isNodeVisibleInMode(node, planMode)) {
@@ -109,6 +110,13 @@ export class ViewportCuller {
         }
         node.vNode?.setPlanHidden(false);
         node.vNode?.setOffscreen(false);
+        if (
+          rootsToRelayout &&
+          node.vNode &&
+          (node.vNode.width === 0 || node.vNode.height === 0)
+        ) {
+          rootsToRelayout.add(node.list?.mainParent || node);
+        }
       } else {
         if (node.vNode && !node.vNode.isOffscreen) {
           if (
@@ -136,6 +144,18 @@ export class ViewportCuller {
 
     core.nodeManager.nodes.forEach(processNode);
     core.nodeManager.virtualNodes.forEach(processNode);
+    if (rootsToRelayout?.size) {
+      for (const root of rootsToRelayout) {
+        if (root.hidden || root.inTrash || !root.vNode) continue;
+        if (root.list?.children?.size) {
+          root.list.setPositionForChildren();
+        } else {
+          root.vNode.refreshBodyRect();
+          root.vNode.applyPosition();
+          core.nodeManager.spatialIndex.update(root);
+        }
+      }
+    }
     core.linksRenderer?.scheduleRenderAll();
   }
 

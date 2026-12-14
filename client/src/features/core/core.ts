@@ -290,6 +290,28 @@ export class Core {
       }
     });
     this.desk?.viewport?.onPlanModeChanged(enabled);
+    if (!enabled) {
+      this.nodeManager?.nodes?.forEach((node) => {
+        if (
+          node.hidden ||
+          node.inTrash ||
+          node.list?.parentNode ||
+          !node.vNode ||
+          node.vNode.isPlanHidden ||
+          node.vNode.isOffscreen
+        ) {
+          return;
+        }
+        if (node.list?.children?.size) {
+          node.list.setPositionForChildren();
+        } else {
+          node.vNode.refreshBodyRect();
+          node.vNode.applyPosition();
+          this.nodeManager?.spatialIndex?.update(node);
+        }
+      });
+      this.viewportCuller?.scheduleUpdate();
+    }
     this.linksRenderer?.scheduleRenderAll();
   }
 
