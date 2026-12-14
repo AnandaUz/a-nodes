@@ -12,6 +12,11 @@ import {
   createDetachNodesLinksCommand,
   createSplitLinkCommands,
 } from "@/features/core/commands/linkCommands";
+import {
+  applyDropLinkGesture,
+  clearDragLinkGesturePreview,
+  updateDragLinkGesturePreview,
+} from "@/features/links/linkInsertGesture";
 
 function makeNode(lid: number, x = 0, y = 0): LNode {
   const node = core.nodeManager.addNode(0);
@@ -218,5 +223,69 @@ describe("Жесты со связями и их откат (Блок Г)", () =
     core.history.undo();
     expect(nodeA.links.items).toEqual([{ t: 2, a: 1, d: 0 }]);
     expect(nodeC.links.items).toEqual([{ t: 4, a: 1, d: 0 }]);
+  });
+
+  it("перетаскивание C в цепочке A->C->B с Alt сразу показывает отрыв и связь A->B, а при отпускании замыкает A->B", () => {
+    const nodeA = makeNode(1, 0, 0);
+    const nodeC = makeNode(2, 150, 0);
+    makeNode(3, 300, 0);
+
+    core.links.add(nodeA, { t: 2, c: "#64748b", a: 1, d: 0 });
+    core.links.add(nodeC, { t: 3, c: "#16a34a", w: 4, a: 1, d: 2 });
+    core.linksRenderer.flush();
+
+    expect(linksLayer.querySelectorAll(".desk-link-item")).toHaveLength(2);
+
+    // Во время движения с Alt сразу скрываются A->C и C->B и рисуется preview A->B
+    updateDragLinkGesturePreview({
+      nodes: [nodeC],
+      isAlt: true,
+      wasMoving: true,
+    });
+    core.linksRenderer.flush();
+
+    const previewItems = Array.from(
+      linksLayer.querySelectorAll(".desk-link-item"),
+    ) as SVGGElement[];
+    expect(previewItems).toHaveLength(1);
+    expect(previewItems[0]!.classList.contains("is-detach-preview")).toBe(true);
+    expect(previewItems[0]!.dataset.sourceLid).toBe("1");
+    expect(
+      previewItems[0]!.querySelector(".desk-link-path")?.getAttribute("stroke"),
+    ).toBe("#16a34a");
+    // В модели связи ещё не изменены до отпускания
+    expect(nodeA.links.items).toEqual([{ t: 2, c: "#64748b", a: 1, d: 0 }]);
+    expect(nodeC.links.items).toEqual([{ t: 3, c: "#16a34a", w: 4, a: 1, d: 2 }]);
+
+    // При отпускании Alt до отпускания мыши превью сбрасывается и возвращаются A->C и C->B
+    updateDragLinkGesturePreview({
+      nodes: [nodeC],
+      isAlt: false,
+      wasMoving: true,
+    });
+    core.linksRenderer.flush();
+    expect(linksLayer.querySelectorAll(".desk-link-item")).toHaveLength(2);
+    expect(linksLayer.querySelectorAll(".is-detach-preview")).toHaveLength(0);
+
+    // Снова зажимаем Alt и отпускаем перетаскивание -> фиксируется замыкание A->B
+    clearDragLinkGesturePreview();
+    const cmds = applyDropLinkGesture({
+      movedNodes: [nodeC],
+      isAlt: true,
+      wasMoving: true,
+      pendingInsert: null,
+    });
+    expect(cmds.length).toBeGreaterThan(0);
+    core.history.push(new BatchCommand(cmds));
+    core.linksRenderer.flush();
+
+    expect(nodeA.links.items).toEqual([{ t: 3, c: "#16a34a", w: 4, a: 1, d: 2 }]);
+    expect(nodeC.links.items).toEqual([]);
+    expect(core.links.getIncoming(2)).toEqual([]);
+    expect(core.links.getIncoming(3).map((r) => r.sourceLID)).toEqual([1]);
+
+    core.history.undo();
+    expect(nodeA.links.items).toEqual([{ t: 2, c: "#64748b", a: 1, d: 0 }]);
+    expect(nodeC.links.items).toEqual([{ t: 3, c: "#16a34a", w: 4, a: 1, d: 2 }]);
   });
 });

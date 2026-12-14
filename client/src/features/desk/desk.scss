@@ -283,7 +283,7 @@
     .links-layer {
         pointer-events: none;
 
-        &.has-node-selection .desk-link-item:not(.is-path-highlighted):not(.is-selected) .desk-link-path {
+        &.has-node-selection .desk-link-item:not(.is-path-highlighted):not(.is-selected):not(.is-detach-preview) .desk-link-path {
             opacity: 0.35;
         }
     }
@@ -335,6 +335,10 @@
             opacity: 1;
             stroke: #ef4444;
             filter: drop-shadow(0 0 4px rgba(239, 68, 68, 0.6));
+        }
+
+        &.is-detach-preview .desk-link-path {
+            opacity: 0.85;
         }
     }
 

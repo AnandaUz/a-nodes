@@ -80,6 +80,16 @@ export class DndController {
     this.cancelDrag();
   };
 
+  private onAltKeyChange = (e: KeyboardEvent) => {
+    if (!this.isDragging || !this.isMoved || e.key !== "Alt") return;
+    this.updateLinkInsertCandidate(e.altKey);
+  };
+
+  private removeAltKeyListeners(): void {
+    window.removeEventListener("keydown", this.onAltKeyChange, true);
+    window.removeEventListener("keyup", this.onAltKeyChange, true);
+  }
+
   cancelDrag() {
     if (!this.isDragging) return;
     this.isDragging = false;
@@ -95,7 +105,7 @@ export class DndController {
     }
     this.lastPointerEvent = null;
     this.insertCandidate = null;
-    core.linksRenderer?.setInsertCandidate(null);
+    core.selectManager?.transformMove?.clearDragLinkPreview();
     core.mode.isShiftDrag = false;
     DropSlotService.getInstance().clear();
     if (!core.mode.selectMoving) {
@@ -104,6 +114,7 @@ export class DndController {
     this.vNode.body.classList.remove("is-dragging");
     window.removeEventListener("pointermove", this.onPointerMove);
     window.removeEventListener("pointerup", this.onPointerUp);
+    this.removeAltKeyListeners();
   }
 
   onPointerDown = (e: PointerEvent) => {
@@ -197,6 +208,8 @@ export class DndController {
     try {
       targetElement?.setPointerCapture(e.pointerId);
     } catch {}
+    window.addEventListener("keydown", this.onAltKeyChange, true);
+    window.addEventListener("keyup", this.onAltKeyChange, true);
   };
 
   flushDragMove() {
@@ -245,19 +258,20 @@ export class DndController {
     this.updateLinkInsertCandidate();
   }
 
-  private updateLinkInsertCandidate(): void {
+  private updateLinkInsertCandidate(altOverride?: boolean): void {
     if (!this.isMoved || core.mode.selectMoving) {
       this.insertCandidate = null;
-      core.linksRenderer?.setInsertCandidate(null);
+      core.selectManager?.transformMove?.clearDragLinkPreview();
       return;
     }
-    const isAlt = Boolean(
-      this.lastPointerEvent?.altKey || core.mode.mouseStatus.alt,
-    );
+    const isAlt =
+      altOverride ??
+      Boolean(this.lastPointerEvent?.altKey || core.mode.mouseStatus.alt);
     this.insertCandidate =
-      core.selectManager?.transformMove?.updateInsertCandidateForNode(
-        this.vNode.node,
+      core.selectManager?.transformMove?.updateDragLinkPreview(
+        [this.vNode.node],
         isAlt,
+        this.isMoved,
       ) ?? null;
   }
 
@@ -342,6 +356,7 @@ export class DndController {
     DndController.hideDropIndicator();
     this.vNode.body.classList.remove("is-dragging");
     this.isDragging = false;
+    this.removeAltKeyListeners();
     if (!this.isMoved && !core.mode.selectMoving) {
       this.vNode.planDragPos = null;
       cancelMoveHistoryTransaction();
@@ -352,7 +367,7 @@ export class DndController {
 
     const pendingInsert = this.insertCandidate;
     this.insertCandidate = null;
-    core.linksRenderer?.setInsertCandidate(null);
+    core.selectManager?.transformMove?.clearDragLinkPreview();
     const isAlt = Boolean(e.altKey || core.mode.mouseStatus.alt);
 
     let moveCmd = null;

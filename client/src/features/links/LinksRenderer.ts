@@ -13,6 +13,11 @@ import {
   type IBezierCurve,
   type IRect,
 } from "./linkGeometry";
+import {
+  computeDissolvePlan,
+  type IDissolveInputLink,
+  type IDissolveNewLink,
+} from "./linkDissolve";
 
 export const DEFAULT_LINK_COLOR = "#64748b";
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -96,6 +101,7 @@ interface IRenderedLinkItem {
   index: number;
   targetLID: number;
   curve: IBezierCurve;
+  isPreview?: boolean;
 }
 
 /**
@@ -113,6 +119,10 @@ export class LinksRenderer {
   private isDestroyed = false;
   private insertCandidateKey: string | null = null;
   private cutCandidateKeys = new Set<string>();
+  private detachPreviewLIDs = new Set<number>();
+  private detachHiddenKeys = new Set<string>();
+  private detachPreviewLinks: IDissolveNewLink[] = [];
+  private detachPreviewRenderedKeys = new Set<string>();
 
   init(): void {
     this.isDestroyed = false;
@@ -191,9 +201,16 @@ export class LinksRenderer {
 
     e.stopPropagation();
 
+    if (itemEl.classList.contains("is-detach-preview")) return;
+
     const sourceLID = Number(itemEl.dataset.sourceLid);
     const index = Number(itemEl.dataset.linkIndex);
-    if (!Number.isFinite(sourceLID) || !Number.isFinite(index) || !core.links) {
+    if (
+      !Number.isFinite(sourceLID) ||
+      !Number.isFinite(index) ||
+      index < 0 ||
+      !core.links
+    ) {
       return;
     }
 
@@ -219,6 +236,8 @@ export class LinksRenderer {
     ) as SVGGElement | null;
     if (!itemEl) return;
 
+    if (itemEl.classList.contains("is-detach-preview")) return;
+
     e.stopPropagation();
     e.preventDefault();
 
@@ -227,6 +246,7 @@ export class LinksRenderer {
     if (
       !Number.isFinite(sourceLID) ||
       !Number.isFinite(index) ||
+      index < 0 ||
       !core.desk?.viewport
     ) {
       return;
@@ -256,6 +276,10 @@ export class LinksRenderer {
     this.sourceKeys.clear();
     this.insertCandidateKey = null;
     this.cutCandidateKeys.clear();
+    this.detachPreviewLIDs.clear();
+    this.detachHiddenKeys.clear();
+    this.detachPreviewLinks = [];
+    this.detachPreviewRenderedKeys.clear();
     core.desk?.svgLayer?.linksLayer?.classList.remove("has-node-selection");
   }
 
@@ -272,6 +296,7 @@ export class LinksRenderer {
       curve: IBezierCurve;
     }> = [];
     for (const item of this.items.values()) {
+      if (item.isPreview) continue;
       result.push({
         sourceLID: item.sourceLID,
         index: item.index,
@@ -303,6 +328,102 @@ export class LinksRenderer {
         "is-cut-candidate",
         this.cutCandidateKeys.has(k),
       );
+    }
+  }
+
+  /**
+   * Включает или сбрасывает визуальное превью отрыва нод (Alt+drag):
+   * скрывает входящие/исходящие связи указанных нод и сразу рисует обходные связи A -> B.
+   */
+  setDetachPreviewNodes(nodes: Iterable<LNode> | null): void {
+    const nextLIDs = new Set<number>();
+    if (nodes) {
+      for (const node of nodes) {
+        if (node.lID) {
+          nextLIDs.add(node.lID);
+        }
+      }
+    }
+
+    if (
+      nextLIDs.size === this.detachPreviewLIDs.size &&
+      Array.from(nextLIDs).every((lid) => this.detachPreviewLIDs.has(lid))
+    ) {
+      return;
+    }
+
+    const affectedSourceLIDs = new Set<number>();
+    for (const lid of this.detachPreviewLIDs) {
+      affectedSourceLIDs.add(lid);
+    }
+    for (const key of this.detachHiddenKeys) {
+      const sep = key.indexOf(":");
+      if (sep > 0) {
+        affectedSourceLIDs.add(Number(key.slice(0, sep)));
+      }
+    }
+    for (const item of this.detachPreviewLinks) {
+      affectedSourceLIDs.add(item.sourceLID);
+    }
+
+    this.detachPreviewLIDs = nextLIDs;
+    this.detachHiddenKeys.clear();
+    this.detachPreviewLinks = [];
+
+    if (nextLIDs.size > 0 && core.nodeManager && core.links) {
+      const affectedLinks: IDissolveInputLink[] = [];
+      const seen = new Set<string>();
+
+      for (const lid of nextLIDs) {
+        affectedSourceLIDs.add(lid);
+        const node = core.nodeManager.getNodeByLID(lid);
+        if (node) {
+          const outgoing = node.links.items;
+          for (let i = 0; i < outgoing.length; i++) {
+            const k = linkKey(lid, i);
+            if (!seen.has(k)) {
+              seen.add(k);
+              affectedLinks.push({
+                sourceLID: lid,
+                index: i,
+                link: outgoing[i]!,
+              });
+            }
+          }
+        }
+
+        const incoming = core.links.getIncoming(lid);
+        for (const ref of incoming) {
+          const k = linkKey(ref.sourceLID, ref.index);
+          if (!seen.has(k)) {
+            seen.add(k);
+            affectedLinks.push({
+              sourceLID: ref.sourceLID,
+              index: ref.index,
+              link: ref.link,
+            });
+          }
+        }
+      }
+
+      const plan = computeDissolvePlan(nextLIDs, affectedLinks);
+      for (const item of plan.toRemove) {
+        this.detachHiddenKeys.add(linkKey(item.sourceLID, item.index));
+        affectedSourceLIDs.add(item.sourceLID);
+      }
+      this.detachPreviewLinks = plan.toAdd;
+      for (const item of plan.toAdd) {
+        affectedSourceLIDs.add(item.sourceLID);
+      }
+    }
+
+    if (affectedSourceLIDs.size > 0) {
+      for (const sourceLID of affectedSourceLIDs) {
+        this.pendingNodeLIDs.add(sourceLID);
+      }
+      this.scheduleFlush();
+    } else if (this.detachPreviewRenderedKeys.size > 0) {
+      this.scheduleFlush();
     }
   }
 
@@ -382,7 +503,15 @@ export class LinksRenderer {
       return;
     }
 
-    if (this.pendingNodeLIDs.size === 0) return;
+    if (this.pendingNodeLIDs.size === 0) {
+      if (
+        this.detachPreviewRenderedKeys.size > 0 ||
+        this.detachPreviewLinks.length > 0
+      ) {
+        this.renderDetachPreviewLinks(layer, visibleRect);
+      }
+      return;
+    }
 
     const affectedSources = new Set<number>();
     for (const lID of this.pendingNodeLIDs) {
@@ -399,6 +528,7 @@ export class LinksRenderer {
     for (const sourceLID of affectedSources) {
       this.renderSourceLinks(sourceLID, layer, visibleRect);
     }
+    this.renderDetachPreviewLinks(layer, visibleRect);
   }
 
   private renderAll(layer: SVGGElement, visibleRect: IRect | null): void {
@@ -450,6 +580,43 @@ export class LinksRenderer {
       }
       set.add(key);
     }
+
+    this.detachPreviewRenderedKeys.clear();
+    this.renderDetachPreviewLinks(layer, visibleRect);
+  }
+
+  private renderDetachPreviewLinks(
+    layer: SVGGElement,
+    visibleRect: IRect | null,
+  ): void {
+    const nextKeys = new Set<string>();
+    for (let i = 0; i < this.detachPreviewLinks.length; i++) {
+      const entry = this.detachPreviewLinks[i]!;
+      const sourceNode = core.nodeManager?.getNodeByLID(entry.sourceLID);
+      if (!sourceNode) continue;
+      const key = `detach-preview:${i}`;
+      if (
+        this.renderSingleLink(
+          key,
+          sourceNode,
+          entry.sourceLID,
+          -1 - i,
+          entry.link,
+          layer,
+          visibleRect,
+          true,
+        )
+      ) {
+        nextKeys.add(key);
+      }
+    }
+
+    for (const oldKey of this.detachPreviewRenderedKeys) {
+      if (!nextKeys.has(oldKey)) {
+        this.removePathByKey(oldKey);
+      }
+    }
+    this.detachPreviewRenderedKeys = nextKeys;
   }
 
   private renderSourceLinks(
@@ -542,7 +709,13 @@ export class LinksRenderer {
     link: ILinkDB,
     layer: SVGGElement,
     visibleRect: IRect | null,
+    isDetachPreview = false,
   ): boolean {
+    if (!isDetachPreview && this.detachHiddenKeys.has(key)) {
+      this.removePathByKey(key);
+      return false;
+    }
+
     const targetNode = core.nodeManager?.getNodeByLID(link.t);
     if (!targetNode) {
       this.removePathByKey(key);
@@ -627,6 +800,7 @@ export class LinksRenderer {
     item.index = index;
     item.targetLID = link.t;
     item.curve = curve;
+    item.isPreview = isDetachPreview;
 
     item.path.setAttribute("d", d);
     item.path.setAttribute("stroke", link.c || DEFAULT_LINK_COLOR);
@@ -638,19 +812,23 @@ export class LinksRenderer {
     item.group.dataset.sourceLid = String(sourceLID);
     item.group.dataset.linkIndex = String(index);
 
-    const isSelected = core.links?.isSelected(sourceLID, index) ?? false;
+    const isSelected = isDetachPreview
+      ? false
+      : (core.links?.isSelected(sourceLID, index) ?? false);
     const selectedNodeLIDs = this.getSelectedNodeLIDs();
-    const isPathHighlighted =
-      selectedNodeLIDs.has(sourceLID) || selectedNodeLIDs.has(link.t);
+    const isPathHighlighted = isDetachPreview
+      ? false
+      : selectedNodeLIDs.has(sourceLID) || selectedNodeLIDs.has(link.t);
     item.group.classList.toggle("is-selected", isSelected);
     item.group.classList.toggle("is-path-highlighted", isPathHighlighted);
+    item.group.classList.toggle("is-detach-preview", isDetachPreview);
     item.group.classList.toggle(
       "is-insert-candidate",
-      this.insertCandidateKey === key,
+      !isDetachPreview && this.insertCandidateKey === key,
     );
     item.group.classList.toggle(
       "is-cut-candidate",
-      this.cutCandidateKeys.has(key),
+      !isDetachPreview && this.cutCandidateKeys.has(key),
     );
     layer.classList.toggle("has-node-selection", selectedNodeLIDs.size > 0);
 

@@ -13,6 +13,8 @@ import type { Command } from "../interfaces";
 import type { ILinkKey } from "../LinksManager";
 import {
   applyDropLinkGesture,
+  clearDragLinkGesturePreview,
+  updateDragLinkGesturePreview,
   updateSingleNodeLinkInsertCandidate,
 } from "@/features/links/linkInsertGesture";
 import { NODE_TYPES } from "@/features/nodes/node-registry";
@@ -60,6 +62,7 @@ export class TransformMove {
     window.addEventListener("pointerup", this.onPointerUp);
     window.addEventListener("pointercancel", this.onPointerUp);
     window.addEventListener("keydown", this.onKeyDown, true);
+    window.addEventListener("keyup", this.onKeyUp, true);
     core.mode.selectMoving = true;
 
     if (e) {
@@ -69,10 +72,21 @@ export class TransformMove {
   }
 
   private onKeyDown = (e: KeyboardEvent) => {
-    if (!this.active || e.key !== "Escape") return;
-    e.preventDefault();
-    e.stopPropagation();
-    this.cancel();
+    if (!this.active) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      this.cancel();
+      return;
+    }
+    if (e.key === "Alt") {
+      this.updateLinkInsertCandidate(undefined, e.altKey);
+    }
+  };
+
+  private onKeyUp = (e: KeyboardEvent) => {
+    if (!this.active || e.key !== "Alt") return;
+    this.updateLinkInsertCandidate(undefined, e.altKey);
   };
 
   private onPointerMove = (e: PointerEvent) => {
@@ -161,6 +175,18 @@ export class TransformMove {
     return updateSingleNodeLinkInsertCandidate(node, isAlt);
   }
 
+  updateDragLinkPreview(
+    nodes: Iterable<LNode>,
+    isAlt: boolean,
+    wasMoving: boolean,
+  ): ILinkKey | null {
+    return updateDragLinkGesturePreview({ nodes, isAlt, wasMoving });
+  }
+
+  clearDragLinkPreview(): void {
+    clearDragLinkGesturePreview();
+  }
+
   applyDropLinkGesture(params: {
     movedNodes: LNode[];
     isAlt: boolean;
@@ -170,18 +196,17 @@ export class TransformMove {
     return applyDropLinkGesture(params);
   }
 
-  private updateLinkInsertCandidate(e: PointerEvent): void {
-    const isAlt = Boolean(e.altKey || core.mode.mouseStatus.alt);
-    if (this.selectManager.selectedNodes.size !== 1) {
-      this.insertCandidate = null;
-      core.linksRenderer?.setInsertCandidate(null);
-      return;
-    }
-
-    const node = this.selectManager.selectedNodes.values().next().value as
-      | LNode
-      | undefined;
-    this.insertCandidate = updateSingleNodeLinkInsertCandidate(node, isAlt);
+  private updateLinkInsertCandidate(
+    e?: PointerEvent,
+    altOverride?: boolean,
+  ): void {
+    const isAlt =
+      altOverride ?? Boolean(e?.altKey || core.mode.mouseStatus.alt);
+    this.insertCandidate = updateDragLinkGesturePreview({
+      nodes: this.selectManager.selectedNodes,
+      isAlt,
+      wasMoving: core.mode.wasMoving,
+    });
   }
 
   private renderMove = () => {
@@ -238,7 +263,7 @@ export class TransformMove {
     const isAlt = Boolean(e.altKey || core.mode.mouseStatus.alt);
     const pendingInsert = this.insertCandidate;
     this.insertCandidate = null;
-    core.linksRenderer?.setInsertCandidate(null);
+    clearDragLinkGesturePreview();
 
     this.active = false;
     core.mode.selectMoving = false;
@@ -248,6 +273,7 @@ export class TransformMove {
     window.removeEventListener("pointerup", this.onPointerUp);
     window.removeEventListener("pointercancel", this.onPointerUp);
     window.removeEventListener("keydown", this.onKeyDown, true);
+    window.removeEventListener("keyup", this.onKeyUp, true);
 
     if (movedList.length > 0) {
       core.store.emit(EVENTS.node.selectedMoved, movedList);
@@ -300,7 +326,7 @@ export class TransformMove {
     }
     this.lastPointerEvent = null;
     this.insertCandidate = null;
-    core.linksRenderer?.setInsertCandidate(null);
+    clearDragLinkGesturePreview();
     DropSlotService.getInstance().hideIndicator();
     const planMode = Boolean(core.mode?.planMode);
     const affectedParents = new Set<LNode>();
@@ -343,5 +369,6 @@ export class TransformMove {
     window.removeEventListener("pointerup", this.onPointerUp);
     window.removeEventListener("pointercancel", this.onPointerUp);
     window.removeEventListener("keydown", this.onKeyDown, true);
+    window.removeEventListener("keyup", this.onKeyUp, true);
   }
 }

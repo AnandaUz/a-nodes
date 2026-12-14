@@ -1,6 +1,6 @@
 import { core } from "@/features/core/core";
 import {
-  createDetachNodesLinksCommand,
+  createDissolveLinksCommand,
   createSplitLinkCommands,
 } from "@/features/core/commands/linkCommands";
 import type { Command } from "@/features/core/interfaces";
@@ -63,8 +63,45 @@ export function updateSingleNodeLinkInsertCandidate(
 }
 
 /**
+ * Обновляет визуальное превью жеста со связями во время перетаскивания:
+ * - при зажатом Alt и движении сразу скрывает связи перетаскиваемых нод и рисует обход A -> B;
+ * - без Alt подсвечивает кандидата вставки для одиночной ноды без связей.
+ */
+export function updateDragLinkGesturePreview(params: {
+  nodes: Iterable<LNode>;
+  isAlt: boolean;
+  wasMoving: boolean;
+}): ILinkKey | null {
+  const { nodes, isAlt, wasMoving } = params;
+  const renderer = core.linksRenderer;
+  if (!renderer) return null;
+
+  if (isAlt && wasMoving) {
+    renderer.setInsertCandidate(null);
+    renderer.setDetachPreviewNodes(nodes);
+    return null;
+  }
+
+  renderer.setDetachPreviewNodes(null);
+  const nodeList = Array.isArray(nodes) ? nodes : Array.from(nodes);
+  if (nodeList.length !== 1) {
+    renderer.setInsertCandidate(null);
+    return null;
+  }
+  return updateSingleNodeLinkInsertCandidate(nodeList[0], isAlt);
+}
+
+/**
+ * Сбрасывает все визуальные превью жестов со связями после завершения/отмены перетаскивания.
+ */
+export function clearDragLinkGesturePreview(): void {
+  core.linksRenderer?.setInsertCandidate(null);
+  core.linksRenderer?.setDetachPreviewNodes(null);
+}
+
+/**
  * Выполняет жест со связями при отпускании перетаскивания:
- * удаление связей при зажатом Alt или вставку одиночной ноды в связь.
+ * отрыв нод с замыканием обходом A -> B при зажатом Alt или вставку одиночной ноды в связь.
  */
 export function applyDropLinkGesture(params: {
   movedNodes: LNode[];
@@ -76,10 +113,10 @@ export function applyDropLinkGesture(params: {
   const extraCommands: Command[] = [];
 
   if (isAlt && wasMoving && movedNodes.length > 0) {
-    const detachCmd = createDetachNodesLinksCommand(movedNodes);
-    if (detachCmd) {
-      detachCmd.execute();
-      extraCommands.push(detachCmd);
+    const dissolveCmd = createDissolveLinksCommand(movedNodes);
+    if (dissolveCmd) {
+      dissolveCmd.execute();
+      extraCommands.push(dissolveCmd);
     }
   } else if (pendingInsert && movedNodes.length === 1) {
     const middleNode = movedNodes[0]!;
