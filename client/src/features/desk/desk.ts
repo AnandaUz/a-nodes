@@ -5,6 +5,7 @@ import "@components/c-nodes-menu/c-nodes-menu";
 import "@components/c-node-context-menu";
 import "@components/c-mobi-submenu/c-mobi-submenu";
 import "@components/c-breadcrumbs";
+import "@components/c-left-menu";
 
 import html from "./desk.html?raw";
 import { EVENTS } from "../core/store";
@@ -24,7 +25,6 @@ export class Desk {
 
   private sceneEl!: HTMLElement;
   private h1El!: HTMLHeadingElement;
-  private planModeBtnEl: HTMLButtonElement | null = null;
   viewport!: Viewport;
   svgLayer!: DeskSVG;
   planGrid: PlanGridLayer | null = null;
@@ -84,17 +84,6 @@ export class Desk {
     core.store.on(EVENTS.NodeManager.reInitAlnodes, () => {
       this.updateTitle();
     });
-    core.store.on(EVENTS.mode.changed, ({ key, value }) => {
-      if (key === "planMode") {
-        this.syncPlanModeButton(Boolean(value));
-      }
-    });
-  }
-
-  private syncPlanModeButton(isActive: boolean) {
-    if (!this.planModeBtnEl) return;
-    this.planModeBtnEl.classList.toggle("is-active", isActive);
-    this.planModeBtnEl.setAttribute("aria-pressed", String(isActive));
   }
   updateTitle() {
     const title = core.nodeManager.pageNode?.title || "a-nodes";
@@ -143,18 +132,6 @@ export class Desk {
   mount(container: HTMLElement) {
     container.innerHTML = html;
     this.h1El = container.querySelector("h1")!;
-    this.planModeBtnEl = container.querySelector<HTMLButtonElement>(".plan-mode-btn");
-    if (this.planModeBtnEl) {
-      this.syncPlanModeButton(core.mode.planMode);
-      this.planModeBtnEl.addEventListener(
-        "click",
-        (e) => {
-          e.stopPropagation();
-          core.togglePlanMode();
-        },
-        { signal: this.abortController.signal },
-      );
-    }
 
     const viewportEl = container.querySelector<HTMLElement>(".desk-viewport")!;
     // const svgLayerEl = container.querySelector<HTMLElement>('.desk-svg-layer')!;
@@ -169,7 +146,10 @@ export class Desk {
     this.planGrid?.update(this.viewport.state, core.mode.planMode);
 
     const svgLayerEl = container.querySelector<HTMLElement>(".desk-svg-layer")!;
-    this.svgLayer = new DeskSVG(svgLayerEl);
+    const linksLayerEl = container.querySelector<HTMLElement>(
+      ".desk-links-svg-layer",
+    );
+    this.svgLayer = new DeskSVG(svgLayerEl, linksLayerEl ?? undefined);
     this.initHint(container);
   }
 

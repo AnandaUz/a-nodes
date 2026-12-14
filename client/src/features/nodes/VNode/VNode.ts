@@ -9,6 +9,7 @@ import {
   getEffectiveNodeCoords,
   isNodeVisibleInMode,
 } from "../../desk/planVisibility";
+import { PLAN_DAY_WIDTH } from "../../desk/planScale";
 
 export { DndController } from "./DndController";
 export { ResizeController } from "./ResizeController";
@@ -150,8 +151,42 @@ export class VNode {
       badge.textContent = label;
     }
   }
+  refreshDayCount() {
+    const existing = this.body.querySelector(".day-count") as HTMLElement | null;
+    if (this.hidden || this.node.isOutGroupHeader) {
+      existing?.remove();
+      return;
+    }
+    const rawCount = this.node.dayCount;
+    const dayCount =
+      typeof rawCount === "number" && Number.isFinite(rawCount) && rawCount > 0
+        ? Math.floor(rawCount)
+        : 0;
+    if (dayCount <= 0) {
+      existing?.remove();
+      return;
+    }
+    let container = existing;
+    if (!container) {
+      container = document.createElement("div");
+      container.className = "day-count";
+      this.body.appendChild(container);
+    }
+    container.classList.toggle("is-plan-mode", Boolean(core.mode?.planMode));
+    container.style.setProperty("--plan-day-width", `${PLAN_DAY_WIDTH}px`);
+    if (container.childElementCount !== dayCount) {
+      const frag = document.createDocumentFragment();
+      for (let i = 0; i < dayCount; i++) {
+        const item = document.createElement("div");
+        item.className = "day-count-item";
+        frag.appendChild(item);
+      }
+      container.replaceChildren(frag);
+    }
+  }
   refreshIndicators() {
     this.refreshDeadlineBadge();
+    this.refreshDayCount();
     let elIndBlock = this.body.querySelector(".el-indicators") as HTMLElement;
     const needRepeat =
       (this.node.repeatMode.mode > 0 || !!this.node.repeatMode.date) &&

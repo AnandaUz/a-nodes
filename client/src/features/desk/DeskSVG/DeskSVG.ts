@@ -8,15 +8,21 @@ export class DeskSVG {
   private patterns = new WeakMap<SVGElement, SVGPatternElement>();
   private patternSeq = 0;
   svg: SVGElement;
+  linksSvg: SVGElement;
   private bgLayer: SVGGElement;
   arrowLayer: SVGGElement;
   linksLayer: SVGGElement;
 
-  constructor(container: HTMLElement) {
+  constructor(container: HTMLElement, linksContainer?: HTMLElement) {
     this.svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     this.svg.classList.add("desk-svg-layer");
     this.svg.style.cssText =
       "position:absolute;top:0;left:0;overflow:visible;pointer-events:none;";
+
+    this.linksSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    this.linksSvg.classList.add("desk-links-svg");
+    this.linksSvg.style.cssText =
+      "position:absolute;top:0;left:0;overflow:visible;pointer-events:none;z-index:9100;";
 
     this.bgLayer = this.createGroup("bg-layer");
     this.arrowLayer = this.createGroup("arrow-layer");
@@ -24,8 +30,10 @@ export class DeskSVG {
 
     this.defs = document.createElementNS("http://www.w3.org/2000/svg", "defs");
     this.initBaseFramePattern();
-    this.svg.append(this.defs, this.bgLayer, this.arrowLayer, this.linksLayer);
+    this.svg.append(this.defs, this.bgLayer, this.arrowLayer);
+    this.linksSvg.append(this.linksLayer);
     container.prepend(this.svg); // под нодами
+    (linksContainer ?? container).append(this.linksSvg); // над подложками фреймов
   }
 
   private createGroup(cls: string): SVGGElement {

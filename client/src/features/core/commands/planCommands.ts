@@ -12,6 +12,10 @@ function normalizePlanYValue(y: number): number {
   return Number.isFinite(y) ? Math.round(y) : 0;
 }
 
+function normalizeDayCountValue(dayCount: number): number {
+  return Number.isFinite(dayCount) && dayCount > 0 ? Math.floor(dayCount) : 0;
+}
+
 export class SetDeadlineCommand implements Command {
   private readonly node: LNode;
   private readonly prevDeadline: string | null;
@@ -124,6 +128,66 @@ export function createMovePlanCoordsCommand(
         prevPlanY,
       ),
     );
+  }
+  if (commands.length === 0) return null;
+  return commands.length === 1 ? commands[0]! : new BatchCommand(commands);
+}
+
+export class SetDayCountCommand implements Command {
+  private readonly node: LNode;
+  private readonly prevDayCount: number;
+  private readonly nextDayCount: number;
+
+  constructor(
+    node: LNode,
+    nextDayCount: number,
+    prevDayCount?: number,
+  ) {
+    this.node = node;
+    this.prevDayCount =
+      prevDayCount !== undefined
+        ? normalizeDayCountValue(prevDayCount)
+        : normalizeDayCountValue(node.dayCount);
+    this.nextDayCount = normalizeDayCountValue(nextDayCount);
+  }
+
+  execute(): void {
+    this.node.setDayCount(this.nextDayCount, true);
+  }
+
+  undo(): void {
+    this.node.setDayCount(this.prevDayCount, true);
+  }
+}
+
+export function createSetDayCountCommand(
+  nodes: readonly LNode[],
+  nextDayCount: number,
+): Command | null {
+  const normalizedNext = normalizeDayCountValue(nextDayCount);
+  const commands: Command[] = [];
+  for (const node of nodes) {
+    const current = normalizeDayCountValue(node.dayCount);
+    if (current === normalizedNext) continue;
+    commands.push(new SetDayCountCommand(node, normalizedNext, current));
+  }
+  if (commands.length === 0) return null;
+  return commands.length === 1 ? commands[0]! : new BatchCommand(commands);
+}
+
+export function createClearDeadlineCommand(
+  nodes: readonly LNode[],
+): Command | null {
+  const commands: Command[] = [];
+  for (const node of nodes) {
+    const currentDeadline = normalizeDeadlineValue(node.deadline);
+    if (currentDeadline !== null) {
+      commands.push(new SetDeadlineCommand(node, null, currentDeadline));
+    }
+    const currentDayCount = normalizeDayCountValue(node.dayCount);
+    if (currentDayCount !== 0) {
+      commands.push(new SetDayCountCommand(node, 0, currentDayCount));
+    }
   }
   if (commands.length === 0) return null;
   return commands.length === 1 ? commands[0]! : new BatchCommand(commands);

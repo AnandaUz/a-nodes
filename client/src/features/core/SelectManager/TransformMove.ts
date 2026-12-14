@@ -12,11 +12,9 @@ import { BatchCommand } from "../history";
 import type { Command } from "../interfaces";
 import type { ILinkKey } from "../LinksManager";
 import {
-  createDetachNodesLinksCommand,
-  createSplitLinkCommands,
-} from "../commands/linkCommands";
-import { hitTestRectToBezier } from "@/features/links/linkGeometry";
-import { getNodeBodyRect } from "@/features/links/LinksRenderer";
+  applyDropLinkGesture,
+  updateSingleNodeLinkInsertCandidate,
+} from "@/features/links/linkInsertGesture";
 import { NODE_TYPES } from "@/features/nodes/node-registry";
 import { getEffectiveNodeCoords } from "@/features/desk/planVisibility";
 import { snapPlanXToDate } from "@/features/desk/planScale";
@@ -156,62 +154,34 @@ export class TransformMove {
     this.updateLinkInsertCandidate(e);
   }
 
-  private updateLinkInsertCandidate(e: PointerEvent): void {
-    const renderer = core.linksRenderer;
-    const linksManager = core.links;
-    if (!renderer || !linksManager) {
-      this.insertCandidate = null;
-      return;
-    }
+  updateInsertCandidateForNode(
+    node: LNode | undefined,
+    isAlt: boolean,
+  ): ILinkKey | null {
+    return updateSingleNodeLinkInsertCandidate(node, isAlt);
+  }
 
+  applyDropLinkGesture(params: {
+    movedNodes: LNode[];
+    isAlt: boolean;
+    wasMoving: boolean;
+    pendingInsert: ILinkKey | null;
+  }): Command[] {
+    return applyDropLinkGesture(params);
+  }
+
+  private updateLinkInsertCandidate(e: PointerEvent): void {
     const isAlt = Boolean(e.altKey || core.mode.mouseStatus.alt);
-    if (isAlt || this.selectManager.selectedNodes.size !== 1) {
+    if (this.selectManager.selectedNodes.size !== 1) {
       this.insertCandidate = null;
-      renderer.setInsertCandidate(null);
+      core.linksRenderer?.setInsertCandidate(null);
       return;
     }
 
     const node = this.selectManager.selectedNodes.values().next().value as
       | LNode
       | undefined;
-    if (!node || node.links.items.length > 0) {
-      this.insertCandidate = null;
-      renderer.setInsertCandidate(null);
-      return;
-    }
-    if (node.lID && linksManager.getIncoming(node.lID).length > 0) {
-      this.insertCandidate = null;
-      renderer.setInsertCandidate(null);
-      return;
-    }
-
-    const rect = getNodeBodyRect(node);
-    let best: ILinkKey | null = null;
-    let bestRectDistSq = Infinity;
-    let bestCenterDistSq = Infinity;
-
-    for (const item of renderer.getRenderedLinks()) {
-      if (
-        node.lID &&
-        (item.sourceLID === node.lID || item.targetLID === node.lID)
-      ) {
-        continue;
-      }
-      const res = hitTestRectToBezier(rect, item.curve, 6);
-      if (!res.hit) continue;
-      if (
-        res.distSqToRect < bestRectDistSq ||
-        (res.distSqToRect === bestRectDistSq &&
-          res.distSqToCenter < bestCenterDistSq)
-      ) {
-        bestRectDistSq = res.distSqToRect;
-        bestCenterDistSq = res.distSqToCenter;
-        best = { sourceLID: item.sourceLID, index: item.index };
-      }
-    }
-
-    this.insertCandidate = best;
-    renderer.setInsertCandidate(best);
+    this.insertCandidate = updateSingleNodeLinkInsertCandidate(node, isAlt);
   }
 
   private renderMove = () => {
@@ -284,34 +254,12 @@ export class TransformMove {
     }
     const moveCmd = commitMoveHistoryTransaction(movedList, false);
 
-    const extraCommands: Command[] = [];
-    if (isAlt && wasMoving && movedList.length > 0) {
-      const detachCmd = createDetachNodesLinksCommand(movedList);
-      if (detachCmd) {
-        detachCmd.execute();
-        extraCommands.push(detachCmd);
-      }
-    } else if (pendingInsert && movedList.length === 1) {
-      const middleNode = movedList[0]!;
-      const sourceNode = core.nodeManager?.getNodeByLID(pendingInsert.sourceLID);
-      const targetLink = sourceNode?.links.items[pendingInsert.index];
-      if (targetLink) {
-        const splitCmds = createSplitLinkCommands(
-          {
-            sourceLID: pendingInsert.sourceLID,
-            index: pendingInsert.index,
-            link: targetLink,
-          },
-          middleNode,
-        );
-        if (splitCmds.length > 0) {
-          for (const cmd of splitCmds) {
-            cmd.execute();
-          }
-          extraCommands.push(...splitCmds);
-        }
-      }
-    }
+    const extraCommands = applyDropLinkGesture({
+      movedNodes: movedList,
+      isAlt,
+      wasMoving,
+      pendingInsert,
+    });
 
     const createdNodes = this.createdNodesForTransaction;
     this.createdNodesForTransaction = null;

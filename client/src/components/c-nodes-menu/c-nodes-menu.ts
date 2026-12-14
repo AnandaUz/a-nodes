@@ -3,7 +3,7 @@ import { DisposableComponent } from "@/components/base/DisposableComponent";
 import html from "./c-nodes-menu.html?raw";
 import "./c-nodes-menu.scss";
 import "@/components/c-tri-toggle";
-import "@/components/c-stepper";
+import "a-ui/c-stepper";
 import { StyleSection } from "./StyleSection";
 import { FrameIoSection } from "./FrameIoSection";
 import { PageOutSection } from "./PageOutSection";

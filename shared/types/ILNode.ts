@@ -54,6 +54,7 @@ export interface ILNode {
   repeatMode: IRepeatMode;
   links?: ILinks | undefined;
   deadline?: string | null | undefined;
+  dayCount?: number | undefined;
   planY?: number | undefined;
   planReroute?: boolean | undefined;
   pendingRestore?: boolean | undefined;

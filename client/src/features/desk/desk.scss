@@ -40,26 +40,6 @@
             white-space: nowrap;
         }
 
-        .plan-mode-btn {
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            width: 24px;
-            height: 24px;
-            padding: 0;
-            margin: 2px 0 0 0;
-            border: none;
-            background: transparent;
-            color: #a3938a;
-            cursor: pointer;
-            transition: color 0.15s ease;
-
-            &:hover,
-            &.is-active {
-                color: #ff8f20;
-            }
-        }
-
         a {
             background: url("@/assets/icon-a-nodes.svg") no-repeat center;
             background-size: contain;
@@ -296,7 +276,8 @@
     }
 }
 
-.desk-svg-layer {
+.desk-svg-layer,
+.desk-links-svg {
     pointer-events: none;
 
     .links-layer {
@@ -314,7 +295,7 @@
             fill: none;
             stroke-linecap: round;
             stroke-linejoin: round;
-            opacity: 0.8;
+            opacity: 0.6;
             pointer-events: none;
             transition: opacity 0.12s ease, stroke 0.12s ease;
         }

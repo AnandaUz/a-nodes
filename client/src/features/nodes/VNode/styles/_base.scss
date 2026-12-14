@@ -143,6 +143,37 @@
         }
     }
 
+    .day-count {
+        position: absolute;
+        right: calc(100% + 2px);
+        top: 10px;
+        height: 3px;
+        display: flex;
+        flex-direction: row-reverse;
+        align-items: center;
+        gap: 1px;
+        pointer-events: none;
+        z-index: 1;
+
+        .day-count-item {
+            width: 29px;
+            height: 3px;
+            border-radius: 15px;
+            background-color: rgba(5, 154, 202, 0.46);
+            flex-shrink: 0;
+            pointer-events: none;
+        }
+
+        &.is-plan-mode {
+            right: calc(100% + 1px);
+            gap: 2px;
+
+            .day-count-item {
+                width: calc(var(--plan-day-width, 50px) - 2px);
+            }
+        }
+    }
+
     &.is-editing {
         .desk-node__text {
             pointer-events: auto;

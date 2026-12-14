@@ -30,6 +30,7 @@ export class LNode implements ILNode {
   clones = new TClones(this);
   links = new TLinks(this);
   deadline: string | null = null;
+  dayCount: number = 0;
   planY: number = 0;
   planReroute: boolean = false;
   private _title: string | undefined;
@@ -103,10 +104,29 @@ export class LNode implements ILNode {
   }
 
   clearDeadline(save = true): void {
-    if (this.deadline === null) return;
+    if (this.deadline === null && this.dayCount === 0) return;
+    const deadlineChanged = this.deadline !== null;
+    const dayCountChanged = this.dayCount !== 0;
     this.deadline = null;
-    this.vNode?.refreshDeadlineBadge?.();
-    this.syncAfterPlanChange();
+    this.dayCount = 0;
+    if (deadlineChanged) {
+      this.vNode?.refreshDeadlineBadge?.();
+      this.syncAfterPlanChange();
+    }
+    if (dayCountChanged) {
+      this.vNode?.refreshDayCount?.();
+    }
+    if (save) this.save();
+  }
+
+  setDayCount(dayCount: number, save = true): void {
+    const next =
+      typeof dayCount === "number" && Number.isFinite(dayCount) && dayCount > 0
+        ? Math.floor(dayCount)
+        : 0;
+    if (this.dayCount === next) return;
+    this.dayCount = next;
+    this.vNode?.refreshDayCount?.();
     if (save) this.save();
   }
 

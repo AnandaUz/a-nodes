@@ -68,6 +68,7 @@ export const saveNodeItemSchema = z.object({
       z.null(),
     ])
     .optional(),
+  dayCount: z.number().int().min(0).nullable().optional(),
   planY: coordinateSchema.optional(),
   planReroute: z.boolean().nullable().optional(),
   c: z.union([objectIdSchema, z.literal(""), z.null()]).optional(),

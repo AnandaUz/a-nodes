@@ -1,0 +1,58 @@
+@use "@/styles/breakpoints";
+
+:host {
+  position: fixed;
+  top: 86px;
+  left: 10px;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 50px;
+  pointer-events: auto;
+  user-select: none;
+
+  @include breakpoints.tablet_max {
+    top: 52px;
+    left: 3px;
+    width: 40px;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+.left-menu {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.plan-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #a3938a;
+  cursor: pointer;
+  transition: color 0.15s ease, background-color 0.15s ease;
+
+  &:hover,
+  &.is-active {
+    color: #ff8f20;
+  }
+
+  &:hover {
+    background-color: rgba(255, 143, 32, 0.08);
+  }
+}

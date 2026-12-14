@@ -10,15 +10,7 @@ export interface IRect {
   height: number;
 }
 
-export type AnchorSide =
-  | "top"
-  | "right"
-  | "bottom"
-  | "left"
-  | "top-left"
-  | "top-right"
-  | "bottom-right"
-  | "bottom-left";
+export type AnchorSide = "top" | "right" | "bottom" | "left";
 
 export interface IAnchorPoint extends IPoint {
   side: AnchorSide;
@@ -45,13 +37,12 @@ export interface ILinkSvgPathOptions {
   dotRadius?: number;
 }
 
-const INV_SQRT2 = Math.SQRT1_2;
 const DEFAULT_ARROW_ANGLE = Math.PI / 6; // 30°
 const DEFAULT_DOT_RADIUS = 3.5;
 
 /**
- * Возвращает 8 точек привязки прямоугольника:
- * 4 середины граней и 4 угла, каждая с внешней нормалью.
+ * Возвращает 4 точки привязки прямоугольника:
+ * середины граней, каждая с внешней нормалью.
  */
 export function getRectAnchorPoints(rect: IRect): IAnchorPoint[] {
   const { x, y, width, height } = rect;
@@ -65,10 +56,6 @@ export function getRectAnchorPoints(rect: IRect): IAnchorPoint[] {
     { side: "right", x: right, y: cy, nx: 1, ny: 0 },
     { side: "bottom", x: cx, y: bottom, nx: 0, ny: 1 },
     { side: "left", x, y: cy, nx: -1, ny: 0 },
-    { side: "top-left", x, y, nx: -INV_SQRT2, ny: -INV_SQRT2 },
-    { side: "top-right", x: right, y, nx: INV_SQRT2, ny: -INV_SQRT2 },
-    { side: "bottom-right", x: right, y: bottom, nx: INV_SQRT2, ny: INV_SQRT2 },
-    { side: "bottom-left", x, y: bottom, nx: -INV_SQRT2, ny: INV_SQRT2 },
   ];
 }
 

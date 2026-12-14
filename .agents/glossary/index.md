@@ -17,6 +17,7 @@
 | `!строкаПредков`, `!lineOfParentsTitle` | [.agents/glossary/line-of-parents-title.md](file:///a:/a-node_2.0/.agents/glossary/line-of-parents-title.md) |
 | `!хлебныеКрошки`, `!breadcrumbs` | [.agents/glossary/breadcrumbs.md](file:///a:/a-node_2.0/.agents/glossary/breadcrumbs.md) |
 | `!главноеМеню`, `!mainMenu` | [.agents/glossary/main-menu.md](file:///a:/a-node_2.0/.agents/glossary/main-menu.md) |
+| `!левоеМеню`, `!leftMenu` | [.agents/glossary/left-menu.md](file:///a:/a-node_2.0/.agents/glossary/left-menu.md) |
 | `!ноды`, `!nodes`, `!nodeApi` | [.agents/glossary/nodes-api.md](file:///a:/a-node_2.0/.agents/glossary/nodes-api.md) |
 | `!шотКат`, `!горячаяКлавиша`, `!hotkey`, `!shortcut` | [.agents/glossary/shortcut.md](file:///a:/a-node_2.0/.agents/glossary/shortcut.md) |
 | `!история`, `!undoRedo` | [.agents/glossary/history.md](file:///a:/a-node_2.0/.agents/glossary/history.md) |
@@ -36,3 +37,4 @@
 | `!бот`, `!ТГБот`, `!bot`, `!tgBot` | [.agents/glossary/bot.md](file:///a:/a-node_2.0/.agents/glossary/bot.md) |
 | `!планёр`, `!планирование`, `!planPage` | [.agents/glossary/plan-page.md](file:///a:/a-node_2.0/.agents/glossary/plan-page.md) |
 | `!связи`, `!links` | [.agents/glossary/links.md](file:///a:/a-node_2.0/.agents/glossary/links.md) |
+| `!степер`, `!степпер`, `!stepper` | [.agents/glossary/stepper.md](file:///a:/a-node_2.0/.agents/glossary/stepper.md) |

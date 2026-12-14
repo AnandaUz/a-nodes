@@ -2,7 +2,7 @@ import { core } from "@/features/core/core";
 import { OptionsBlock } from "./MenuControls";
 import { NODE_TYPES } from "@/features/nodes/node-registry";
 import type { LNode_Page } from "@/features/nodes/LNode/LNode_Page";
-import type { CStepper } from "@/components/c-stepper";
+import type { CStepper } from "a-ui/c-stepper";
 
 export class PageOutSection {
   block: OptionsBlock;

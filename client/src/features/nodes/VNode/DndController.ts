@@ -10,6 +10,8 @@ import { DropSlotService } from "../DropSlotService";
 import { NODE_TYPES } from "../node-registry";
 import { getEffectiveNodeCoords } from "../../desk/planVisibility";
 import { snapPlanXToDate } from "../../desk/planScale";
+import { BatchCommand } from "../../core/history";
+import type { ILinkKey } from "../../core/LinksManager";
 
 interface Position {
   x: number;
@@ -39,6 +41,7 @@ export class DndController {
   private lastClickTime: number = 0;
   private lastClickPos: Position = { x: 0, y: 0 };
   private lastPointerEvent: PointerEvent | null = null;
+  private insertCandidate: ILinkKey | null = null;
 
   constructor(vNode: VNode) {
     this.vNode = vNode;
@@ -91,6 +94,8 @@ export class DndController {
       this.vNode.applyPosition();
     }
     this.lastPointerEvent = null;
+    this.insertCandidate = null;
+    core.linksRenderer?.setInsertCandidate(null);
     core.mode.isShiftDrag = false;
     DropSlotService.getInstance().clear();
     if (!core.mode.selectMoving) {
@@ -206,6 +211,7 @@ export class DndController {
       this.targetPos = null;
       this.vNode.applyPosition(true);
       core.store.emit(EVENTS.node.moving, this.vNode.node);
+      this.updateLinkInsertCandidate();
       return;
     }
 
@@ -236,6 +242,23 @@ export class DndController {
         : [this.vNode.node],
     );
     DropSlotService.getInstance().update(movedSet, isShift);
+    this.updateLinkInsertCandidate();
+  }
+
+  private updateLinkInsertCandidate(): void {
+    if (!this.isMoved || core.mode.selectMoving) {
+      this.insertCandidate = null;
+      core.linksRenderer?.setInsertCandidate(null);
+      return;
+    }
+    const isAlt = Boolean(
+      this.lastPointerEvent?.altKey || core.mode.mouseStatus.alt,
+    );
+    this.insertCandidate =
+      core.selectManager?.transformMove?.updateInsertCandidateForNode(
+        this.vNode.node,
+        isAlt,
+      ) ?? null;
   }
 
   private applyDragMove = () => {
@@ -327,6 +350,12 @@ export class DndController {
       return;
     }
 
+    const pendingInsert = this.insertCandidate;
+    this.insertCandidate = null;
+    core.linksRenderer?.setInsertCandidate(null);
+    const isAlt = Boolean(e.altKey || core.mode.mouseStatus.alt);
+
+    let moveCmd = null;
     if (core.mode?.planMode) {
       const finalPos = this.vNode.planDragPos ?? this.startPos;
       this.vNode.planDragPos = null;
@@ -347,14 +376,30 @@ export class DndController {
       }
       this.vNode.applyPosition();
       core.store.emit(EVENTS.node.moved, this.vNode.node);
-      commitMoveHistoryTransaction([this.vNode.node]);
+      moveCmd = commitMoveHistoryTransaction([this.vNode.node], false);
     } else {
       this.vNode.node.moveTo({ x: this.vNode.node.x, y: this.vNode.node.y });
 
       core.store.emit(EVENTS.node.moved, this.vNode.node);
 
       core.selectManager.onNodeMoveEnd(this.vNode);
-      commitMoveHistoryTransaction([this.vNode.node]);
+      moveCmd = commitMoveHistoryTransaction([this.vNode.node], false);
+    }
+
+    const extraCommands =
+      core.selectManager?.transformMove?.applyDropLinkGesture({
+        movedNodes: [this.vNode.node],
+        isAlt,
+        wasMoving: this.isMoved,
+        pendingInsert,
+      }) ?? [];
+    if (extraCommands.length > 0) {
+      const batch = moveCmd
+        ? new BatchCommand([moveCmd, ...extraCommands])
+        : new BatchCommand(extraCommands);
+      core.history.push(batch);
+    } else if (moveCmd) {
+      core.history.push(moveCmd);
     }
 
     if (core.selectManager.selectedNodes.size <= 1) {

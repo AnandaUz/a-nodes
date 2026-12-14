@@ -76,6 +76,7 @@ const ALLOWED_NODE_FIELDS = new Set([
   "D",
   "K",
   "deadline",
+  "dayCount",
   "planY",
   "planReroute",
   "i",
@@ -93,7 +94,7 @@ const DIRTY_GROUP_FIELDS: Record<string, readonly string[]> = {
   pageSettings: ["P"],
   io: ["i", "o"],
   links: ["K"],
-  deadline: ["deadline"],
+  deadline: ["deadline", "dayCount"],
   plan: ["planY", "planReroute"],
 };
 
@@ -115,6 +116,7 @@ interface LeanExistingNode {
   D?: number;
   K?: unknown;
   deadline?: string | null;
+  dayCount?: number | null;
   planY?: number | null;
   planReroute?: boolean | null;
   c?: mongoose.Types.ObjectId | null;

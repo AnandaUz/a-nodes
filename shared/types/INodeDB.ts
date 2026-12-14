@@ -310,6 +310,7 @@ export interface INodeDB {
   D?: number | null | undefined; //переменные для repeatMode и разных дат
   K?: ILinkDB[] | null | undefined; //исходящие связи ноды
   deadline?: string | null | undefined; //календарная дата дедлайна YYYY-MM-DD
+  dayCount?: number | null | undefined; //длительность задачи в днях (>= 0)
   planY?: number | null | undefined; //координата Y на !стрПлан
   planReroute?: boolean | null | undefined; //reroute-нода, созданная на !стрПлан
   i?: boolean | null | undefined;
@@ -659,6 +660,11 @@ export function toDB(node: ILNode): INodeSnapshot {
   res.K = serializedLinks && serializedLinks.length > 0 ? serializedLinks : null;
 
   res.deadline = node.deadline ?? null;
+  const normalizedDayCount =
+    typeof node.dayCount === "number" && Number.isFinite(node.dayCount) && node.dayCount > 0
+      ? Math.floor(node.dayCount)
+      : 0;
+  res.dayCount = normalizedDayCount > 0 ? normalizedDayCount : null;
   res.planY =
     typeof node.planY === "number" && Number.isFinite(node.planY) && node.planY !== 0
       ? Math.round(node.planY)
@@ -750,7 +756,10 @@ export function computeDirtyFieldGroups(
     dirty.push("links");
   }
 
-  if ((baseline.deadline ?? null) !== (current.deadline ?? null)) {
+  if (
+    (baseline.deadline ?? null) !== (current.deadline ?? null) ||
+    (baseline.dayCount ?? 0) !== (current.dayCount ?? 0)
+  ) {
     dirty.push("deadline");
   }
 
@@ -877,6 +886,10 @@ export function fromDB(db: INodeSnapshot | INodeDB, node: ILNode) {
     node.links.fromDB(db.K);
   }
   node.deadline = db.deadline ?? null;
+  node.dayCount =
+    typeof db.dayCount === "number" && Number.isFinite(db.dayCount) && db.dayCount > 0
+      ? Math.floor(db.dayCount)
+      : 0;
   node.planY =
     typeof db.planY === "number" && Number.isFinite(db.planY)
       ? Math.round(db.planY)

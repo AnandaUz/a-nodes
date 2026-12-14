@@ -286,6 +286,7 @@ export class Core {
           node.vNode.render();
         }
         node.vNode.refreshDeadlineBadge?.();
+        node.vNode.refreshDayCount?.();
       }
     });
     this.desk?.viewport?.onPlanModeChanged(enabled);

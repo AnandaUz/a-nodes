@@ -64,6 +64,7 @@ const nodeSchema = new mongoose.Schema<INodeDocument>({
   D: { type: Number }, //переменные для repeatMode и разных дат,
   K: { type: [linkSchema], default: undefined }, //исходящие связи ноды
   deadline: { type: String }, //календарная дата дедлайна YYYY-MM-DD
+  dayCount: { type: Number }, //длительность задачи в днях
   planY: { type: Number }, //координата Y на !стрПлан
   planReroute: { type: Boolean }, //reroute-нода, созданная на !стрПлан
   i: { type: Boolean },

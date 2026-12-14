@@ -13,20 +13,16 @@ import {
 } from "../linkGeometry";
 
 describe("геометрия связей (linkGeometry)", () => {
-  it("возвращает ровно 8 точек привязки прямоугольника (4 середины граней и 4 угла)", () => {
+  it("возвращает ровно 4 точки привязки прямоугольника (середины граней)", () => {
     const rect: IRect = { x: 100, y: 200, width: 80, height: 40 };
     const points = getRectAnchorPoints(rect);
 
-    expect(points).toHaveLength(8);
+    expect(points).toHaveLength(4);
     expect(points.map((p) => p.side)).toEqual([
       "top",
       "right",
       "bottom",
       "left",
-      "top-left",
-      "top-right",
-      "bottom-right",
-      "bottom-left",
     ]);
 
     const top = points.find((p) => p.side === "top")!;
@@ -35,9 +31,11 @@ describe("геометрия связей (linkGeometry)", () => {
     const right = points.find((p) => p.side === "right")!;
     expect(right).toMatchObject({ x: 180, y: 220, nx: 1, ny: 0 });
 
-    const bottomLeft = points.find((p) => p.side === "bottom-left")!;
-    expect(bottomLeft.x).toBe(100);
-    expect(bottomLeft.y).toBe(240);
+    const bottom = points.find((p) => p.side === "bottom")!;
+    expect(bottom).toMatchObject({ x: 140, y: 240, nx: 0, ny: 1 });
+
+    const left = points.find((p) => p.side === "left")!;
+    expect(left).toMatchObject({ x: 100, y: 220, nx: -1, ny: 0 });
   });
 
   it("выбирает пару точек выхода/входа по кратчайшему расстоянию (горизонталь, вертикаль, диагональ)", () => {
@@ -55,18 +53,18 @@ describe("геометрия связей (linkGeometry)", () => {
     expect(vert.from.side).toBe("bottom");
     expect(vert.to.side).toBe("top");
 
-    // По диагонали снизу-справа (углы ближе всего)
+    // По диагонали снизу-справа
     const diagB: IRect = { x: 200, y: 150, width: 100, height: 40 };
     const diag = findClosestAnchorPair(a, diagB);
-    expect(diag.from.side).toBe("bottom-right");
-    expect(diag.to.side).toBe("top-left");
+    expect(diag.from.side).toBe("right");
+    expect(diag.to.side).toBe("left");
   });
 
   it("выбирает ближайшую точку привязки от источника к курсору", () => {
     const src: IRect = { x: 100, y: 100, width: 100, height: 50 };
     expect(findClosestAnchorToPoint(src, { x: 150, y: 20 }).side).toBe("top");
     expect(findClosestAnchorToPoint(src, { x: 260, y: 125 }).side).toBe("right");
-    expect(findClosestAnchorToPoint(src, { x: 10, y: 10 }).side).toBe("top-left");
+    expect(findClosestAnchorToPoint(src, { x: 10, y: 10 }).side).toBe("left");
   });
 
   it("строит кубическую кривую Безье и шеврон-стрелки для a=0/1 и d=0/1/2", () => {
