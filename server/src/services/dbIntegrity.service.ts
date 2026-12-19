@@ -22,6 +22,7 @@ import {
   persistDeskMaxLID,
 } from "./nodeMutation.helper";
 import { promoteSurvivingClonesForPurgedOriginals } from "./cloneFamily.service";
+import { deleteNodeBodiesByNodeIds } from "./nodeBody.service";
 import {
   invalidatePageOutCache,
   touchPagesForOutDelta,
@@ -307,6 +308,7 @@ export async function purgeExpiredTrash(options?: {
   const promoteRes = await promoteClonesGroupedByUser(allPurgedDocs, now);
   const allPurgedObjIds = allPurgedDocs.map((d) => d._id);
   const deleteRes = await Node.deleteMany({ _id: { $in: allPurgedObjIds } });
+  await deleteNodeBodiesByNodeIds(allPurgedObjIds);
 
   await clearDeskDeleteChanges(allPurgedObjIds, Array.from(visitedPageIds));
 
@@ -394,6 +396,7 @@ async function repairOrphanedNodes(
     const promoteRes = await promoteClonesGroupedByUser(activeOrphans, now);
     const orphanObjIds = activeOrphans.map((o) => o._id);
     const delRes = await Node.deleteMany({ _id: { $in: orphanObjIds } });
+    await deleteNodeBodiesByNodeIds(orphanObjIds);
     orphanedNodesDeleted += delRes.deletedCount ?? orphanObjIds.length;
 
     const missingStrs = missingPIs.map((id) => String(id));

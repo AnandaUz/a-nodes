@@ -43,6 +43,12 @@ vi.mock("../../models/User", () => ({
   },
 }));
 
+vi.mock("../../models/NodeBody", () => ({
+  NodeBody: {
+    deleteMany: vi.fn().mockResolvedValue({ deletedCount: 0 }),
+  },
+}));
+
 vi.mock("../../models/DeskChange", () => ({
   DeskChange: {
     deleteMany: vi.fn().mockResolvedValue({ deletedCount: 0 }),

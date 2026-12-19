@@ -69,6 +69,8 @@ export interface ILNode {
   out?: IOutFrameData[] | null | undefined;
   v?: number | undefined;
   baseV?: number | undefined;
+  hasBody?: boolean | undefined;
+  isBodyLoaded?: boolean | undefined;
   pendingRemoteUpdate?: import("./INodeDB").INodeSnapshot | undefined;
   lastSyncedSnapshot?: import("./INodeDB").INodeSnapshot | undefined;
 }

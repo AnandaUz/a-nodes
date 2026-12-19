@@ -1,3 +1,5 @@
+import type { INodeAttachmentMeta } from "./IAttachment";
+
 export interface IExData {
   /** @deprecated Устаревшее поле привязки владельцев (заменено на LNode.list/frame) */
   ownerNodesIds?: string[] | undefined;
@@ -15,6 +17,10 @@ export interface IExData {
   h?: string | undefined;
   /** Дополнительная высота/параметр заголовка */
   hh?: number | undefined;
+  /** Идентификатор SVG-варианта для ноды-шэйпа */
+  shape?: string | undefined;
+  /** Метаданные бинарных вложений в объектном хранилище (без base64) */
+  attachments?: INodeAttachmentMeta[] | undefined;
 }
 
 /**
@@ -29,5 +35,9 @@ export function cloneExDataForCopy(exData?: IExData | null): IExData | undefined
   if (exData.url !== undefined) result.url = exData.url;
   if (exData.h !== undefined) result.h = exData.h;
   if (exData.hh !== undefined) result.hh = exData.hh;
+  if (exData.shape !== undefined) result.shape = exData.shape;
+  if (exData.attachments && exData.attachments.length > 0) {
+    result.attachments = exData.attachments.map((att) => ({ ...att }));
+  }
   return Object.keys(result).length > 0 ? result : undefined;
 }

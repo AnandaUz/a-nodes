@@ -41,6 +41,12 @@ vi.mock("../../models/DeskChange", () => ({
   },
 }));
 
+vi.mock("../../models/NodeBody", () => ({
+  NodeBody: {
+    deleteMany: vi.fn().mockResolvedValue({ deletedCount: 0 }),
+  },
+}));
+
 vi.mock("../nodeAccess.service", async (importOriginal) => {
   const actual: Record<string, unknown> = await importOriginal();
   return {

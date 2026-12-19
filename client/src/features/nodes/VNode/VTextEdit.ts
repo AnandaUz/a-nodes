@@ -12,6 +12,7 @@ import { NODE_TYPES } from "../node-registry";
 import { VNode } from "./VNode";
 import type { LNode } from "../LNode/LNode";
 import { setCaretFromPoint } from "./textEditSelection";
+import { ensureNodeBodyLoaded } from "../nodeBodyLoader";
 import {
   addFramePowerBtn,
   removeFramePowerBtn,
@@ -54,6 +55,16 @@ export default class VTextEdit extends VNode {
     });
     this.titleEl.addEventListener("input", () => {
       (this.node as LNode_TextEdit).onInput();
+    });
+
+    this.titleEl.addEventListener("focus", () => {
+      if (this.node.hasBody && !this.node.isBodyLoaded) {
+        void ensureNodeBodyLoaded(this.node).then(() => {
+          if (!(this.node as LNode_TextEdit).isEditMode) {
+            this.render(true);
+          }
+        });
+      }
     });
 
     this.titleEl.addEventListener("blur", () => {
@@ -216,7 +227,10 @@ export default class VTextEdit extends VNode {
       core.mode?.planMode &&
       this.node.type !== NODE_TYPES.TEXT_EDIT_CLONE.id
     ) {
-      const items = buildPlanListAncestorBreadcrumbs(this.node);
+      const items =
+        this.node.isPlanSubtreeNode && this.node.planSubtreeBreadcrumbs?.length
+          ? this.node.planSubtreeBreadcrumbs
+          : buildPlanListAncestorBreadcrumbs(this.node);
       if (items.length > 0) {
         let lineEl = existingLineEl;
         if (!lineEl) {
@@ -239,6 +253,13 @@ export default class VTextEdit extends VNode {
   }
 
   toggleListOpen() {
+    if (this.node.hasBody && !this.node.isBodyLoaded) {
+      void ensureNodeBodyLoaded(this.node).then(() => {
+        if (!(this.node as LNode_TextEdit).isEditMode) {
+          this.render(true);
+        }
+      });
+    }
     toggleListOpen(this);
   }
 

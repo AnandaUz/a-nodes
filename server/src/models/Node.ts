@@ -27,6 +27,25 @@ const exDataSchema = new mongoose.Schema(
     h: { type: String },
     hh: { type: Number },
     shape: { type: String },
+    attachments: {
+      type: [
+        new mongoose.Schema(
+          {
+            attachmentId: { type: String, required: true },
+            objectKey: { type: String, required: true },
+            fileName: { type: String, required: true },
+            mimeType: { type: String, required: true },
+            sizeBytes: { type: Number, required: true },
+            sha256: { type: String },
+            provider: { type: String },
+            bucket: { type: String },
+            createdAt: { type: String },
+          },
+          { _id: false },
+        ),
+      ],
+      default: undefined,
+    },
   },
   { _id: false },
 );
@@ -58,6 +77,7 @@ const nodeSchema = new mongoose.Schema<INodeDocument>({
   inTrash: { type: Boolean },
   lU: { type: Date },
   t: { type: String },
+  hasBody: { type: Boolean },
   L: { type: Number },
   exData: {
     type: exDataSchema,

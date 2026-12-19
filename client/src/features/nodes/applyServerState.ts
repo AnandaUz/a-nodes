@@ -53,10 +53,29 @@ export function applyServerState(
     );
 
   const oldLID = node.lID;
+  const hadBodyLoaded = Boolean(node.isBodyLoaded);
+  const prevVersion = node.baseV;
   const prev = { title: node.title, x: node.x, y: node.y };
   const wasListMember = Boolean(node.list?.parentNode || node.list?.parentLID);
 
   fromDB(data, node);
+
+  if (
+    data.hasBody &&
+    hadBodyLoaded &&
+    typeof data.v === "number" &&
+    typeof prevVersion === "number" &&
+    data.v === prevVersion
+  ) {
+    node.title = prev.title;
+    node.isBodyLoaded = true;
+    if (node.lastSyncedSnapshot) {
+      node.lastSyncedSnapshot = {
+        ...node.lastSyncedSnapshot,
+        t: prev.title,
+      };
+    }
+  }
 
   const keepLocal = rulesToKeepLocal({
     isEditing,

@@ -6,6 +6,7 @@ import {
   deleteNodesFamilyController,
   deskEventsController,
   getDeskManifestController,
+  getNodeBodyController,
   getNodesByParentNodeId,
   getNodeRevisionsController,
   getPlanSubtreeController,
@@ -64,6 +65,7 @@ router.get("/:nodeId/manifest", getDeskManifestController); // Манифест 
 router.get("/:nodeId/plan-subtree", getPlanSubtreeController); // Дедлайны дочерних страниц для планёра
 router.get("/:id/revisions", getNodeRevisionsController); // история текстовых ревизий ноды
 router.post("/:id/revisions/:revId/restore", restoreNodeRevisionController); // восстановить текстовую ревизию
+router.get("/:id/body", getNodeBodyController); // ленивая догрузка полного тела заметки
 router.get("/:nodeId", getNodesByParentNodeId); // вложенный desk
 router.put("/saveNodes", validateBody(saveNodesDtoSchema), saveNodesController); // сохранить
 router.put("/reorder-out", validateBody(reorderOutDtoSchema), reorderOutNodesController); // порядок OUT-нод

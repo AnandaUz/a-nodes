@@ -22,6 +22,7 @@ import {
 } from "./nodeMutation.helper";
 import { promoteSurvivingClonesForPurgedOriginals } from "./cloneFamily.service";
 import { invalidatePageOutCache } from "./nodeOutProjection.service";
+import { deleteNodeBodiesByNodeIds } from "./nodeBody.service";
 
 export interface TrashNodeItem {
   _id: string;
@@ -402,6 +403,7 @@ async function purgeCollectedTree(
   );
 
   const res = await Node.deleteMany({ _id: { $in: allPurgedObjIds } });
+  await deleteNodeBodiesByNodeIds(allPurgedObjIds);
 
   await clearDeskDeleteChanges(allPurgedObjIds, Array.from(visitedPageIds));
 

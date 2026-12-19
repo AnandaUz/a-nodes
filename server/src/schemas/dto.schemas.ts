@@ -1,4 +1,14 @@
 import { z } from "zod";
+import { containsInlineBase64DataUri } from "../../../shared/utils/nodeBody";
+
+const noInlineBase64Message =
+  "Inline base64 вложения запрещены в тексте и exData. Используйте загрузку вложений в объектное хранилище.";
+
+const noInlineBase64String = (maxLen: number) =>
+  z
+    .string()
+    .max(maxLen)
+    .refine((val) => !containsInlineBase64DataUri(val), noInlineBase64Message);
 
 export const objectIdSchema = z
   .string()
@@ -60,10 +70,27 @@ export const exDataDtoSchema = z.object({
       z.null(),
     ])
     .optional(),
-  url: z.string().max(4096).nullable().optional(),
+  url: noInlineBase64String(4096).nullable().optional(),
   h: z.string().max(64).nullable().optional(),
   hh: finiteNumberSchema.nullable().optional(),
   shape: z.string().max(64).nullable().optional(),
+  attachments: z
+    .array(
+      z.object({
+        attachmentId: objectIdSchema,
+        objectKey: z.string().min(1).max(512),
+        fileName: z.string().min(1).max(255),
+        mimeType: z.string().min(1).max(128),
+        sizeBytes: z.number().int().min(1),
+        sha256: z.string().max(128).optional(),
+        provider: z.enum(["gcs", "s3"]).optional(),
+        bucket: z.string().max(128).optional(),
+        createdAt: z.string().max(64).optional(),
+      }),
+    )
+    .max(32)
+    .nullable()
+    .optional(),
 });
 
 export const saveNodeItemSchema = z.object({
@@ -76,8 +103,9 @@ export const saveNodeItemSchema = z.object({
   type: z.number().int().min(0).max(20).nullable().optional(),
   x: coordinateSchema.optional(),
   y: coordinateSchema.optional(),
-  t: z.string().max(200000).nullable().optional(),
-  title: z.string().max(200000).nullable().optional(),
+  t: noInlineBase64String(200000).nullable().optional(),
+  title: noInlineBase64String(200000).nullable().optional(),
+  hasBody: z.boolean().nullable().optional(),
   L: uint32Schema.nullable().optional(),
   s: uint32Schema.nullable().optional(),
   A: uint32Schema.nullable().optional(),
@@ -104,7 +132,7 @@ export const saveNodeItemSchema = z.object({
   v: z.number().int().min(0).nullable().optional(),
   baseV: z.number().int().min(0).nullable().optional(),
   baseS: uint32Schema.nullable().optional(),
-  baseT: z.string().max(200000).nullable().optional(),
+  baseT: noInlineBase64String(200000).nullable().optional(),
   dirtyFields: z.array(dirtyFieldGroupSchema).max(12).nullable().optional(),
   restore: z.boolean().nullable().optional(),
   w: finiteNumberSchema.nullable().optional(),
@@ -207,4 +235,17 @@ export const repeatFamilyDtoSchema = z.object({
   date: z.string().nullable().optional(),
   hiddenBD: z.boolean().optional(),
   clear: z.boolean().optional(),
+});
+
+export const requestAttachmentUploadDtoSchema = z.object({
+  nodeId: objectIdSchema.optional(),
+  fileName: z.string().trim().min(1).max(255),
+  mimeType: z.string().trim().min(1).max(128),
+  sizeBytes: z.number().int().min(1),
+  sha256: z.string().trim().max(128).optional(),
+});
+
+export const confirmAttachmentUploadDtoSchema = z.object({
+  sizeBytes: z.number().int().min(1).optional(),
+  sha256: z.string().trim().max(128).optional(),
 });

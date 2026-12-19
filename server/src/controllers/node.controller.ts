@@ -35,6 +35,7 @@ import {
   getNodeRevisions,
   restoreNodeRevision,
 } from "../services/nodeRevision.service";
+import { getNodeBodyForUser } from "../services/nodeBody.service";
 
 export interface BroadcastAffectedDesksOptions {
   deskIds: Iterable<string>;
@@ -1191,5 +1192,21 @@ export const restoreNodeRevisionController = async (req: Request, res: Response)
     }
     console.error("[restoreNodeRevision Error]:", err);
     return res.status(500).json({ message: "Ошибка восстановления ревизии" });
+  }
+};
+
+export const getNodeBodyController = async (req: Request, res: Response) => {
+  try {
+    const userId = (req as AuthRequest).user?.id;
+    const id = String(req.params.id || "");
+    const body = await getNodeBodyForUser(id, userId);
+    return res.json(body);
+  } catch (err: unknown) {
+    const status = (err as { status?: number })?.status;
+    if (status) {
+      return res.status(status).json({ message: (err as Error).message });
+    }
+    console.error("[getNodeBody Error]:", err);
+    return res.status(500).json({ message: "Ошибка загрузки тела заметки" });
   }
 };

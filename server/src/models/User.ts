@@ -16,6 +16,8 @@ export interface IUserDocument extends IUser, Document {
   tokensRevokedBefore?: Date;
   maxLID?: number;
   deskSeq?: number;
+  storageUsedBytes?: number;
+  storageQuotaBytes?: number;
 }
 
 const userSchema = new Schema<IUserDocument>({
@@ -91,6 +93,13 @@ const userSchema = new Schema<IUserDocument>({
     type: Number,
   },
   deskSeq: {
+    type: Number,
+  },
+  storageUsedBytes: {
+    type: Number,
+    default: 0,
+  },
+  storageQuotaBytes: {
     type: Number,
   },
 });

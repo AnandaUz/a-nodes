@@ -31,6 +31,14 @@ export interface NodeRevisionItem {
   createdAt: string;
 }
 
+export interface NodeBodyResponse {
+  nodeId: string;
+  fullText: string;
+  hash: string;
+  byteLength: number;
+  updatedAt: string;
+}
+
 class API {
   private API_URL = import.meta.env.VITE_API_URL;
   readonly clientId: string =
@@ -462,6 +470,14 @@ class API {
       throw new Error(`Ошибка восстановления ревизии: HTTP ${res.status}`);
     }
     return (await res.json()) as { success: boolean; node: INodeDB; serverTime: string };
+  }
+
+  async getNodeBody(nodeId: string): Promise<NodeBodyResponse> {
+    const res = await this.fetchWithAuth(`/nodes/${encodeURIComponent(nodeId)}/body`);
+    if (!res.ok) {
+      throw new Error(`Ошибка загрузки тела заметки: HTTP ${res.status}`);
+    }
+    return (await res.json()) as NodeBodyResponse;
   }
 }
 

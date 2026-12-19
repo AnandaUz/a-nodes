@@ -20,6 +20,12 @@ Backend-слой на Express 5 + Mongoose: авторизация, многоп
   - [nodeRevision.service.ts](file:///a:/a-node_2.0/server/src/services/nodeRevision.service.ts) — Снимки истории текста `NodeRevision` (коалесценция 5 мин, крупное сокращение, откат).
   - [textMerge3Way.ts](file:///a:/a-node_2.0/server/src/services/textMerge3Way.ts) — Построчный 3-way merge текста `t` при конкурентных правках.
   - [NodeRevision.ts](file:///a:/a-node_2.0/server/src/models/NodeRevision.ts) — Mongoose-модель `NodeRevision` с TTL-индексом 60 дней.
+  - [NodeBody.ts](file:///a:/a-node_2.0/server/src/models/NodeBody.ts) — Mongoose-модель `NodeBodies` для вынесения текстов свыше 4 КБ (`nodeId`, `fullText`, `hash`, `byteLength`, `updatedAt`).
+  - [nodeBody.service.ts](file:///a:/a-node_2.0/server/src/services/nodeBody.service.ts) — Разделение текста на превью и `NodeBodies`, чтение `GET /nodes/:id/body` и каскадная очистка тел.
+  - [Attachment.ts](file:///a:/a-node_2.0/server/src/models/Attachment.ts) — Mongoose-модель `Attachments` для метаданных бинарных вложений в GCS/S3.
+  - [objectStorage.service.ts](file:///a:/a-node_2.0/server/src/services/objectStorage.service.ts) — Адаптеры объектного хранилища (`GcsObjectStorageAdapter`, `S3ObjectStorageAdapter`) для подписанных URL.
+  - [attachment.service.ts](file:///a:/a-node_2.0/server/src/services/attachment.service.ts) — Загрузка/скачивание/удаление вложений с контролем MIME/размера и квот пользователя (`storageUsedBytes`/`storageQuotaBytes`).
+  - [attachment.routes.ts](file:///a:/a-node_2.0/server/src/routes/attachment.routes.ts) — REST-роуты `/api/attachments/*` (квота, upload-url, confirm, download-url, delete).
   - [node.controller.ts](file:///a:/a-node_2.0/server/src/controllers/node.controller.ts) — REST-обработчики `/nodes/*` и идемпотентный кэш/in-flight дедупликация `X-Mutation-Id` с изоляцией по `userId`.
   - [dto.schemas.ts](file:///a:/a-node_2.0/server/src/schemas/dto.schemas.ts) — Строгие Zod-схемы входных DTO (`saveNodeItemSchema`, `exDataDtoSchema`, нормализация `f`).
   - [Node.ts](file:///a:/a-node_2.0/server/src/models/Node.ts) — Схема, `maxLID` и составные индексы MongoDB (`{ pI: 1, UI: 1, lU: 1 }`, `{ UI: 1, inTrash: 1, lU: -1 }`, `{ pI: 1, inTrash: 1, lU: -1 }`).

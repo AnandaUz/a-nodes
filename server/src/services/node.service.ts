@@ -46,6 +46,12 @@ import {
 } from "./nodeQuickAdd.service";
 import { mergeText3Way } from "./textMerge3Way";
 import { maybeSaveNodeRevision, type SaveRevisionInput } from "./nodeRevision.service";
+import {
+  splitNodeTextForStorage,
+  upsertNodeBody,
+  getNodeBodiesMap,
+  deleteNodeBodiesByNodeIds,
+} from "./nodeBody.service";
 
 export {
   syncPageOutSnapshot,
@@ -77,6 +83,7 @@ const ALLOWED_NODE_FIELDS = new Set([
   "x",
   "y",
   "t",
+  "hasBody",
   "L",
   "s",
   "A",
@@ -95,7 +102,7 @@ const ALLOWED_NODE_FIELDS = new Set([
 ]);
 
 const DIRTY_GROUP_FIELDS: Record<string, readonly string[]> = {
-  text: ["t"],
+  text: ["t", "hasBody"],
   pos: ["x", "y"],
   structure: ["L", "f", "A", "c", "pI", "T"],
   flags: ["s", "D", "P", "i", "o", "inTrash"],
@@ -110,7 +117,7 @@ const DIRTY_GROUP_FIELDS: Record<string, readonly string[]> = {
 };
 
 const EXISTING_NODE_SELECT =
-  "_id pI UI T inTrash v t x y L f s A P D K c i o exData deadline dayCount planY planReroute lU lastOpId";
+  "_id pI UI T inTrash v t hasBody x y L f s A P D K c i o exData deadline dayCount planY planReroute lU lastOpId";
 
 interface LeanExistingNode {
   _id: mongoose.Types.ObjectId;
@@ -120,6 +127,7 @@ interface LeanExistingNode {
   inTrash?: boolean;
   v?: number;
   t?: string;
+  hasBody?: boolean | null;
   x?: number;
   y?: number;
   L?: number;
@@ -306,6 +314,20 @@ export async function bulkSaveNodes(
   const mergedNodeIds = new Set<string>();
   const mergedDocsById = new Map<string, Record<string, any>>();
   const committedRevisions: SaveRevisionInput[] = [];
+  const committedBodyUpserts: Array<{
+    nodeId: string;
+    userId: string;
+    fullText: string;
+  }> = [];
+  const committedBodyDeletes: string[] = [];
+
+  const bodyNodeIdsToPreload = Array.from(existingMap.values())
+    .filter((doc) => Boolean(doc.hasBody))
+    .map((doc) => doc._id);
+  const existingBodyMap =
+    bodyNodeIdsToPreload.length > 0
+      ? await getNodeBodiesMap(bodyNodeIdsToPreload)
+      : new Map<string, string>();
 
   const lidAllocator = createDeskLIDAllocator(userId);
 
@@ -325,6 +347,11 @@ export async function bulkSaveNodes(
       opIdx: number;
     }> = [];
     const pendingRevisionByOrigIdx = new Map<number, SaveRevisionInput>();
+    const pendingBodyUpsertByOrigIdx = new Map<
+      number,
+      { userId: string; fullText: string }
+    >();
+    const pendingBodyDeleteByOrigIdx = new Set<number>();
     let existingOpsCount = 0;
 
     for (const index of targetIndexes) {
@@ -520,7 +547,9 @@ export async function bulkSaveNodes(
           }
           if (dirtyGroups.has("text") && node.baseT !== undefined) {
             const baseT = typeof node.baseT === "string" ? node.baseT : "";
-            const serverT = typeof existingDoc.t === "string" ? existingDoc.t : "";
+            const serverT =
+              (idStr && existingBodyMap.get(idStr)) ??
+              (typeof existingDoc.t === "string" ? existingDoc.t : "");
             const clientT = typeof setFields.t === "string" ? setFields.t : "";
             const { merged } = mergeText3Way(baseT, serverT, clientT);
             setFields.t = merged;
@@ -533,9 +562,14 @@ export async function bulkSaveNodes(
             existingDoc.t !== undefined
           ) {
             setFields.t = existingDoc.t;
+            if (existingDoc.hasBody) {
+              setFields.hasBody = true;
+            }
           } else if (node.baseT !== undefined) {
             const baseT = typeof node.baseT === "string" ? node.baseT : "";
-            const serverT = typeof existingDoc.t === "string" ? existingDoc.t : "";
+            const serverT =
+              (idStr && existingBodyMap.get(idStr)) ??
+              (typeof existingDoc.t === "string" ? existingDoc.t : "");
             const clientT = typeof setFields.t === "string" ? setFields.t : "";
             const { merged } = mergeText3Way(baseT, serverT, clientT);
             setFields.t = merged;
@@ -610,13 +644,55 @@ export async function bulkSaveNodes(
       delete unsetFields.baseT;
       delete unsetFields.restore;
 
+      let fullTextForRevision: string | undefined;
+      if (setFields.t !== undefined) {
+        const incomingText = String(setFields.t);
+        const isBlindPreviewResave =
+          Boolean(existingDoc?.hasBody) &&
+          Boolean(node.hasBody) &&
+          !dirtyGroups?.has("text") &&
+          incomingText === (existingDoc?.t ?? "");
+        if (isBlindPreviewResave) {
+          delete setFields.t;
+          delete unsetFields.t;
+          setFields.hasBody = true;
+        } else {
+          const split = splitNodeTextForStorage(incomingText);
+          fullTextForRevision = split.fullText;
+          if (split.shouldOffload) {
+            setFields.t = split.previewText;
+            setFields.hasBody = true;
+            delete unsetFields.hasBody;
+            pendingBodyUpsertByOrigIdx.set(index, {
+              userId: String(existingDoc?.UI || userId),
+              fullText: split.fullText,
+            });
+          } else {
+            unsetFields.hasBody = "";
+            delete setFields.hasBody;
+            if (existingDoc?.hasBody) {
+              pendingBodyDeleteByOrigIdx.add(index);
+            }
+          }
+        }
+      } else if (unsetFields.t !== undefined) {
+        unsetFields.hasBody = "";
+        delete setFields.hasBody;
+        if (existingDoc?.hasBody) {
+          pendingBodyDeleteByOrigIdx.add(index);
+        }
+      }
+
       if (existingDoc && idStr) {
         const hasTextUpdate =
           setFields.t !== undefined || unsetFields.t !== undefined;
         if (hasTextUpdate) {
           const prevText =
-            typeof existingDoc.t === "string" ? existingDoc.t : "";
-          const nextText = typeof setFields.t === "string" ? setFields.t : "";
+            existingBodyMap.get(idStr) ??
+            (typeof existingDoc.t === "string" ? existingDoc.t : "");
+          const nextText =
+            fullTextForRevision ??
+            (typeof setFields.t === "string" ? setFields.t : "");
           if (prevText !== nextText && prevText.trim().length > 0) {
             pendingRevisionByOrigIdx.set(index, {
               nodeId: idStr,
@@ -760,7 +836,14 @@ export async function bulkSaveNodes(
       mergedDocsById.set(meta.idStr, mergedDoc);
     }
 
-    return { ops, opOrigIndexes, existingOpsCount, pendingRevisionByOrigIdx };
+    return {
+      ops,
+      opOrigIndexes,
+      existingOpsCount,
+      pendingRevisionByOrigIdx,
+      pendingBodyUpsertByOrigIdx,
+      pendingBodyDeleteByOrigIdx,
+    };
   };
 
   const upsertedByOriginalIndex = new Map<number, string>();
@@ -771,8 +854,14 @@ export async function bulkSaveNodes(
 
   for (let attempt = 1; attempt <= 3; attempt++) {
     const attemptOpId = randomUUID();
-    const { ops, opOrigIndexes, existingOpsCount, pendingRevisionByOrigIdx } =
-      await buildOperationsForIndexes(currentTargetIndexes, attemptOpId);
+    const {
+      ops,
+      opOrigIndexes,
+      existingOpsCount,
+      pendingRevisionByOrigIdx,
+      pendingBodyUpsertByOrigIdx,
+      pendingBodyDeleteByOrigIdx,
+    } = await buildOperationsForIndexes(currentTargetIndexes, attemptOpId);
 
     if (ops.length === 0) {
       break;
@@ -818,6 +907,18 @@ export async function bulkSaveNodes(
         const revCandidate = pendingRevisionByOrigIdx.get(origIdx);
         if (revCandidate) {
           committedRevisions.push(revCandidate);
+        }
+        if (resolvedId) {
+          const bodyUpsert = pendingBodyUpsertByOrigIdx.get(origIdx);
+          if (bodyUpsert) {
+            committedBodyUpserts.push({
+              nodeId: String(resolvedId),
+              userId: bodyUpsert.userId,
+              fullText: bodyUpsert.fullText,
+            });
+          } else if (pendingBodyDeleteByOrigIdx.has(origIdx)) {
+            committedBodyDeletes.push(String(resolvedId));
+          }
         }
       });
       break;
@@ -888,6 +989,18 @@ export async function bulkSaveNodes(
         if (idStr && freshDoc) {
           existingMap.set(idStr, freshDoc);
         }
+        if (resolvedId) {
+          const bodyUpsert = pendingBodyUpsertByOrigIdx.get(origIdx);
+          if (bodyUpsert) {
+            committedBodyUpserts.push({
+              nodeId: String(resolvedId),
+              userId: bodyUpsert.userId,
+              fullText: bodyUpsert.fullText,
+            });
+          } else if (pendingBodyDeleteByOrigIdx.has(origIdx)) {
+            committedBodyDeletes.push(String(resolvedId));
+          }
+        }
       } else {
         if (idStr && freshDoc) {
           existingMap.set(idStr, freshDoc);
@@ -909,6 +1022,17 @@ export async function bulkSaveNodes(
   }
 
   await lidAllocator.flushMaxLIDs();
+
+  if (committedBodyUpserts.length > 0) {
+    await Promise.all(
+      committedBodyUpserts.map((entry) =>
+        upsertNodeBody(entry.nodeId, entry.userId, entry.fullText),
+      ),
+    );
+  }
+  if (committedBodyDeletes.length > 0) {
+    await deleteNodeBodiesByNodeIds(committedBodyDeletes);
+  }
 
   if (committedRevisions.length > 0) {
     await Promise.all(committedRevisions.map((rev) => maybeSaveNodeRevision(rev)));

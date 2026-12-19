@@ -3,6 +3,11 @@ import { core } from "@/features/core/core";
 import { createTitleHistoryCommand } from "@/features/core/commands/historyCommands";
 import VTextEdit from "../VNode/VTextEdit";
 import { TextEditStateMachine } from "../textEditState";
+import {
+  cacheNodeBodyIfLarge,
+  ensureNodeBodyLoaded,
+} from "../nodeBodyLoader";
+import { isNodeBodyOverThreshold } from "@shared/utils/nodeBody";
 
 
 import TFrame from "./TFrame";
@@ -82,6 +87,21 @@ export class LNode_TextEdit extends LNode {
       vNode.titleEl.focus();
       document.addEventListener("keydown", this.turnOf_edit_byEsc);
     }
+    if (this.hasBody && !this.isBodyLoaded) {
+      const initialTitleAtEditStart = this.startTitle;
+      void ensureNodeBodyLoaded(this).then((fullText) => {
+        if (
+          fullText !== undefined &&
+          this.isEditMode &&
+          this.title === initialTitleAtEditStart
+        ) {
+          this.startTitle = fullText;
+          if (this.vNode) {
+            (this.vNode as VTextEdit).titleEl.innerText = fullText;
+          }
+        }
+      });
+    }
   }
   turnOff_EditTitleMode() {
     if (!this.editState.transition("committing")) return;
@@ -137,6 +157,9 @@ export class LNode_TextEdit extends LNode {
         }
       }
     }
+    this.hasBody = isNodeBodyOverThreshold(this.title ?? "");
+    this.isBodyLoaded = true;
+    void cacheNodeBodyIfLarge(this._id, this.title, this.v);
     this.save();
 
     const oldTitle = this.startTitle;
@@ -209,7 +232,10 @@ export class LNode_TextEdit extends LNode {
     this.title = rawText.trim() === "" ? "" : rawText;
     this.setTitleText(this.title);
     if (this.title?.trim()) {
-      this.save();
+      this.hasBody = isNodeBodyOverThreshold(this.title ?? "");
+    this.isBodyLoaded = true;
+    void cacheNodeBodyIfLarge(this._id, this.title, this.v);
+    this.save();
     }
   }
   moveTo(

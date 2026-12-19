@@ -73,14 +73,25 @@ const DB_NAME = "anodes_storage";
 /**
  * Версии схемы:
  * 3 — два стора pending_mutations (legacy) и pending_mutations_v2;
- * 4 — единственный владелец pending_mutations_v2, legacy-стор мигрирован и удалён.
+ * 4 — единственный владелец pending_mutations_v2, legacy-стор мигрирован и удалён;
+ * 5 — добавлен отдельный store node_bodies для лениво догружаемых полных текстов нод.
  */
-const DB_VERSION = 4;
+const DB_VERSION = 5;
 const STORE_NAME = "desk_snapshots";
 const LEGACY_MUTATIONS_STORE_NAME = "pending_mutations";
 const MUTATIONS_STORE_NAME_V2 = "pending_mutations_v2";
+const NODE_BODIES_STORE_NAME = "node_bodies";
 const MAX_SNAPSHOTS = 50;
 const MAX_MEMORY_FALLBACK = 20;
+const MAX_NODE_BODY_MEMORY_FALLBACK = 100;
+
+export interface StoredNodeBodyRecord {
+  nodeId: string;
+  fullText: string;
+  hash: string;
+  v?: number | undefined;
+  updatedAt: number;
+}
 
 let tabAliveLockRelease: (() => void) | null = null;
 
@@ -150,6 +161,7 @@ class DeskSnapshotStore {
   private dbPromise: Promise<IDBDatabase | null> | null = null;
   private memoryFallback = new Map<string, DeskSnapshot>();
   private mutationsFallback = new Map<string, PendingMutations>();
+  private nodeBodyFallback = new Map<string, StoredNodeBodyRecord>();
   private writeQueues = new Map<string, Promise<void>>();
 
   private enqueueWrite<T>(deskId: string, task: () => Promise<T>): Promise<T> {
@@ -216,6 +228,13 @@ class DeskSnapshotStore {
             storeV2.createIndex("deskId", "deskId");
             storeV2.createIndex("userId", "userId");
             storeV2.createIndex("updatedAt", "updatedAt");
+          }
+          if (!db.objectStoreNames.contains(NODE_BODIES_STORE_NAME)) {
+            const bodyStore = db.createObjectStore(NODE_BODIES_STORE_NAME, {
+              keyPath: "nodeId",
+            });
+            bodyStore.createIndex("updatedAt", "updatedAt");
+            bodyStore.createIndex("hash", "hash");
           }
           // Миграция v3 → v4: переносим записи legacy-стора в v2 и удаляем его.
           if (db.objectStoreNames.contains(LEGACY_MUTATIONS_STORE_NAME)) {
@@ -416,6 +435,7 @@ class DeskSnapshotStore {
   async clearSnapshots(): Promise<void> {
     this.memoryFallback.clear();
     this.mutationsFallback.clear();
+    this.nodeBodyFallback.clear();
     const db = await this.getDB();
     if (!db) return;
 
@@ -425,6 +445,9 @@ class DeskSnapshotStore {
           STORE_NAME,
           ...(db.objectStoreNames.contains(MUTATIONS_STORE_NAME_V2)
             ? [MUTATIONS_STORE_NAME_V2]
+            : []),
+          ...(db.objectStoreNames.contains(NODE_BODIES_STORE_NAME)
+            ? [NODE_BODIES_STORE_NAME]
             : []),
         ];
         const tx = db.transaction(stores, "readwrite");
@@ -826,9 +849,106 @@ class DeskSnapshotStore {
       } catch {}
     }
   }
+
+  private setNodeBodyFallback(record: StoredNodeBodyRecord): void {
+    if (this.nodeBodyFallback.size >= MAX_NODE_BODY_MEMORY_FALLBACK) {
+      const oldestKey = this.nodeBodyFallback.keys().next().value;
+      if (oldestKey) this.nodeBodyFallback.delete(oldestKey);
+    }
+    this.nodeBodyFallback.set(record.nodeId, record);
+  }
+
+  async getNodeBody(nodeId: string): Promise<StoredNodeBodyRecord | null> {
+    if (!nodeId) return null;
+    const db = await this.getDB();
+    if (!db || !db.objectStoreNames.contains(NODE_BODIES_STORE_NAME)) {
+      return this.nodeBodyFallback.get(nodeId) ?? null;
+    }
+
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(NODE_BODIES_STORE_NAME, "readonly");
+        const store = tx.objectStore(NODE_BODIES_STORE_NAME);
+        const req = store.get(nodeId);
+        req.onsuccess = () => {
+          const res = req.result as StoredNodeBodyRecord | undefined;
+          if (res) {
+            this.setNodeBodyFallback(res);
+          }
+          resolve(res ?? null);
+        };
+        req.onerror = () => resolve(this.nodeBodyFallback.get(nodeId) ?? null);
+      } catch {
+        resolve(this.nodeBodyFallback.get(nodeId) ?? null);
+      }
+    });
+  }
+
+  async setNodeBody(record: StoredNodeBodyRecord): Promise<void> {
+    if (!record.nodeId) return;
+    this.setNodeBodyFallback(record);
+    const db = await this.getDB();
+    if (!db || !db.objectStoreNames.contains(NODE_BODIES_STORE_NAME)) return;
+
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(NODE_BODIES_STORE_NAME, "readwrite");
+        tx.objectStore(NODE_BODIES_STORE_NAME).put(record);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+        tx.onabort = () => resolve();
+      } catch {
+        resolve();
+      }
+    });
+  }
+
+  async deleteNodeBody(nodeId: string): Promise<void> {
+    if (!nodeId) return;
+    this.nodeBodyFallback.delete(nodeId);
+    const db = await this.getDB();
+    if (!db || !db.objectStoreNames.contains(NODE_BODIES_STORE_NAME)) return;
+
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(NODE_BODIES_STORE_NAME, "readwrite");
+        tx.objectStore(NODE_BODIES_STORE_NAME).delete(nodeId);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+        tx.onabort = () => resolve();
+      } catch {
+        resolve();
+      }
+    });
+  }
+
+  async clearNodeBodies(): Promise<void> {
+    this.nodeBodyFallback.clear();
+    const db = await this.getDB();
+    if (!db || !db.objectStoreNames.contains(NODE_BODIES_STORE_NAME)) return;
+
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(NODE_BODIES_STORE_NAME, "readwrite");
+        tx.objectStore(NODE_BODIES_STORE_NAME).clear();
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+        tx.onabort = () => resolve();
+      } catch {
+        resolve();
+      }
+    });
+  }
 }
 
 export const deskSnapshotStore = new DeskSnapshotStore();
+
+export const nodeBodyStore = {
+  get: (nodeId: string) => deskSnapshotStore.getNodeBody(nodeId),
+  set: (record: StoredNodeBodyRecord) => deskSnapshotStore.setNodeBody(record),
+  delete: (nodeId: string) => deskSnapshotStore.deleteNodeBody(nodeId),
+  clear: () => deskSnapshotStore.clearNodeBodies(),
+};
 
 export const listPendingMutationEntriesForUser = (userId: string) =>
   deskSnapshotStore.listPendingMutationEntriesForUser(userId);

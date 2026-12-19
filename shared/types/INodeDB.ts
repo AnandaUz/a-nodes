@@ -315,6 +315,7 @@ export interface INodeDB {
   x?: number | null | undefined;
   y?: number | null | undefined;
   t?: string | undefined;
+  hasBody?: boolean | undefined;
   L?: number | null | undefined; //list - разные переменные
   s?: number | null | undefined; //lID - разные переменные
   A?: number | null | undefined; //переменные для клонов LNode_TEClone,
@@ -623,6 +624,7 @@ export function toDB(node: ILNode): INodeSnapshot {
     lU: node.lastUpdate,
     T: node.type,
     t: node.title,
+    ...(node.hasBody ? { hasBody: true } : {}),
     v: node.v,
     baseV: node.baseV ?? node.v,
   };
@@ -700,6 +702,7 @@ export function toDB(node: ILNode): INodeSnapshot {
       h: node.exData.h ?? undefined,
       hh: node.exData.hh ?? undefined,
       shape: node.exData.shape ?? undefined,
+      attachments: node.exData.attachments ?? undefined,
     };
   }
   if (node.isLockedInOutFrame) {
@@ -933,6 +936,8 @@ export function fromDB(db: INodeSnapshot | INodeDB, node: ILNode) {
   node.x = db.x ?? 0;
   node.y = db.y ?? 0;
   node.title = db.t ?? legacy.title;
+  node.hasBody = Boolean(db.hasBody);
+  node.isBodyLoaded = !db.hasBody;
   node.lID = 0;
 
   // сброс полей перед распаковкой
@@ -971,6 +976,7 @@ export function fromDB(db: INodeSnapshot | INodeDB, node: ILNode) {
       h: db.exData.h,
       hh: db.exData.hh,
       shape: db.exData.shape,
+      attachments: db.exData.attachments,
     };
   } else {
     node.exData = undefined;

@@ -25,7 +25,8 @@
   - [PersistenceDeltaSync.ts](file:///a:/a-node_2.0/client/src/features/core/persistence/PersistenceDeltaSync.ts) — Точечная синхронизация дельт по курсору `lastDeskSeq` (fallback `since`) и слияние изменений.
   - [syncStatus.ts](file:///a:/a-node_2.0/client/src/features/core/syncStatus.ts) — Менеджер состояний синхронизации.
   - [tabSyncChannel.ts](file:///a:/a-node_2.0/client/src/services/storage/tabSyncChannel.ts) — Межвкладочный обмен событиями мутаций.
-  - [deskSnapshotStore.ts](file:///a:/a-node_2.0/client/src/services/storage/deskSnapshotStore.ts) — IndexedDB-снапшоты с `withStorageLock`.
+  - [deskSnapshotStore.ts](file:///a:/a-node_2.0/client/src/services/storage/deskSnapshotStore.ts) — IndexedDB-снапшоты (`desk_snapshots`, `pending_mutations_v2`) и отдельный store `node_bodies` (`nodeBodyStore`) с `withStorageLock`.
+  - [nodeBodyLoader.ts](file:///a:/a-node_2.0/client/src/features/nodes/nodeBodyLoader.ts) — Ленивая догрузка длинных текстов нод (`hasBody: true`) с кэшированием в `node_bodies` и дедупликацией запросов.
   - [nodeSnapshotDiff.ts](file:///a:/a-node_2.0/client/src/features/nodes/nodeSnapshotDiff.ts) — Точечный diff дельт, санитация связей и разрешение коллизий `lID`.
 - **Server**:
   - [node.service.ts](file:///a:/a-node_2.0/server/src/services/node.service.ts) — Полевой и текстовый 3-way merge (`baseT` + `mergeText3Way`) при конфликте версий `baseV < v`, защита от воскрешения `inTrash`.

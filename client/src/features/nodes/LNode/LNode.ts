@@ -33,6 +33,8 @@ export class LNode implements ILNode {
   dayCount: number = 0;
   planY: number = 0;
   planReroute: boolean = false;
+  isPlanSubtreeNode?: boolean | undefined;
+  planSubtreeBreadcrumbs?: import("../VNode/lineOfParentsTitle").BreadcrumbItem[] | undefined;
   private _title: string | undefined;
   get title(): string | undefined {
     return this._title;
@@ -51,6 +53,8 @@ export class LNode implements ILNode {
   pendingRestore?: boolean | undefined;
   pendingRemoteUpdate?: import("@shared/types/INodeDB").INodeSnapshot | undefined;
   lastSyncedSnapshot?: import("@shared/types/INodeDB").INodeSnapshot | undefined;
+  hasBody?: boolean | undefined;
+  isBodyLoaded?: boolean | undefined;
 
   private _x: number = 0;
   private _y: number = 0;
