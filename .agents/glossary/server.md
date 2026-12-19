@@ -12,13 +12,15 @@ Backend-слой на Express 5 + Mongoose: авторизация, многоп
 
 - **Server**:
   - [node.service.ts](file:///a:/a-node_2.0/server/src/services/node.service.ts) — Фасад и запись (`bulkSaveNodes` с частичными патчами `dirtyFields`, удаление, миграция `UI`) + реэкспорт подсервисов.
+  - [nodeMutation.helper.ts](file:///a:/a-node_2.0/server/src/services/nodeMutation.helper.ts) — Единое ядро мутаций: ленивая аллокация `lID` с метаданными `maxLID`, ремаппинг ссылок (`L`, `f`, `A`, `K`, `P`), инкремент `v`/`lU`, пакетная запись/очистка `DeskChange` и каскадная инвалидация `out`-кэша.
   - [nodeAccess.service.ts](file:///a:/a-node_2.0/server/src/services/nodeAccess.service.ts) — Проверка прав и владения страницами (`canUserAccessPage`, `getUserPageIds`).
   - [nodeRead.service.ts](file:///a:/a-node_2.0/server/src/services/nodeRead.service.ts) — Загрузка доски, дельта-синхронизация, кросс-досковые клоны и хлебные крошки.
   - [nodeOutProjection.service.ts](file:///a:/a-node_2.0/server/src/services/nodeOutProjection.service.ts) — Динамическая проекция OUT-фреймов (`buildPagesOutProjections`, `invalidatePageOutCache`, `touchPagesForOutDelta`).
   - [nodeQuickAdd.service.ts](file:///a:/a-node_2.0/server/src/services/nodeQuickAdd.service.ts) — Быстрое добавление заметок (`findQuickTargets`, `createQuickNode`).
   - [node.controller.ts](file:///a:/a-node_2.0/server/src/controllers/node.controller.ts) — REST-обработчики `/nodes/*` и идемпотентный кэш/in-flight дедупликация `X-Mutation-Id` с изоляцией по `userId`.
   - [dto.schemas.ts](file:///a:/a-node_2.0/server/src/schemas/dto.schemas.ts) — Строгие Zod-схемы входных DTO (`saveNodeItemSchema`, `exDataDtoSchema`, нормализация `f`).
-  - [Node.ts](file:///a:/a-node_2.0/server/src/models/Node.ts) — Схема и индексы MongoDB.
+  - [Node.ts](file:///a:/a-node_2.0/server/src/models/Node.ts) — Схема, `maxLID` и составные индексы MongoDB (`{ pI: 1, UI: 1, lU: 1 }`, `{ UI: 1, inTrash: 1, lU: -1 }`, `{ pI: 1, inTrash: 1, lU: -1 }`).
+  - [syncNodeIndexes.ts](file:///a:/a-node_2.0/server/src/scripts/syncNodeIndexes.ts) — Идемпотентный скрипт синхронизации индексов `Node.syncIndexes()`.
   - [sse.service.ts](file:///a:/a-node_2.0/server/src/services/sse.service.ts) — Realtime-уведомления.
 
 ### Lifecycle

@@ -2,7 +2,6 @@ import mongoose from "mongoose";
 import { Node } from "../models/Node";
 import { User } from "../models/User";
 import {
-  S_BITMASKS,
   extractLIDFromS,
   patchLIDInS,
   packL,
@@ -13,7 +12,14 @@ import {
   getUserOwnedPageIds,
   canUserAccessPage,
 } from "./nodeAccess.service";
-import { touchPagesForOutDelta } from "./nodeOutProjection.service";
+import {
+  allocateDeskFreeLID,
+  allocateNextFreeLID,
+  buildDeskActiveFilter,
+  buildVersionedUpdate,
+  persistDeskMaxLID,
+  cascadeTouchAffectedPages,
+} from "./nodeMutation.helper";
 
 export interface QuickAddNodeInput {
   rawText: string;
@@ -174,48 +180,12 @@ export async function createQuickNode(input: QuickAddNodeInput) {
       targetPageId = parentNode.pI ? parentNode.pI.toString() : "root";
       let pLID = extractLIDFromS(parentNode.s);
       if (!pLID) {
-        const parentLIDFilter: Record<string, unknown> = {
-          pI: parentNode.pI ?? null,
-          inTrash: { $ne: true },
-        };
-        if (
-          !parentNode.pI &&
-          resolvedUserId &&
-          isValidObjectId(resolvedUserId)
-        ) {
-          parentLIDFilter.UI = new mongoose.Types.ObjectId(resolvedUserId);
-        }
-        const pageNodesForLID = await Node.find(parentLIDFilter)
-          .select("s")
-          .lean();
-        const usedParentLIDs = new Set<number>();
-        let maxLID = 0;
-        for (const n of pageNodesForLID) {
-          const curLID = extractLIDFromS(n.s);
-          if (curLID > 0) {
-            usedParentLIDs.add(curLID);
-            if (curLID > maxLID) maxLID = curLID;
-          }
-        }
-        let nextLID = Math.max(1, maxLID + 1);
-        while (nextLID <= S_BITMASKS.LID_MASK && usedParentLIDs.has(nextLID)) {
-          nextLID++;
-        }
-        if (nextLID > S_BITMASKS.LID_MASK) {
-          nextLID = 1;
-          while (
-            nextLID <= S_BITMASKS.LID_MASK &&
-            usedParentLIDs.has(nextLID)
-          ) {
-            nextLID++;
-          }
-        }
-        pLID = Math.min(S_BITMASKS.LID_MASK, nextLID);
+        pLID = await allocateDeskFreeLID(targetPageId, resolvedUserId);
         const nowParent = new Date();
         const updatedParentS = patchLIDInS(parentNode.s, pLID);
         await Node.updateOne(
           { _id: parentNode._id },
-          { $set: { s: updatedParentS, lU: nowParent }, $inc: { v: 1 } },
+          buildVersionedUpdate({ s: updatedParentS }, {}, nowParent),
         );
       }
       targetParentLID = pLID;
@@ -228,13 +198,10 @@ export async function createQuickNode(input: QuickAddNodeInput) {
   const targetUserId: string | undefined = isRoot ? resolvedUserId : undefined;
 
   // Загружаем ноды целевой доски для вычисления index, свободного lID и стартовых координат
-  const pageNodesFilter: Record<string, unknown> = {
-    pI: pageFilter,
-    inTrash: { $ne: true },
-  };
-  if (isRoot && resolvedUserId && isValidObjectId(resolvedUserId)) {
-    pageNodesFilter.UI = new mongoose.Types.ObjectId(resolvedUserId);
-  }
+  const pageNodesFilter = buildDeskActiveFilter(
+    isRoot ? "root" : targetPageId,
+    resolvedUserId,
+  );
   const pageNodes = await Node.find(pageNodesFilter)
     .select("s L x y")
     .lean();
@@ -275,18 +242,15 @@ export async function createQuickNode(input: QuickAddNodeInput) {
     }
   }
 
+  let nextMaxBoardLID = maxBoardLID;
   const allocateBoardLID = (): number => {
-    let candidate = Math.max(1, maxBoardLID + 1);
-    while (candidate <= S_BITMASKS.LID_MASK && usedLIDs.has(candidate)) {
-      candidate++;
+    const allocated = allocateNextFreeLID(usedLIDs, nextMaxBoardLID);
+    if (allocated.lid > 0) {
+      usedLIDs.add(allocated.lid);
+      nextMaxBoardLID = allocated.maxLID;
+      return allocated.lid;
     }
-    if (candidate > S_BITMASKS.LID_MASK) {
-      candidate = 1;
-      while (candidate <= S_BITMASKS.LID_MASK && usedLIDs.has(candidate)) {
-        candidate++;
-      }
-    }
-    return candidate <= S_BITMASKS.LID_MASK ? candidate : 1;
+    return 1;
   };
 
   let finalS: number;
@@ -296,6 +260,9 @@ export async function createQuickNode(input: QuickAddNodeInput) {
       requestedLID > 0 && !usedLIDs.has(requestedLID)
         ? requestedLID
         : allocateBoardLID();
+    if (chosenLID > nextMaxBoardLID) {
+      nextMaxBoardLID = chosenLID;
+    }
     finalS = patchLIDInS(customS, chosenLID);
   } else {
     finalS = patchLIDInS(undefined, allocateBoardLID());
@@ -309,6 +276,7 @@ export async function createQuickNode(input: QuickAddNodeInput) {
         : 0;
 
   const newL = packL(targetTab, finalIndex, targetParentLID);
+  const now = new Date();
 
   const nodeData: Record<string, unknown> = {
     t: cleanText,
@@ -317,7 +285,7 @@ export async function createQuickNode(input: QuickAddNodeInput) {
     L: newL,
     s: finalS,
     v: 1,
-    lU: new Date(),
+    lU: now,
   };
 
   if (targetParentLID === undefined) {
@@ -332,8 +300,14 @@ export async function createQuickNode(input: QuickAddNodeInput) {
   const newNode = new Node(nodeData);
   await newNode.save();
 
+  await persistDeskMaxLID(
+    isRoot ? "root" : targetPageId,
+    resolvedUserId,
+    nextMaxBoardLID,
+  );
+
   if (!isRoot && isValidObjectId(targetPageId)) {
-    await touchPagesForOutDelta([targetPageId]);
+    await cascadeTouchAffectedPages([targetPageId], [newNode._id], now);
   }
 
   return {

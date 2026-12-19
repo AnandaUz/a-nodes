@@ -29,6 +29,7 @@
   - [nodeSnapshotDiff.ts](file:///a:/a-node_2.0/client/src/features/nodes/nodeSnapshotDiff.ts) — Точечный diff дельт, санитация связей и разрешение коллизий `lID`.
 - **Server**:
   - [node.service.ts](file:///a:/a-node_2.0/server/src/services/node.service.ts) — Полевой merge при конфликте версий `baseV < v`, защита от воскрешения `inTrash`.
+  - [nodeMutation.helper.ts](file:///a:/a-node_2.0/server/src/services/nodeMutation.helper.ts) — Атомарное выделение `lID` через `maxLID` (страница/пользователь) без полного скана доски, `DeskChange` и `cascadeTouchAffectedPages`.
   - [nodeRead.service.ts](file:///a:/a-node_2.0/server/src/services/nodeRead.service.ts) — Окно перекрытия дельты `since - 1000ms`.
   - [sse.service.ts](file:///a:/a-node_2.0/server/src/services/sse.service.ts) — Шина `RealtimeBus` и stateless HMAC-тикеты.
 

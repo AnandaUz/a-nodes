@@ -14,6 +14,7 @@ export interface IUserDocument extends IUser, Document {
   refreshTokenHashes?: string[];
   refreshSessions?: IRefreshSession[];
   tokensRevokedBefore?: Date;
+  maxLID?: number;
 }
 
 const userSchema = new Schema<IUserDocument>({
@@ -84,6 +85,9 @@ const userSchema = new Schema<IUserDocument>({
     homeId: {
       type: String,
     },
+  },
+  maxLID: {
+    type: Number,
   },
 });
 

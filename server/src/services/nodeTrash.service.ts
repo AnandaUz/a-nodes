@@ -1,10 +1,7 @@
 import mongoose from "mongoose";
 import { Node } from "../models/Node";
-import { DeskChange } from "../models/DeskChange";
 import {
-  S_BITMASKS,
   extractLIDFromS,
-  packL,
   patchLIDInS,
   unpackL,
 } from "../../../shared/types/INodeDB";
@@ -14,6 +11,14 @@ import {
   isValidObjectId,
 } from "./nodeAccess.service";
 import { cascadeTouchAffectedPages } from "./node.service";
+import {
+  loadDeskUsedLIDs,
+  allocateNextFreeLID,
+  persistDeskMaxLID,
+  remapNodeReferencesInFields,
+  buildVersionedUpdate,
+  clearDeskDeleteChanges,
+} from "./nodeMutation.helper";
 import { promoteSurvivingClonesForPurgedOriginals } from "./cloneFamily.service";
 import { invalidatePageOutCache } from "./nodeOutProjection.service";
 
@@ -247,46 +252,18 @@ export async function restoreTrashNode(id: string, userId: string) {
     }
   }
 
+  const deskId =
+    target.pI && isValidObjectId(String(target.pI))
+      ? String(target.pI)
+      : "root";
+
   // Загружаем занятые lID активных нод на целевой доске
-  const activeFilter: Record<string, unknown> = {
-    pI: target.pI ?? null,
-    inTrash: { $ne: true },
-  };
-  if (!target.pI) {
-    activeFilter.UI = new mongoose.Types.ObjectId(userId);
-  }
-  const activeNodes = (await Node.find(activeFilter)
-    .select("s")
-    .lean()) as Array<{ s?: number | null }>;
-
-  const usedLIDs = new Set<number>();
-  let maxLID = 0;
-  for (const n of activeNodes) {
-    const lid = typeof n.s === "number" ? extractLIDFromS(n.s) : 0;
-    if (lid > 0) {
-      usedLIDs.add(lid);
-      if (lid > maxLID) maxLID = lid;
-    }
-  }
-
-  const allocateFreeLID = (): number => {
-    let candidate = Math.max(1, maxLID + 1);
-    while (candidate <= S_BITMASKS.LID_MASK && usedLIDs.has(candidate)) {
-      candidate++;
-    }
-    if (candidate > S_BITMASKS.LID_MASK) {
-      candidate = 1;
-      while (candidate <= S_BITMASKS.LID_MASK && usedLIDs.has(candidate)) {
-        candidate++;
-      }
-    }
-    if (candidate <= S_BITMASKS.LID_MASK && !usedLIDs.has(candidate)) {
-      usedLIDs.add(candidate);
-      if (candidate > maxLID) maxLID = candidate;
-      return candidate;
-    }
-    return 0;
-  };
+  const { usedMap, maxLID: initialMaxLID } = await loadDeskUsedLIDs(
+    deskId,
+    userId,
+  );
+  const usedLIDs = new Set<number>(usedMap.keys());
+  let maxLID = initialMaxLID;
 
   const remapLIDs = new Map<number, number>();
   const patchedSByDocId = new Map<string, number>();
@@ -296,12 +273,17 @@ export async function restoreTrashNode(id: string, userId: string) {
     if (oldLID <= 0) continue;
 
     if (usedLIDs.has(oldLID)) {
-      const newLID = allocateFreeLID();
-      if (newLID > 0) {
+      const allocated = allocateNextFreeLID(usedLIDs, maxLID);
+      if (allocated.lid > 0) {
+        usedLIDs.add(allocated.lid);
+        maxLID = allocated.maxLID;
         if (!remapLIDs.has(oldLID)) {
-          remapLIDs.set(oldLID, newLID);
+          remapLIDs.set(oldLID, allocated.lid);
         }
-        patchedSByDocId.set(String(doc._id), patchLIDInS(doc.s, newLID));
+        patchedSByDocId.set(
+          String(doc._id),
+          patchLIDInS(doc.s, allocated.lid),
+        );
       }
     } else {
       usedLIDs.add(oldLID);
@@ -315,54 +297,37 @@ export async function restoreTrashNode(id: string, userId: string) {
   if (remapLIDs.size === 0 && patchedSByDocId.size === 0) {
     await Node.updateMany(
       { _id: { $in: idsToRestore } },
-      { $unset: { inTrash: "" }, $set: { lU: now }, $inc: { v: 1 } },
+      buildVersionedUpdate({}, { inTrash: "" }, now),
     );
   } else {
     const bulkOps = docsToRestore.map((doc) => {
-      const setFields: Record<string, unknown> = { lU: now };
+      const setFields: Record<string, unknown> = {};
       const patchedS = patchedSByDocId.get(String(doc._id));
       if (patchedS !== undefined) {
         setFields["s"] = patchedS;
       }
       if (typeof doc.L === "number") {
-        const unpacked = unpackL(doc.L);
-        if (unpacked.parentLID && remapLIDs.has(unpacked.parentLID)) {
-          setFields["L"] = packL(
-            unpacked.tab,
-            unpacked.index,
-            remapLIDs.get(unpacked.parentLID),
-          );
-        }
+        setFields["L"] = doc.L;
       }
-      if (Array.isArray(doc.f) && doc.f.some((lid) => remapLIDs.has(lid))) {
-        setFields.f = doc.f.map((lid) => remapLIDs.get(lid) ?? lid);
+      if (Array.isArray(doc.f)) {
+        setFields.f = doc.f;
       }
+      remapNodeReferencesInFields(setFields, undefined, remapLIDs);
+      if (setFields["L"] === doc.L) delete setFields["L"];
+      if (setFields.f === doc.f) delete setFields.f;
 
       return {
         updateOne: {
           filter: { _id: doc._id },
-          update: {
-            $unset: { inTrash: "" },
-            $set: setFields,
-            $inc: { v: 1 },
-          },
+          update: buildVersionedUpdate(setFields, { inTrash: "" }, now),
         },
       };
     });
     await Node.bulkWrite(bulkOps);
   }
 
-  try {
-    await DeskChange.deleteMany({
-      nodeId: { $in: idsToRestore },
-      op: "delete",
-    });
-  } catch {}
-
-  const deskId =
-    target.pI && isValidObjectId(String(target.pI))
-      ? String(target.pI)
-      : "root";
+  await persistDeskMaxLID(deskId, userId, maxLID);
+  await clearDeskDeleteChanges(idsToRestore);
 
   const restoredIdStrings = idsToRestore.map((objId) => String(objId));
   const affectedPages = await cascadeTouchAffectedPages(
@@ -436,15 +401,7 @@ async function purgeCollectedTree(
 
   const res = await Node.deleteMany({ _id: { $in: allPurgedObjIds } });
 
-  const deskChangeOr: Record<string, unknown>[] = [
-    { nodeId: { $in: allPurgedObjIds } },
-  ];
-  if (visitedPageIds.size > 0) {
-    deskChangeOr.push({ deskId: { $in: Array.from(visitedPageIds) } });
-  }
-  try {
-    await DeskChange.deleteMany({ $or: deskChangeOr });
-  } catch {}
+  await clearDeskDeleteChanges(allPurgedObjIds, Array.from(visitedPageIds));
 
   for (const pageId of promoteResult.affectedPageIds) {
     if (pageId !== "root") {

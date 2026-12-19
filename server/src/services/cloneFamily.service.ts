@@ -1,6 +1,5 @@
 import mongoose from "mongoose";
 import { Node } from "../models/Node";
-import { DeskChange } from "../models/DeskChange";
 import {
   daysFromStartDay,
   extractLIDFromS,
@@ -15,7 +14,13 @@ import {
   isNodeOwnedByUser,
   isValidObjectId,
 } from "./nodeAccess.service";
-import { cascadeTouchAffectedPages } from "./node.service";
+import {
+  allocateDeskFreeLID,
+  buildVersionedUpdate,
+  recordDeskChanges,
+  clearDeskDeleteChanges,
+  cascadeTouchAffectedPages,
+} from "./nodeMutation.helper";
 
 export interface NodeMutationSnapshot {
   _id: string;
@@ -151,67 +156,12 @@ function buildBulkUpdateFromSnapshot(
     unsetObj["D"] = "";
   }
 
-  const update: {
-    $set: Record<string, unknown>;
-    $unset?: Record<string, string>;
-    $inc: { v: number };
-  } = {
-    $set: setObj,
-    $inc: { v: 1 },
-  };
-  if (Object.keys(unsetObj).length > 0) {
-    update.$unset = unsetObj;
-  }
-
   return {
     updateOne: {
       filter: { _id: docId },
-      update,
+      update: buildVersionedUpdate(setObj, unsetObj, now),
     },
   };
-}
-
-async function allocateFreeLIDForPage(
-  pageId: mongoose.Types.ObjectId | null,
-  userId: string,
-  usedExtraLIDs: Set<number>,
-): Promise<number> {
-  const filter: Record<string, unknown> = {
-    pI: pageId,
-    inTrash: { $ne: true },
-  };
-  if (pageId === null) {
-    filter.UI = new mongoose.Types.ObjectId(userId);
-  }
-  const pageDocs = (await Node.find(filter)
-    .select("s")
-    .lean()) as Array<{ s?: number | null }>;
-
-  const used = new Set<number>(usedExtraLIDs);
-  let maxLID = 0;
-  for (const d of pageDocs) {
-    const lid = extractLIDFromS(d.s);
-    if (lid > 0) {
-      used.add(lid);
-      if (lid > maxLID) maxLID = lid;
-    }
-  }
-  for (const extra of usedExtraLIDs) {
-    if (extra > maxLID) maxLID = extra;
-  }
-
-  let candidate = maxLID + 1;
-  if (candidate < 1 || candidate > 131071) {
-    candidate = 1;
-    while (candidate <= 131071 && used.has(candidate)) {
-      candidate++;
-    }
-  }
-  if (candidate <= 131071) {
-    usedExtraLIDs.add(candidate);
-    return candidate;
-  }
-  return 0;
 }
 
 function selectWinningClone(
@@ -319,12 +269,8 @@ export async function promoteSurvivingClonesForPurgedOriginals(
         extraSet = new Set<number>();
         allocatedLIDsByPage.set(winnerPageKey, extraSet);
       }
-      const winnerPageObjId =
-        winner.pI && isValidObjectId(String(winner.pI))
-          ? new mongoose.Types.ObjectId(String(winner.pI))
-          : null;
-      winnerLID = await allocateFreeLIDForPage(
-        winnerPageObjId,
+      winnerLID = await allocateDeskFreeLID(
+        winnerPageKey,
         ownerForLID,
         extraSet,
       );
@@ -586,12 +532,8 @@ export async function deleteNodesWithFamilyLogic(
             extraSet = new Set<number>();
             allocatedLIDsByPage.set(winnerPageKey, extraSet);
           }
-          const winnerPageObjId =
-            winner.pI && isValidObjectId(String(winner.pI))
-              ? new mongoose.Types.ObjectId(String(winner.pI))
-              : null;
-          winnerLID = await allocateFreeLIDForPage(
-            winnerPageObjId,
+          winnerLID = await allocateDeskFreeLID(
+            winnerPageKey,
             userId,
             extraSet,
           );
@@ -665,19 +607,15 @@ export async function deleteNodesWithFamilyLogic(
   const allMutatedIds = Array.from(new Set([...deletedIds, ...updatedIds]));
 
   if (deletedIds.length > 0) {
-    try {
-      const changes = deletedIds.map((idStr) => {
-        const desk = docDeskById.get(idStr) || "root";
-        const scopedDeskKey = desk === "root" ? `root:${userId}` : desk;
-        return {
-          deskId: scopedDeskKey,
-          nodeId: new mongoose.Types.ObjectId(idStr),
-          op: "delete" as const,
-          at: now,
-        };
-      });
-      await DeskChange.insertMany(changes, { ordered: false });
-    } catch {}
+    await recordDeskChanges(
+      deletedIds.map((idStr) => ({
+        deskId: docDeskById.get(idStr) || "root",
+        nodeId: idStr,
+        op: "delete" as const,
+      })),
+      userId,
+      now,
+    );
   }
 
   const affectedPages = await cascadeTouchAffectedPages(
@@ -756,26 +694,19 @@ export async function applyFamilySnapshots(
   }
 
   if (restoredObjIds.length > 0) {
-    try {
-      await DeskChange.deleteMany({
-        nodeId: { $in: restoredObjIds },
-        op: "delete",
-      });
-    } catch {}
+    await clearDeskDeleteChanges(restoredObjIds);
   }
 
   if (deletedEntries.length > 0) {
-    try {
-      await DeskChange.insertMany(
-        deletedEntries.map((entry) => ({
-          deskId: entry.deskId,
-          nodeId: entry.nodeId,
-          op: "delete" as const,
-          at: now,
-        })),
-        { ordered: false },
-      );
-    } catch {}
+    await recordDeskChanges(
+      deletedEntries.map((entry) => ({
+        deskId: entry.deskId,
+        nodeId: entry.nodeId,
+        op: "delete" as const,
+      })),
+      undefined,
+      now,
+    );
   }
 
   const affectedPages = await cascadeTouchAffectedPages(

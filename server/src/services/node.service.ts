@@ -1,19 +1,20 @@
 import { randomUUID } from "node:crypto";
 import mongoose from "mongoose";
 import { Node } from "../models/Node";
-import { DeskChange } from "../models/DeskChange";
 import {
   mergePackedS,
   extractLIDFromS,
   patchLIDInS,
-  S_BITMASKS,
-  unpackL,
-  packL,
-  unpackP,
-  packP,
-  extractMainNodeLIDFromA,
-  patchMainNodeLIDInA,
 } from "../../../shared/types/INodeDB";
+import {
+  createDeskLIDAllocator,
+  remapNodeReferencesInFields,
+  buildVersionedUpdate,
+  recordDeskChanges,
+  touchClonesLU,
+  cascadeTouchAffectedPages,
+  type DeskChangeEntry,
+} from "./nodeMutation.helper";
 import {
   isValidObjectId,
   getUserPageIds,
@@ -47,6 +48,7 @@ export {
   invalidatePageOutCache,
   touchPagesForOutDelta,
   buildPagesOutProjections,
+  cascadeTouchAffectedPages,
   isValidObjectId,
   getUserPageIds,
   getUserOwnedPageIds,
@@ -300,48 +302,7 @@ export async function bulkSaveNodes(
   const mergedNodeIds = new Set<string>();
   const mergedDocsById = new Map<string, Record<string, any>>();
 
-  const candidateDesks = new Set<string>();
-  for (const node of nodes) {
-    if (!node || typeof node !== "object") continue;
-    const rawPI = node.pI ?? node.pageId;
-    if (rawPI && rawPI !== "root" && isValidObjectId(String(rawPI))) {
-      candidateDesks.add(String(rawPI));
-    } else {
-      candidateDesks.add("root");
-    }
-  }
-
-  const usedLIDToIdByDesk = new Map<string, Map<number, string>>();
-  const maxLIDByDesk = new Map<string, number>();
-
-  const loadDeskLIDState = async (desks: Iterable<string>) => {
-    for (const desk of desks) {
-      const filter =
-        desk === "root"
-          ? { pI: null, UI: userObjectId, inTrash: { $ne: true } }
-          : { pI: new mongoose.Types.ObjectId(desk), inTrash: { $ne: true } };
-      const deskDocs =
-        (await Node.find(filter)
-          .select("_id s")
-          .lean<{ _id: mongoose.Types.ObjectId; s?: number | null }[]>()) ||
-        [];
-      const usedMap = new Map<number, string>();
-      let maxLID = 0;
-      if (Array.isArray(deskDocs)) {
-        for (const d of deskDocs) {
-          const lid = extractLIDFromS(d.s);
-          if (lid && lid > 0) {
-            usedMap.set(lid, String(d._id));
-            if (lid > maxLID) maxLID = lid;
-          }
-        }
-      }
-      usedLIDToIdByDesk.set(desk, usedMap);
-      maxLIDByDesk.set(desk, maxLID);
-    }
-  };
-
-  await loadDeskLIDState(candidateDesks);
+  const lidAllocator = createDeskLIDAllocator(userId);
 
   const reassignedLIDs: Record<string, number> = {};
   const batchRemapByDesk = new Map<string, Map<number, number>>();
@@ -585,42 +546,29 @@ export async function bulkSaveNodes(
       if (setFields["s"] !== undefined && setFields["s"] !== null) {
         const incomingLID = extractLIDFromS(setFields["s"]);
         if (incomingLID && incomingLID > 0) {
-          let usedMap = usedLIDToIdByDesk.get(resolvedDesk);
-          if (!usedMap) {
-            usedMap = new Map<number, string>();
-            usedLIDToIdByDesk.set(resolvedDesk, usedMap);
-          }
-          let maxLID = maxLIDByDesk.get(resolvedDesk) ?? 0;
-          const currentOccupant = usedMap.get(incomingLID);
-          if (currentOccupant && currentOccupant !== idStr) {
-            let newLID = Math.max(1, maxLID + 1);
-            while (newLID <= S_BITMASKS.LID_MASK && usedMap.has(newLID)) {
-              newLID++;
-            }
-            if (newLID > S_BITMASKS.LID_MASK) {
-              newLID = 1;
-              while (newLID <= S_BITMASKS.LID_MASK && usedMap.has(newLID)) {
-                newLID++;
-              }
-            }
-            setFields["s"] = patchLIDInS(setFields["s"], newLID);
-            usedMap.set(newLID, idStr ?? "");
-            if (newLID > maxLID) maxLID = newLID;
-            maxLIDByDesk.set(resolvedDesk, maxLID);
+          const existingLID = existingDoc
+            ? extractLIDFromS(existingDoc.s)
+            : 0;
+          const isExistingUnchangedLID = Boolean(
+            existingDoc && existingLID === incomingLID,
+          );
+          const { finalLID, reassignedFrom } = await lidAllocator.resolveLID(
+            resolvedDesk,
+            idStr,
+            incomingLID,
+            isExistingUnchangedLID,
+          );
+          if (reassignedFrom !== undefined) {
+            setFields["s"] = patchLIDInS(setFields["s"], finalLID);
             if (idStr) {
-              reassignedLIDs[idStr] = newLID;
+              reassignedLIDs[idStr] = finalLID;
             }
             let deskRemap = batchRemapByDesk.get(resolvedDesk);
             if (!deskRemap) {
               deskRemap = new Map<number, number>();
               batchRemapByDesk.set(resolvedDesk, deskRemap);
             }
-            deskRemap.set(incomingLID, newLID);
-          } else {
-            if (idStr) usedMap.set(incomingLID, idStr);
-            if (incomingLID > maxLID) {
-              maxLIDByDesk.set(resolvedDesk, incomingLID);
-            }
+            deskRemap.set(reassignedFrom, finalLID);
           }
         }
       }
@@ -639,29 +587,12 @@ export async function bulkSaveNodes(
       delete unsetFields.baseS;
       delete unsetFields.restore;
 
-      if (isRestoring) {
-        unsetFields["inTrash"] = "";
-        delete setFields["inTrash"];
-      }
-
-      for (const key of Object.keys(setFields)) {
-        delete unsetFields[key];
-      }
       setFields.lastOpId = attemptOpId;
 
-      const hasNonNumericExistingV =
-        Boolean(existingDoc) &&
-        existingDoc?.v !== undefined &&
-        typeof existingDoc?.v !== "number";
-
-      const update: Record<string, unknown> = {};
-      if (hasNonNumericExistingV) {
-        setFields.v = 1;
-      } else {
-        update.$inc = { v: 1 };
-      }
-      if (Object.keys(setFields).length > 0) update.$set = setFields;
-      if (Object.keys(unsetFields).length > 0) update.$unset = unsetFields;
+      const update = buildVersionedUpdate(setFields, unsetFields, now, {
+        existingV: existingDoc?.v,
+        hasExistingDoc: Boolean(existingDoc),
+      });
 
       let filter: Record<string, unknown>;
       let upsert = false;
@@ -735,74 +666,10 @@ export async function bulkSaveNodes(
         const update = (op as any)?.updateOne?.update;
         if (!update || !update.$set) continue;
 
-        if (remap && remap.size > 0) {
-          const rawL = update.$set["L"];
-          if (rawL !== undefined && rawL !== null) {
-            const unpacked = unpackL(rawL);
-            if (unpacked.parentLID && remap.has(unpacked.parentLID)) {
-              const newParentLID = remap.get(unpacked.parentLID);
-              update.$set["L"] = packL(
-                unpacked.tab,
-                unpacked.index,
-                newParentLID,
-              );
-            }
-          }
-
-          const rawF = update.$set["f"];
-          if (Array.isArray(rawF)) {
-            update.$set["f"] = rawF.map(
-              (pLid: number) => remap.get(pLid) ?? pLid,
-            );
-          }
-
-          const rawA = update.$set["A"];
-          if (rawA !== undefined && rawA !== null) {
-            const mainLID = extractMainNodeLIDFromA(rawA);
-            if (mainLID && remap.has(mainLID)) {
-              const newMainLID = remap.get(mainLID);
-              update.$set["A"] = patchMainNodeLIDInA(rawA, newMainLID);
-            }
-          }
-
-          const rawK = update.$set["K"];
-          if (Array.isArray(rawK)) {
-            update.$set["K"] = rawK.map((link: any) => {
-              if (
-                link &&
-                typeof link === "object" &&
-                !link.tId &&
-                typeof link.t === "number" &&
-                remap.has(link.t)
-              ) {
-                return { ...link, t: remap.get(link.t) };
-              }
-              return link;
-            });
-          }
-        }
-
-        if (ownDeskRemap && ownDeskRemap.size > 0) {
-          const rawP = update.$set["P"];
-          if (rawP !== undefined && rawP !== null) {
-            const unpackedP = unpackP(rawP);
-            if (
-              unpackedP.selectedOutLID &&
-              ownDeskRemap.has(unpackedP.selectedOutLID)
-            ) {
-              const newSelectedOutLID = ownDeskRemap.get(
-                unpackedP.selectedOutLID,
-              );
-              const packedP = packP(newSelectedOutLID, unpackedP.outLimit);
-              if (packedP !== null) {
-                update.$set["P"] = packedP;
-              } else {
-                delete update.$set["P"];
-                if (!update.$unset) update.$unset = {};
-                update.$unset["P"] = "";
-              }
-            }
-          }
+        const extraUnset: Record<string, string> = update.$unset ?? {};
+        remapNodeReferencesInFields(update.$set, extraUnset, remap, ownDeskRemap);
+        if (!update.$unset && Object.keys(extraUnset).length > 0) {
+          update.$unset = extraUnset;
         }
       }
     }
@@ -969,8 +836,10 @@ export async function bulkSaveNodes(
     for (const idx of currentTargetIndexes) {
       retryDesks.add(effectiveDeskByOrigIdx.get(idx) ?? "root");
     }
-    await loadDeskLIDState(retryDesks);
+    lidAllocator.invalidateDesks(retryDesks);
   }
+
+  await lidAllocator.flushMaxLIDs();
 
   if (
     validNodeIndexes.length === 0 &&
@@ -1025,50 +894,22 @@ export async function bulkSaveNodes(
   }
 
   if (validNodeIndexes.length > 0 && allSavedIds.length > 0) {
-    await Node.updateMany({ c: { $in: allSavedIds } }, { $set: { lU: now } });
-
-    // Каскад для оригиналов клонов: находим страницы, где лежат их клоны
-    const clonePageObjIds = await Node.distinct("pI", {
-      c: { $in: allSavedIds },
-      inTrash: { $ne: true },
-    });
-
-    for (const cPid of clonePageObjIds) {
-      if (cPid && isValidObjectId(String(cPid))) {
-        affectedPageIds.add(String(cPid));
-      }
-    }
+    await touchClonesLU(allSavedIds, now);
   }
 
-  if (affectedPageIds.size > 0) {
-    await touchPagesForOutDelta(Array.from(affectedPageIds), now);
-  }
+  const finalAffectedPages =
+    affectedPageIds.size > 0 || allSavedIds.length > 0
+      ? await cascadeTouchAffectedPages(affectedPageIds, allSavedIds, now)
+      : new Set<string>();
 
   if (movedOutIdsByDesk.size > 0 && userId) {
-    const changes: Array<{
-      deskId: string;
-      nodeId: mongoose.Types.ObjectId;
-      op: "move_out";
-      at: Date;
-    }> = [];
+    const changes: DeskChangeEntry[] = [];
     for (const [desk, movedIds] of movedOutIdsByDesk.entries()) {
-      const scopedDeskKey = desk === "root" ? `root:${userId}` : desk;
       for (const mId of movedIds) {
-        if (isValidObjectId(mId)) {
-          changes.push({
-            deskId: scopedDeskKey,
-            nodeId: new mongoose.Types.ObjectId(mId),
-            op: "move_out",
-            at: now,
-          });
-        }
+        changes.push({ deskId: desk, nodeId: mId, op: "move_out" });
       }
     }
-    if (changes.length > 0) {
-      try {
-        await DeskChange.insertMany(changes, { ordered: false });
-      } catch {}
-    }
+    await recordDeskChanges(changes, userId, now);
   }
 
   const mergedNodes = Array.from(mergedDocsById.values());
@@ -1077,46 +918,12 @@ export async function bulkSaveNodes(
     ids,
     versions,
     serverTime: now,
-    affectedPageIds: Array.from(affectedPageIds),
+    affectedPageIds: Array.from(finalAffectedPages),
     movedOutIdsByDesk,
     rejectedDeletedIds: Array.from(new Set(rejectedDeletedIds)),
     ...(mergedNodes.length > 0 ? { mergedNodes } : {}),
     ...(Object.keys(reassignedLIDs).length > 0 ? { reassignedLIDs } : {}),
   };
-}
-
-export async function cascadeTouchAffectedPages(
-  initialPageIds: Iterable<string>,
-  nodeIds: (string | mongoose.Types.ObjectId)[],
-  now: Date = new Date(),
-): Promise<Set<string>> {
-  const affectedPages = new Set<string>(initialPageIds);
-  const validObjIds = nodeIds
-    .map((id) =>
-      typeof id === "string"
-        ? isValidObjectId(id)
-          ? new mongoose.Types.ObjectId(id)
-          : null
-        : id,
-    )
-    .filter((id): id is mongoose.Types.ObjectId => Boolean(id));
-
-  if (validObjIds.length > 0) {
-    const clonePageIds = await Node.distinct("pI", {
-      c: { $in: validObjIds },
-      inTrash: { $ne: true },
-    });
-    for (const cPid of clonePageIds) {
-      if (cPid && isValidObjectId(String(cPid))) {
-        affectedPages.add(String(cPid));
-      }
-    }
-  }
-
-  if (affectedPages.size > 0) {
-    await touchPagesForOutDelta(Array.from(affectedPages), now);
-  }
-  return affectedPages;
 }
 
 export async function deleteNodeById(id: string, userId?: string) {
@@ -1130,7 +937,7 @@ export async function deleteNodeById(id: string, userId?: string) {
   const now = new Date();
   const deleted = await Node.findOneAndUpdate(
     { _id: new mongoose.Types.ObjectId(id) },
-    { $set: { inTrash: true, lU: now }, $inc: { v: 1 } },
+    buildVersionedUpdate({ inTrash: true }, {}, now),
     { returnDocument: "after" },
   ).lean();
 
@@ -1138,19 +945,10 @@ export async function deleteNodeById(id: string, userId?: string) {
     deleted?.pI && isValidObjectId(String(deleted.pI))
       ? String(deleted.pI)
       : "root";
-  const scopedDesk = deskId === "root" ? `root:${userId}` : deskId;
   try {
-    await Node.updateMany(
-      { c: new mongoose.Types.ObjectId(id) },
-      { $set: { lU: now } },
-    );
-    await DeskChange.create({
-      deskId: scopedDesk,
-      nodeId: new mongoose.Types.ObjectId(id),
-      op: "delete",
-      at: now,
-    });
+    await touchClonesLU([id], now);
   } catch {}
+  await recordDeskChanges([{ deskId, nodeId: id, op: "delete" }], userId, now);
   await cascadeTouchAffectedPages([deskId], [id], now);
 
   return deleted;
@@ -1194,26 +992,21 @@ export async function deleteNodesByIds(ids: string[], userId?: string) {
   const now = new Date();
   const res = await Node.updateMany(
     { _id: { $in: allowedIds } },
-    { $set: { inTrash: true, lU: now }, $inc: { v: 1 } },
+    buildVersionedUpdate({ inTrash: true }, {}, now),
   );
 
   try {
-    await Node.updateMany(
-      { c: { $in: allowedIds } },
-      { $set: { lU: now } },
-    );
-    const changes = allowedIds.map((objId) => {
-      const desk = deskByNodeId.get(String(objId)) ?? "root";
-      const scopedDeskKey = desk === "root" ? `root:${userId}` : desk;
-      return {
-        deskId: scopedDeskKey,
-        nodeId: objId,
-        op: "delete" as const,
-        at: now,
-      };
-    });
-    await DeskChange.insertMany(changes, { ordered: false });
+    await touchClonesLU(allowedIds, now);
   } catch {}
+  await recordDeskChanges(
+    allowedIds.map((objId) => ({
+      deskId: deskByNodeId.get(String(objId)) ?? "root",
+      nodeId: objId,
+      op: "delete" as const,
+    })),
+    userId,
+    now,
+  );
 
   const affectedPages = await cascadeTouchAffectedPages(
     initialDeskIds,

@@ -8,6 +8,7 @@ export interface INodeDocument
   pI?: mongoose.Types.ObjectId | null;
   c?: mongoose.Types.ObjectId | null;
   lastOpId?: string;
+  maxLID?: number;
 }
 
 const exDataSchema = new mongoose.Schema(
@@ -73,18 +74,20 @@ const nodeSchema = new mongoose.Schema<INodeDocument>({
   i: { type: Boolean },
   o: { type: Boolean },
   lastOpId: { type: String },
+  maxLID: { type: Number },
 });
 
 // Ключевые индексы для выборок уровня и дельта-синхронизации
-nodeSchema.index({ pI: 1, inTrash: 1 });
+nodeSchema.index({ pI: 1, inTrash: 1, lU: -1 });
+nodeSchema.index({ UI: 1, inTrash: 1, lU: -1 });
 nodeSchema.index({ pI: 1, lU: 1 });
+nodeSchema.index({ pI: 1, UI: 1, lU: 1 });
 nodeSchema.index({ pI: 1, i: 1 });
 nodeSchema.index({ pI: 1, o: 1 });
 nodeSchema.index({ T: 1, pI: 1 });
 nodeSchema.index({ "exData.url": 1 }, { sparse: true });
 nodeSchema.index({ UI: 1 }, { sparse: true });
 nodeSchema.index({ T: 1, UI: 1 });
-nodeSchema.index({ _id: 1, T: 1, UI: 1 });
 nodeSchema.index({ c: 1 }, { sparse: true });
 
 export const Node: Model<INodeDocument> =

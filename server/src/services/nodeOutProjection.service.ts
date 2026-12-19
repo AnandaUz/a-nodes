@@ -19,6 +19,10 @@ import {
   getUserOwnedPageIds,
   PUBLIC_READONLY_PAGE_IDS,
 } from "./nodeAccess.service";
+import {
+  buildVersionedUpdate,
+  cascadeTouchAffectedPages,
+} from "./nodeMutation.helper";
 
 interface CacheEntry {
   data: IOutFrameData[];
@@ -645,7 +649,7 @@ export async function reorderOutNodes(
   const bulkOps: Array<{
     updateOne: {
       filter: { _id: mongoose.Types.ObjectId };
-      update: { $set: { L: number; lU: Date }; $inc: { v: number } };
+      update: Record<string, unknown>;
     };
   }> = [];
   const updatedIds: string[] = [];
@@ -662,10 +666,7 @@ export async function reorderOutNodes(
       bulkOps.push({
         updateOne: {
           filter: { _id: doc._id as mongoose.Types.ObjectId },
-          update: {
-            $set: { L: nextL, lU: now },
-            $inc: { v: 1 },
-          },
+          update: buildVersionedUpdate({ L: nextL }, {}, now),
         },
       });
       updatedIds.push(idStr);
@@ -674,7 +675,7 @@ export async function reorderOutNodes(
 
   if (bulkOps.length > 0) {
     await Node.bulkWrite(bulkOps);
-    await touchPagesForOutDelta([targetPageId], now);
+    await cascadeTouchAffectedPages([targetPageId], updatedIds, now);
   }
 
   return { updatedIds, serverTime: now };
