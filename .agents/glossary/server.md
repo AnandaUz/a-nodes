@@ -16,7 +16,8 @@ Backend-слой на Express 5 + Mongoose: авторизация, многоп
   - [nodeRead.service.ts](file:///a:/a-node_2.0/server/src/services/nodeRead.service.ts) — Загрузка доски, дельта-синхронизация, кросс-досковые клоны и хлебные крошки.
   - [nodeOutProjection.service.ts](file:///a:/a-node_2.0/server/src/services/nodeOutProjection.service.ts) — Динамическая проекция OUT-фреймов (`buildPagesOutProjections`, `invalidatePageOutCache`, `touchPagesForOutDelta`).
   - [nodeQuickAdd.service.ts](file:///a:/a-node_2.0/server/src/services/nodeQuickAdd.service.ts) — Быстрое добавление заметок (`findQuickTargets`, `createQuickNode`).
-  - [node.controller.ts](file:///a:/a-node_2.0/server/src/controllers/node.controller.ts) — REST-обработчики `/nodes/*`.
+  - [node.controller.ts](file:///a:/a-node_2.0/server/src/controllers/node.controller.ts) — REST-обработчики `/nodes/*` и идемпотентный кэш/in-flight дедупликация `X-Mutation-Id` с изоляцией по `userId`.
+  - [dto.schemas.ts](file:///a:/a-node_2.0/server/src/schemas/dto.schemas.ts) — Строгие Zod-схемы входных DTO (`saveNodeItemSchema`, `exDataDtoSchema`, нормализация `f`).
   - [Node.ts](file:///a:/a-node_2.0/server/src/models/Node.ts) — Схема и индексы MongoDB.
   - [sse.service.ts](file:///a:/a-node_2.0/server/src/services/sse.service.ts) — Realtime-уведомления.
 

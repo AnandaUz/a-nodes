@@ -355,7 +355,9 @@ export const deskEventsController = async (req: Request, res: Response) => {
 };
 
 const mutationCache = new Map<string, { response: any; timestamp: number }>();
+const inFlightMutations = new Map<string, Promise<any>>();
 const MUTATION_CACHE_TTL_MS = 5 * 60 * 1000;
+const MAX_MUTATION_ID_LENGTH = 128;
 
 function cleanupMutationCache() {
   const now = Date.now();
@@ -368,25 +370,45 @@ function cleanupMutationCache() {
 
 export const saveNodesController = async (req: Request, res: Response) => {
   try {
-    const mutationId =
+    const rawMutationId =
       typeof req.header === "function"
         ? req.header("X-Mutation-Id")
-        : (req.headers?.["x-mutation-id"] as string | undefined);
-    if (mutationId) {
-      const cached = mutationCache.get(mutationId);
-      if (cached && Date.now() - cached.timestamp < MUTATION_CACHE_TTL_MS) {
-        return res.json(cached.response);
-      }
+        : ((req.headers?.["x-mutation-id"] ??
+            req.headers?.["X-Mutation-Id"]) as string | undefined);
+    const mutationId =
+      typeof rawMutationId === "string" && rawMutationId.trim().length > 0
+        ? rawMutationId.trim()
+        : undefined;
+
+    if (mutationId && mutationId.length > MAX_MUTATION_ID_LENGTH) {
+      return res
+        .status(400)
+        .json({ message: "Превышена максимальная длина X-Mutation-Id (128)" });
     }
 
     const { nodes } = req.body;
     const userId = (req as AuthRequest).user?.id;
-    const senderId = (req.headers["x-client-id"] as string) || undefined;
+    const senderId = (req.headers?.["x-client-id"] as string) || undefined;
 
     if (!Array.isArray(nodes)) {
       return res.status(400).json({ message: "Ожидался массив нод" });
     }
-    const saveResult = await bulkSaveNodes(nodes, userId);
+
+    const cacheKey = mutationId ? `${userId ?? "anon"}:${mutationId}` : undefined;
+    if (cacheKey) {
+      const cached = mutationCache.get(cacheKey);
+      if (cached && Date.now() - cached.timestamp < MUTATION_CACHE_TTL_MS) {
+        return res.json(cached.response);
+      }
+      const inFlight = inFlightMutations.get(cacheKey);
+      if (inFlight) {
+        const responsePayload = await inFlight;
+        return res.json(responsePayload);
+      }
+    }
+
+    const executeSave = async () => {
+      const saveResult = await bulkSaveNodes(nodes, userId);
     const ids = Array.isArray(saveResult) ? saveResult : saveResult.ids;
     const serverTime =
       (!Array.isArray(saveResult) && saveResult.serverTime) || new Date();
@@ -555,12 +577,25 @@ export const saveNodesController = async (req: Request, res: Response) => {
         : {}),
     };
 
-    if (mutationId) {
-      if (mutationCache.size > 1000) cleanupMutationCache();
-      mutationCache.set(mutationId, { response: responsePayload, timestamp: Date.now() });
+      if (cacheKey) {
+        if (mutationCache.size > 1000) cleanupMutationCache();
+        mutationCache.set(cacheKey, { response: responsePayload, timestamp: Date.now() });
+      }
+
+      return responsePayload;
+    };
+
+    if (cacheKey) {
+      const mutationPromise = executeSave().finally(() => {
+        inFlightMutations.delete(cacheKey);
+      });
+      inFlightMutations.set(cacheKey, mutationPromise);
+      const responsePayload = await mutationPromise;
+      return res.json(responsePayload);
     }
 
-    res.json(responsePayload);
+    const responsePayload = await executeSave();
+    return res.json(responsePayload);
   } catch (err: unknown) {
     console.error("[saveNodes Error]:", err);
     res.status(500).json({ message: "Ошибка сохранения нод" });

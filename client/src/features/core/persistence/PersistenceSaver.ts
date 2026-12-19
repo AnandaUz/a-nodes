@@ -27,6 +27,7 @@ export class PersistenceSaver {
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private isScheduleMicrotaskQueued = false;
   private isFlushingUnmount = false;
+  private pendingBatchMutation: { key: string; mutationId: string } | null = null;
   isSaving = false;
 
   constructor(ctx: PersistenceSaverContext) {
@@ -62,8 +63,16 @@ export class PersistenceSaver {
 
     try {
       if (snapshot.length > 0) {
+        const batchKey = JSON.stringify(snapshot);
+        const mutationId =
+          this.pendingBatchMutation && this.pendingBatchMutation.key === batchKey
+            ? this.pendingBatchMutation.mutationId
+            : this.createMutationId();
+        this.pendingBatchMutation = { key: batchKey, mutationId };
+
         try {
-          const saveRes = await api.saveNodes(snapshot, signal);
+          const saveRes = await api.saveNodes(snapshot, signal, mutationId);
+          this.pendingBatchMutation = null;
           queue.inFlightRestoredNodes.clear();
           queue.inFlightDirtyNodes.clear();
           const returnedServerTime = queue.applyBatchSaveSuccess(
@@ -108,6 +117,7 @@ export class PersistenceSaver {
             queue.classifySaveError(err);
 
           if (isAuth) {
+            this.pendingBatchMutation = null;
             queue.restoreItemsToQueue(itemsToSend, this.ctx.isUnmounted());
             const { nodes: backupNodes, deleteIds: backupDeletes } =
               queue.collectAllPendingSnapshot();
@@ -123,6 +133,7 @@ export class PersistenceSaver {
             this.ctx.onRefreshSyncStatus();
             this.dispatchErrorToast(queue.lastError);
           } else if (isBadRequest || isOtherTerminal) {
+            this.pendingBatchMutation = null;
             if (itemsToSend.length > 1) {
               let quarantinedCount = 0;
               let lastServerTimeFromSingle: string | undefined;
@@ -131,7 +142,11 @@ export class PersistenceSaver {
               for (let i = 0; i < itemsToSend.length; i++) {
                 const item = itemsToSend[i]!;
                 try {
-                  const singleRes = await api.saveNodes([item.db], signal);
+                  const singleRes = await api.saveNodes(
+                    [item.db],
+                    signal,
+                    this.createMutationId(),
+                  );
                   const returnedTime = queue.applyBatchSaveSuccess(
                     [item],
                     singleRes,
@@ -324,6 +339,7 @@ export class PersistenceSaver {
     if (!this.ctx.isActive()) return;
     if (!preserveError) {
       this.ctx.queue.lastError = null;
+      this.pendingBatchMutation = null;
     }
     this.ctx.onRefreshSyncStatus();
     if (this.isScheduleMicrotaskQueued) return;
@@ -362,6 +378,12 @@ export class PersistenceSaver {
         void this.saveDirtyNodes(true);
       }
     }
+  }
+
+  private createMutationId(): string {
+    return typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
   }
 
   private dispatchErrorToast(message: string): void {

@@ -20,6 +20,7 @@
 - **Client**:
   - [serverPersistence.ts](file:///a:/a-node_2.0/client/src/features/core/serverPersistence.ts) — Дебаунс-сохранение, `applyDelta`, обработка ошибок и keepalive.
   - [PersistenceQueue.ts](file:///a:/a-node_2.0/client/src/features/core/persistence/PersistenceQueue.ts) — Очередь исходящих мутаций, батчинг и повторные попытки с backoff.
+  - [PersistenceSaver.ts](file:///a:/a-node_2.0/client/src/features/core/persistence/PersistenceSaver.ts) — Дебаунс-сохранение батчей, генерация и переиспользование `X-Mutation-Id` при ретраях.
   - [PersistenceHydrator.ts](file:///a:/a-node_2.0/client/src/features/core/persistence/PersistenceHydrator.ts) — Гидратация графа узлов из кэша IndexedDB и сервера.
   - [PersistenceDeltaSync.ts](file:///a:/a-node_2.0/client/src/features/core/persistence/PersistenceDeltaSync.ts) — Точечная синхронизация дельт и слияние изменений.
   - [syncStatus.ts](file:///a:/a-node_2.0/client/src/features/core/syncStatus.ts) — Менеджер состояний синхронизации.
@@ -35,6 +36,6 @@
 
 1. **Локальная мутация**: Изменение узла помещает его в `dirtyNodes`, статус переходит в `saving`.
 2. **Сериализация и запись в IndexedDB**: Снимок доски и `pending_mutations` атомарно сериализуются под Web Lock.
-3. **Отправка на сервер**: `PUT /nodes/saveNodes` отправляет батч с `baseV`; сервер атомарно инкрементирует `v` и фиксирует монотонный `serverTime`.
+3. **Отправка на сервер**: `PUT /nodes/saveNodes` отправляет батч с `baseV` и заголовком `X-Mutation-Id`; сервер дедуплицирует ретраи (по `${userId}:${mutationId}`), атомарно инкрементирует `v` и фиксирует монотонный `serverTime`.
 4. **SSE & Tab-Sync оповещение**: Сервер рассылает `nodes_updated` другим браузерам; текущая вкладка уведомляет соседние через `TabSyncChannel`.
 5. **Точечная дельта**: Получатели подтягивают изменения через безопасное окно дельты, детерминированно разрешают коллизии `lID` и точечно обновляют граф.

@@ -117,7 +117,7 @@ interface LeanExistingNode {
   x?: number;
   y?: number;
   L?: number;
-  f?: number;
+  f?: number[] | null;
   s?: number;
   A?: number;
   P?: number;

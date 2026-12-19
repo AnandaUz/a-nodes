@@ -147,6 +147,81 @@ describe("DTO Валидация (Zod)", () => {
       });
       expect(invalidDate.success).toBe(false);
     });
+
+    it("отклоняет некорректные типы в exData и принимает валидные поля", () => {
+      const valid = saveNodesDtoSchema.safeParse({
+        nodes: [
+          {
+            exData: {
+              ownerNodesIds: ["654321654321654321654321"],
+              bgColor: "#ff0000",
+              tColor: "#ffffff",
+              repeatMode: "daily",
+              repeatDay: "2026-12-19T10:00:00.000Z",
+              url: "https://example.com/path",
+              h: "H1",
+              hh: 24,
+              shape: "rect",
+            },
+          },
+        ],
+      });
+      expect(valid.success).toBe(true);
+
+      expect(
+        saveNodesDtoSchema.safeParse({
+          nodes: [{ exData: { hh: "abc" } }],
+        }).success,
+      ).toBe(false);
+
+      expect(
+        saveNodesDtoSchema.safeParse({
+          nodes: [{ exData: { ownerNodesIds: ["not-an-object-id"] } }],
+        }).success,
+      ).toBe(false);
+
+      expect(
+        saveNodesDtoSchema.safeParse({
+          nodes: [{ exData: { url: "https://example.com/" + "a".repeat(4100) } }],
+        }).success,
+      ).toBe(false);
+
+      expect(
+        saveNodesDtoSchema.safeParse({
+          nodes: [{ exData: { repeatDay: "not-a-valid-date" } }],
+        }).success,
+      ).toBe(false);
+    });
+
+    it("нормализует одиночное число в f к массиву uint32 и отклоняет невалидные значения f", () => {
+      const singleNum = saveNodesDtoSchema.safeParse({
+        nodes: [{ f: 42 }],
+      });
+      expect(singleNum.success).toBe(true);
+      if (singleNum.success) {
+        expect(singleNum.data.nodes[0].f).toEqual([42]);
+      }
+
+      const nullVal = saveNodesDtoSchema.safeParse({
+        nodes: [{ f: null }],
+      });
+      expect(nullVal.success).toBe(true);
+      if (nullVal.success) {
+        expect(nullVal.data.nodes[0].f).toBeNull();
+      }
+
+      expect(
+        saveNodesDtoSchema.safeParse({ nodes: [{ f: [-1] }] }).success,
+      ).toBe(false);
+      expect(
+        saveNodesDtoSchema.safeParse({ nodes: [{ f: [0x100000000] }] }).success,
+      ).toBe(false);
+      expect(
+        saveNodesDtoSchema.safeParse({
+          nodes: [{ f: Array.from({ length: 65 }, (_, i) => i) }],
+        }).success,
+      ).toBe(false);
+    });
   });
 
   describe("deleteNodesDtoSchema", () => {

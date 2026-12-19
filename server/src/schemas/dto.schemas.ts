@@ -38,10 +38,32 @@ export const dirtyFieldGroupSchema = z.enum([
 
 export const linkItemSchema = z.object({
   t: uint32Schema,
+  tId: objectIdSchema.optional(),
   c: z.string().max(64).optional(),
   w: finiteNumberSchema.min(0.1).max(100).optional(),
   a: z.union([z.literal(0), z.literal(1)]).optional(),
   d: z.union([z.literal(0), z.literal(1), z.literal(2)]).optional(),
+});
+
+export const exDataDtoSchema = z.object({
+  ownerNodesIds: z.array(objectIdSchema).max(64).nullable().optional(),
+  bgColor: z.string().max(64).nullable().optional(),
+  tColor: z.string().max(64).nullable().optional(),
+  repeatMode: z.string().max(128).nullable().optional(),
+  repeatDay: z
+    .union([
+      z.date().refine((d) => !Number.isNaN(d.getTime()), "Некорректная дата repeatDay"),
+      z
+        .string()
+        .max(64)
+        .refine((val) => !Number.isNaN(Date.parse(val)), "Некорректная дата repeatDay"),
+      z.null(),
+    ])
+    .optional(),
+  url: z.string().max(4096).nullable().optional(),
+  h: z.string().max(64).nullable().optional(),
+  hh: finiteNumberSchema.nullable().optional(),
+  shape: z.string().max(64).nullable().optional(),
 });
 
 export const saveNodeItemSchema = z.object({
@@ -72,8 +94,11 @@ export const saveNodeItemSchema = z.object({
   planY: coordinateSchema.optional(),
   planReroute: z.boolean().nullable().optional(),
   c: z.union([objectIdSchema, z.literal(""), z.null()]).optional(),
-  exData: z.record(z.string(), z.any()).nullable().optional(),
-  f: z.union([z.array(finiteNumberSchema), finiteNumberSchema, z.null()]).optional(),
+  exData: exDataDtoSchema.nullable().optional(),
+  f: z
+    .union([z.array(uint32Schema).max(64), uint32Schema, z.null()])
+    .transform((v) => (typeof v === "number" ? [v] : v))
+    .optional(),
   i: z.union([z.boolean(), finiteNumberSchema, z.null()]).optional(),
   o: z.union([z.boolean(), finiteNumberSchema, z.null()]).optional(),
   v: z.number().int().min(0).nullable().optional(),

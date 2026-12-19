@@ -3,6 +3,7 @@ import {
   refreshAccessToken,
 } from "@services/auth.service";
 import { router } from "@/router";
+import { saveAuthRedirect } from "@/services/auth.guard";
 import type { INodeDB } from "@shared/types/INodeDB";
 
 export interface TrashNodeItem {
@@ -83,7 +84,13 @@ class API {
         const newToken = await refreshAccessToken();
         if (!newToken) {
           if (!getToken()) {
-            router.navigate("/welcome");
+            saveAuthRedirect();
+            if (
+              typeof window !== "undefined" &&
+              window.location.pathname !== "/welcome"
+            ) {
+              router.navigate("/welcome");
+            }
           }
           const authErr = new Error("Сессия истекла (HTTP 401)") as Error & {
             status?: number;
@@ -157,6 +164,20 @@ class API {
     );
   }
 
+  async loadPlanSubtree(
+    deskId: string,
+    signal?: AbortSignal,
+  ): Promise<{
+    nodes: INodeDB[];
+    pageBreadcrumbs: Record<string, Array<{ title: string; sepBefore?: "frame" | "parent" }>>;
+    listAncestorsByNodeId: Record<string, Array<{ title: string; sepBefore?: "frame" | "parent" }>>;
+  }> {
+    return this.get(
+      `/nodes/${deskId || "root"}/plan-subtree`,
+      signal ? { signal } : undefined,
+    );
+  }
+
   async loadNodes(parentId?: string, since?: string | Date, signal?: AbortSignal) {
     let query = "";
     if (since) {
@@ -173,7 +194,7 @@ class API {
     }
     return await res.json();
   }
-  async saveNodes(nodes: INodeDB[], signal?: AbortSignal) {
+  async saveNodes(nodes: INodeDB[], signal?: AbortSignal, mutationId?: string) {
     const prepared = nodes.map((node) =>
       Object.fromEntries(
         Object.entries(node).map(([k, v]) => [k, v === undefined ? null : v]),
@@ -184,6 +205,7 @@ class API {
     const opts: RequestInit = {
       method: "PUT",
       body: JSON.stringify(data),
+      ...(mutationId ? { headers: { "X-Mutation-Id": mutationId } } : {}),
     };
     if (signal) opts.signal = signal;
 
