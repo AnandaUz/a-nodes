@@ -214,6 +214,185 @@ async function allocateFreeLIDForPage(
   return 0;
 }
 
+function selectWinningClone(
+  doc: Pick<LeanFamilyDoc, "pI" | "x" | "y">,
+  survivingClones: LeanFamilyDoc[],
+): LeanFamilyDoc {
+  const docPageKey = getDeskKey(doc.pI);
+  const samePage = survivingClones.filter(
+    (cl) => getDeskKey(cl.pI) === docPageKey,
+  );
+
+  if (samePage.length > 0) {
+    samePage.sort((a, b) => {
+      const distA =
+        ((a.x ?? 0) - (doc.x ?? 0)) ** 2 + ((a.y ?? 0) - (doc.y ?? 0)) ** 2;
+      const distB =
+        ((b.x ?? 0) - (doc.x ?? 0)) ** 2 + ((b.y ?? 0) - (doc.y ?? 0)) ** 2;
+      if (distA !== distB) return distA - distB;
+      return String(a._id).localeCompare(String(b._id));
+    });
+    return samePage[0]!;
+  }
+
+  const sorted = [...survivingClones].sort((a, b) =>
+    String(a._id).localeCompare(String(b._id)),
+  );
+  return sorted[0]!;
+}
+
+export async function promoteSurvivingClonesForPurgedOriginals(
+  purgedOriginals: Array<{
+    _id: mongoose.Types.ObjectId;
+    pI?: mongoose.Types.ObjectId | string | null;
+    UI?: mongoose.Types.ObjectId | string | null;
+    x?: number;
+    y?: number;
+    t?: string | null;
+    D?: number | null;
+  }>,
+  userId?: string,
+  now: Date = new Date(),
+): Promise<{
+  promotedIds: string[];
+  updatedIds: string[];
+  affectedPageIds: string[];
+}> {
+  if (purgedOriginals.length === 0) {
+    return { promotedIds: [], updatedIds: [], affectedPageIds: [] };
+  }
+
+  const purgedIdSet = new Set(purgedOriginals.map((d) => String(d._id)));
+  const purgedObjIds = purgedOriginals.map((d) => d._id);
+
+  const rawClones = (await Node.find({
+    c: { $in: purgedObjIds },
+    inTrash: { $ne: true },
+  })
+    .select(FAMILY_SELECT)
+    .lean()) as LeanFamilyDoc[];
+
+  if (rawClones.length === 0) {
+    return { promotedIds: [], updatedIds: [], affectedPageIds: [] };
+  }
+
+  const clonesByOrigId = new Map<string, LeanFamilyDoc[]>();
+  for (const cl of rawClones) {
+    if (purgedIdSet.has(String(cl._id))) continue;
+    const origIdStr = cl.c ? String(cl.c) : "";
+    if (!origIdStr) continue;
+    const list = clonesByOrigId.get(origIdStr) ?? [];
+    list.push(cl);
+    clonesByOrigId.set(origIdStr, list);
+  }
+
+  if (clonesByOrigId.size === 0) {
+    return { promotedIds: [], updatedIds: [], affectedPageIds: [] };
+  }
+
+  const allocatedLIDsByPage = new Map<string, Set<number>>();
+  const bulkOps: ReturnType<typeof buildBulkUpdateFromSnapshot>[] = [];
+  const promotedIds: string[] = [];
+  const updatedIds: string[] = [];
+  const affectedDeskSet = new Set<string>();
+
+  for (const origDoc of purgedOriginals) {
+    const survivingClones = clonesByOrigId.get(String(origDoc._id));
+    if (!survivingClones || survivingClones.length === 0) continue;
+
+    const winner = selectWinningClone(origDoc, survivingClones);
+    const winnerIdStr = String(winner._id);
+    const winnerPageKey = getDeskKey(winner.pI);
+    const ownerForLID =
+      userId && isValidObjectId(userId)
+        ? userId
+        : winner.UI && isValidObjectId(String(winner.UI))
+          ? String(winner.UI)
+          : origDoc.UI && isValidObjectId(String(origDoc.UI))
+            ? String(origDoc.UI)
+            : "";
+
+    let winnerLID = extractLIDFromS(winner.s);
+    if (winnerLID === 0 && (winner.pI || ownerForLID)) {
+      let extraSet = allocatedLIDsByPage.get(winnerPageKey);
+      if (!extraSet) {
+        extraSet = new Set<number>();
+        allocatedLIDsByPage.set(winnerPageKey, extraSet);
+      }
+      const winnerPageObjId =
+        winner.pI && isValidObjectId(String(winner.pI))
+          ? new mongoose.Types.ObjectId(String(winner.pI))
+          : null;
+      winnerLID = await allocateFreeLIDForPage(
+        winnerPageObjId,
+        ownerForLID,
+        extraSet,
+      );
+    }
+
+    const winnerNewS =
+      winnerLID > 0 ? patchLIDInS(winner.s, winnerLID) : (winner.s ?? null);
+    const winnerTitle =
+      origDoc.t && origDoc.t.length > 0 ? origDoc.t : (winner.t ?? "");
+    const winnerD =
+      winner.D !== undefined && winner.D !== null
+        ? winner.D
+        : (origDoc.D ?? null);
+
+    bulkOps.push(
+      buildBulkUpdateFromSnapshot(
+        winner._id,
+        {
+          ...toMutationSnapshot(winner),
+          T: 1,
+          c: null,
+          A: null,
+          t: winnerTitle,
+          s: winnerNewS,
+          D: winnerD,
+        },
+        now,
+      ),
+    );
+    promotedIds.push(winnerIdStr);
+    updatedIds.push(winnerIdStr);
+    affectedDeskSet.add(winnerPageKey);
+
+    for (const cl of survivingClones) {
+      const clIdStr = String(cl._id);
+      if (clIdStr === winnerIdStr) continue;
+      const clPageKey = getDeskKey(cl.pI);
+      const nextA =
+        clPageKey === winnerPageKey && winnerLID > 0
+          ? patchMainNodeLIDInA(cl.A, winnerLID)
+          : null;
+      bulkOps.push(
+        buildBulkUpdateFromSnapshot(
+          cl._id,
+          {
+            ...toMutationSnapshot(cl),
+            c: winnerIdStr,
+            A: nextA,
+          },
+          now,
+        ),
+      );
+      updatedIds.push(clIdStr);
+      affectedDeskSet.add(clPageKey);
+    }
+  }
+
+  if (bulkOps.length > 0) {
+    await Node.bulkWrite(bulkOps);
+  }
+
+  return {
+    promotedIds,
+    updatedIds,
+    affectedPageIds: Array.from(affectedDeskSet),
+  };
+}
+
 function getRepeatStatus(dValue: number | null | undefined, now: Date) {
   const { mode, days } = extractRepeatFromD(dValue);
   const date = daysFromStartDay.getDate(days);
@@ -396,30 +575,7 @@ export async function deleteNodesWithFamilyLogic(
       }
 
       if (survivingClones.length > 0) {
-        const docPageKey = getDeskKey(doc.pI);
-        const samePage = survivingClones.filter(
-          (cl) => getDeskKey(cl.pI) === docPageKey,
-        );
-
-        let winner: LeanFamilyDoc;
-        if (samePage.length > 0) {
-          samePage.sort((a, b) => {
-            const distA =
-              ((a.x ?? 0) - (doc.x ?? 0)) ** 2 +
-              ((a.y ?? 0) - (doc.y ?? 0)) ** 2;
-            const distB =
-              ((b.x ?? 0) - (doc.x ?? 0)) ** 2 +
-              ((b.y ?? 0) - (doc.y ?? 0)) ** 2;
-            if (distA !== distB) return distA - distB;
-            return String(a._id).localeCompare(String(b._id));
-          });
-          winner = samePage[0]!;
-        } else {
-          survivingClones.sort((a, b) =>
-            String(a._id).localeCompare(String(b._id)),
-          );
-          winner = survivingClones[0]!;
-        }
+        const winner = selectWinningClone(doc, survivingClones);
 
         const winnerIdStr = String(winner._id);
         const winnerPageKey = getDeskKey(winner.pI);

@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import { Node } from "../models/Node";
 import { User } from "../models/User";
 import {
+  S_BITMASKS,
   extractLIDFromS,
   patchLIDInS,
   packL,
@@ -173,20 +174,49 @@ export async function createQuickNode(input: QuickAddNodeInput) {
       targetPageId = parentNode.pI ? parentNode.pI.toString() : "root";
       let pLID = extractLIDFromS(parentNode.s);
       if (!pLID) {
-        const pageNodesForLID = await Node.find({
+        const parentLIDFilter: Record<string, unknown> = {
           pI: parentNode.pI ?? null,
           inTrash: { $ne: true },
-        })
+        };
+        if (
+          !parentNode.pI &&
+          resolvedUserId &&
+          isValidObjectId(resolvedUserId)
+        ) {
+          parentLIDFilter.UI = new mongoose.Types.ObjectId(resolvedUserId);
+        }
+        const pageNodesForLID = await Node.find(parentLIDFilter)
           .select("s")
           .lean();
+        const usedParentLIDs = new Set<number>();
         let maxLID = 0;
         for (const n of pageNodesForLID) {
           const curLID = extractLIDFromS(n.s);
-          if (curLID > maxLID) maxLID = curLID;
+          if (curLID > 0) {
+            usedParentLIDs.add(curLID);
+            if (curLID > maxLID) maxLID = curLID;
+          }
         }
-        pLID = Math.min(131071, maxLID + 1);
-        parentNode.s = patchLIDInS(parentNode.s, pLID);
-        await parentNode.save();
+        let nextLID = Math.max(1, maxLID + 1);
+        while (nextLID <= S_BITMASKS.LID_MASK && usedParentLIDs.has(nextLID)) {
+          nextLID++;
+        }
+        if (nextLID > S_BITMASKS.LID_MASK) {
+          nextLID = 1;
+          while (
+            nextLID <= S_BITMASKS.LID_MASK &&
+            usedParentLIDs.has(nextLID)
+          ) {
+            nextLID++;
+          }
+        }
+        pLID = Math.min(S_BITMASKS.LID_MASK, nextLID);
+        const nowParent = new Date();
+        const updatedParentS = patchLIDInS(parentNode.s, pLID);
+        await Node.updateOne(
+          { _id: parentNode._id },
+          { $set: { s: updatedParentS, lU: nowParent }, $inc: { v: 1 } },
+        );
       }
       targetParentLID = pLID;
     }
@@ -197,7 +227,7 @@ export async function createQuickNode(input: QuickAddNodeInput) {
 
   const targetUserId: string | undefined = isRoot ? resolvedUserId : undefined;
 
-  // Ищем детей целевого родителя, чтобы вычислить следующий index
+  // Загружаем ноды целевой доски для вычисления index, свободного lID и стартовых координат
   const pageNodesFilter: Record<string, unknown> = {
     pI: pageFilter,
     inTrash: { $ne: true },
@@ -206,17 +236,69 @@ export async function createQuickNode(input: QuickAddNodeInput) {
     pageNodesFilter.UI = new mongoose.Types.ObjectId(resolvedUserId);
   }
   const pageNodes = await Node.find(pageNodesFilter)
-    .select("L")
+    .select("s L x y")
     .lean();
 
   let maxChildIndex = -1;
+  const usedLIDs = new Set<number>();
+  let maxBoardLID = 0;
+  let hasRootCoords = false;
+  let minRootX = 0;
+  let maxRootY = 0;
+
   for (const n of pageNodes) {
-    if (typeof n.L === "number") {
-      const { parentLID: pLID, index: cIdx } = unpackL(n.L);
-      if (pLID === targetParentLID) {
-        if (cIdx > maxChildIndex) maxChildIndex = cIdx;
+    const curLID = extractLIDFromS(n.s);
+    if (curLID > 0) {
+      usedLIDs.add(curLID);
+      if (curLID > maxBoardLID) maxBoardLID = curLID;
+    }
+    const unpacked = typeof n.L === "number" ? unpackL(n.L) : null;
+    if (unpacked) {
+      if (unpacked.parentLID === targetParentLID) {
+        if (unpacked.index > maxChildIndex) maxChildIndex = unpacked.index;
       }
     }
+    if (
+      targetParentLID === undefined &&
+      (!unpacked || unpacked.parentLID === undefined) &&
+      typeof n.x === "number" &&
+      typeof n.y === "number"
+    ) {
+      if (!hasRootCoords) {
+        hasRootCoords = true;
+        minRootX = n.x;
+        maxRootY = n.y;
+      } else {
+        if (n.x < minRootX) minRootX = n.x;
+        if (n.y > maxRootY) maxRootY = n.y;
+      }
+    }
+  }
+
+  const allocateBoardLID = (): number => {
+    let candidate = Math.max(1, maxBoardLID + 1);
+    while (candidate <= S_BITMASKS.LID_MASK && usedLIDs.has(candidate)) {
+      candidate++;
+    }
+    if (candidate > S_BITMASKS.LID_MASK) {
+      candidate = 1;
+      while (candidate <= S_BITMASKS.LID_MASK && usedLIDs.has(candidate)) {
+        candidate++;
+      }
+    }
+    return candidate <= S_BITMASKS.LID_MASK ? candidate : 1;
+  };
+
+  let finalS: number;
+  if (typeof customS === "number" && !isNaN(customS)) {
+    const requestedLID = extractLIDFromS(customS);
+    const chosenLID =
+      requestedLID > 0 && !usedLIDs.has(requestedLID)
+        ? requestedLID
+        : allocateBoardLID();
+    finalS = patchLIDInS(customS, chosenLID);
+  } else {
+    finalS = patchLIDInS(undefined, allocateBoardLID());
   }
 
   const finalIndex =
@@ -233,11 +315,14 @@ export async function createQuickNode(input: QuickAddNodeInput) {
     T: 1, // TEXT_EDIT
     pI: pageFilter,
     L: newL,
+    s: finalS,
+    v: 1,
     lU: new Date(),
   };
 
-  if (typeof customS === "number" && !isNaN(customS)) {
-    nodeData.s = patchLIDInS(customS, extractLIDFromS(customS));
+  if (targetParentLID === undefined) {
+    nodeData.x = hasRootCoords ? minRootX : 0;
+    nodeData.y = hasRootCoords ? maxRootY + 120 : 0;
   }
 
   if (targetUserId && isValidObjectId(targetUserId)) {
