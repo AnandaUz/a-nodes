@@ -268,11 +268,28 @@ export interface IOutFrameData {
 
 export interface ILinkDB {
   t: number;
+  tId?: string | undefined;
   c?: string | undefined;
   w?: number | undefined;
   a?: 0 | 1 | undefined;
   d?: 0 | 1 | 2 | undefined;
 }
+
+export interface ILinkStyle {
+  c?: string | undefined;
+  w?: number | undefined;
+  a: 0 | 1;
+  d: 0 | 1 | 2;
+}
+
+export const DEFAULT_LINK_COLOR = "#64748b";
+
+export const DEFAULT_LINK_STYLE: Readonly<ILinkStyle> = {
+  c: undefined,
+  w: 1,
+  a: 1,
+  d: 0,
+};
 
 export type DirtyFieldGroup =
   | "text"
@@ -681,6 +698,7 @@ export function toDB(node: ILNode): INodeSnapshot {
       url: node.exData.url ?? undefined,
       h: node.exData.h ?? undefined,
       hh: node.exData.hh ?? undefined,
+      shape: node.exData.shape ?? undefined,
     };
   }
   if (node.isLockedInOutFrame) {
@@ -773,6 +791,69 @@ export function computeDirtyFieldGroups(
   return dirty;
 }
 
+export const DIRTY_FIELD_GROUP_KEYS: Record<
+  DirtyFieldGroup,
+  readonly (keyof INodeDB)[]
+> = {
+  text: ["t"],
+  pos: ["x", "y"],
+  structure: ["L", "A", "c", "pI", "T", "f"],
+  sFlags: ["s"],
+  repeat: ["D"],
+  pageSettings: ["P"],
+  io: ["i", "o"],
+  flags: ["inTrash"],
+  styles: ["exData"],
+  links: ["K"],
+  deadline: ["deadline", "dayCount"],
+  plan: ["planY", "planReroute"],
+};
+
+export function buildPostponedSyncedSnapshot(
+  prevBaseline: INodeDB | undefined,
+  sentDb: INodeDB,
+  serverSnap: INodeDB,
+  prevBaseV: number | undefined,
+): {
+  snapshot: INodeDB;
+  hasPostponedRemoteGroups: boolean;
+  safeBaseV: number;
+} {
+  const { dirtyFields: _df, baseS: _bs, restore: _r, ...cleanServer } = serverSnap;
+  const { dirtyFields: _sdf, baseS: _sbs, restore: _sr, ...cleanSent } = sentDb;
+  const baseFallback: INodeDB = prevBaseline ?? cleanSent;
+  const postponedGroups = computeDirtyFieldGroups(cleanSent, cleanServer);
+  const result: INodeDB = { ...cleanServer };
+
+  for (const group of postponedGroups) {
+    for (const key of DIRTY_FIELD_GROUP_KEYS[group]) {
+      const fallbackVal = baseFallback[key];
+      if (fallbackVal !== undefined) {
+        (result as Record<string, unknown>)[key] = fallbackVal;
+      } else {
+        delete (result as Record<string, unknown>)[key];
+      }
+    }
+  }
+
+  const serverV = typeof serverSnap.v === "number" ? serverSnap.v : 1;
+  const hasPostponedRemoteGroups = postponedGroups.length > 0;
+  const safeBaseV = hasPostponedRemoteGroups
+    ? typeof prevBaseV === "number" && prevBaseV < serverV
+      ? prevBaseV
+      : Math.max(0, serverV - 1)
+    : serverV;
+
+  result.v = safeBaseV;
+  result.baseV = safeBaseV;
+
+  return {
+    snapshot: result,
+    hasPostponedRemoteGroups,
+    safeBaseV,
+  };
+}
+
 export function toDBWithDirtyFields(node: ILNode): INodeSnapshot {
   const snap = toDB(node);
   if (node.lastSyncedSnapshot) {
@@ -843,6 +924,7 @@ export function fromDB(db: INodeSnapshot | INodeDB, node: ILNode) {
       url: db.exData.url,
       h: db.exData.h,
       hh: db.exData.hh,
+      shape: db.exData.shape,
     };
   } else {
     node.exData = undefined;

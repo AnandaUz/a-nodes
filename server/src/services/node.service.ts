@@ -9,6 +9,8 @@ import {
   S_BITMASKS,
   unpackL,
   packL,
+  unpackP,
+  packP,
   extractMainNodeLIDFromA,
   patchMainNodeLIDInA,
 } from "../../../shared/types/INodeDB";
@@ -312,28 +314,34 @@ export async function bulkSaveNodes(
   const usedLIDToIdByDesk = new Map<string, Map<number, string>>();
   const maxLIDByDesk = new Map<string, number>();
 
-  for (const desk of candidateDesks) {
-    const filter =
-      desk === "root"
-        ? { pI: null, UI: userObjectId, inTrash: { $ne: true } }
-        : { pI: new mongoose.Types.ObjectId(desk), inTrash: { $ne: true } };
-    const deskDocs = (await Node.find(filter)
-      .select("_id s")
-      .lean<{ _id: mongoose.Types.ObjectId; s?: number | null }[]>()) || [];
-    const usedMap = new Map<number, string>();
-    let maxLID = 0;
-    if (Array.isArray(deskDocs)) {
-      for (const d of deskDocs) {
-        const lid = extractLIDFromS(d.s);
-        if (lid && lid > 0) {
-          usedMap.set(lid, String(d._id));
-          if (lid > maxLID) maxLID = lid;
+  const loadDeskLIDState = async (desks: Iterable<string>) => {
+    for (const desk of desks) {
+      const filter =
+        desk === "root"
+          ? { pI: null, UI: userObjectId, inTrash: { $ne: true } }
+          : { pI: new mongoose.Types.ObjectId(desk), inTrash: { $ne: true } };
+      const deskDocs =
+        (await Node.find(filter)
+          .select("_id s")
+          .lean<{ _id: mongoose.Types.ObjectId; s?: number | null }[]>()) ||
+        [];
+      const usedMap = new Map<number, string>();
+      let maxLID = 0;
+      if (Array.isArray(deskDocs)) {
+        for (const d of deskDocs) {
+          const lid = extractLIDFromS(d.s);
+          if (lid && lid > 0) {
+            usedMap.set(lid, String(d._id));
+            if (lid > maxLID) maxLID = lid;
+          }
         }
       }
+      usedLIDToIdByDesk.set(desk, usedMap);
+      maxLIDByDesk.set(desk, maxLID);
     }
-    usedLIDToIdByDesk.set(desk, usedMap);
-    maxLIDByDesk.set(desk, maxLID);
-  }
+  };
+
+  await loadDeskLIDState(candidateDesks);
 
   const reassignedLIDs: Record<string, number> = {};
   const batchRemapByDesk = new Map<string, Map<number, number>>();
@@ -344,6 +352,12 @@ export async function bulkSaveNodes(
   ) => {
     const ops: mongoose.AnyBulkWriteOperation<LeanExistingNode>[] = [];
     const opOrigIndexes: number[] = [];
+    const pendingMergedMeta: Array<{
+      idStr: string;
+      existingDoc: LeanExistingNode | undefined;
+      nextV: number;
+      opIdx: number;
+    }> = [];
     let existingOpsCount = 0;
 
     for (const index of targetIndexes) {
@@ -672,20 +686,12 @@ export async function bulkSaveNodes(
       expectedVersionByOrigIdx.set(index, nextV);
 
       if (idStr && mergedNodeIds.has(idStr)) {
-        const mergedDoc: Record<string, any> = {
-          ...existingDoc,
-          ...setFields,
-          _id: idStr,
-          v: nextV,
-          lU: now,
-        };
-        for (const key of Object.keys(unsetFields)) {
-          delete mergedDoc[key];
-        }
-        delete mergedDoc.UI;
-        delete mergedDoc.__v;
-        delete mergedDoc.lastOpId;
-        mergedDocsById.set(idStr, mergedDoc);
+        pendingMergedMeta.push({
+          idStr,
+          existingDoc,
+          nextV,
+          opIdx: ops.length,
+        });
       }
 
       opOrigIndexes.push(index);
@@ -705,33 +711,113 @@ export async function bulkSaveNodes(
         if (origIdx === undefined) continue;
         const desk = effectiveDeskByOrigIdx.get(origIdx) ?? "root";
         const remap = batchRemapByDesk.get(desk);
-        if (!remap || remap.size === 0) continue;
+        const rawNodeId = nodes[origIdx]?._id;
+        const nodeIdStr =
+          rawNodeId && isValidObjectId(String(rawNodeId))
+            ? String(rawNodeId)
+            : undefined;
+        const ownDeskRemap = nodeIdStr
+          ? batchRemapByDesk.get(nodeIdStr)
+          : undefined;
+        const hasDeskRemap = Boolean(remap && remap.size > 0);
+        const hasOwnDeskRemap = Boolean(ownDeskRemap && ownDeskRemap.size > 0);
+        if (!hasDeskRemap && !hasOwnDeskRemap) continue;
+
         const update = (op as any)?.updateOne?.update;
         if (!update || !update.$set) continue;
 
-        const rawL = update.$set["L"];
-        if (rawL !== undefined && rawL !== null) {
-          const unpacked = unpackL(rawL);
-          if (unpacked.parentLID && remap.has(unpacked.parentLID)) {
-            const newParentLID = remap.get(unpacked.parentLID);
-            update.$set["L"] = packL(unpacked.tab, unpacked.index, newParentLID);
+        if (remap && remap.size > 0) {
+          const rawL = update.$set["L"];
+          if (rawL !== undefined && rawL !== null) {
+            const unpacked = unpackL(rawL);
+            if (unpacked.parentLID && remap.has(unpacked.parentLID)) {
+              const newParentLID = remap.get(unpacked.parentLID);
+              update.$set["L"] = packL(
+                unpacked.tab,
+                unpacked.index,
+                newParentLID,
+              );
+            }
+          }
+
+          const rawF = update.$set["f"];
+          if (Array.isArray(rawF)) {
+            update.$set["f"] = rawF.map(
+              (pLid: number) => remap.get(pLid) ?? pLid,
+            );
+          }
+
+          const rawA = update.$set["A"];
+          if (rawA !== undefined && rawA !== null) {
+            const mainLID = extractMainNodeLIDFromA(rawA);
+            if (mainLID && remap.has(mainLID)) {
+              const newMainLID = remap.get(mainLID);
+              update.$set["A"] = patchMainNodeLIDInA(rawA, newMainLID);
+            }
+          }
+
+          const rawK = update.$set["K"];
+          if (Array.isArray(rawK)) {
+            update.$set["K"] = rawK.map((link: any) => {
+              if (
+                link &&
+                typeof link === "object" &&
+                !link.tId &&
+                typeof link.t === "number" &&
+                remap.has(link.t)
+              ) {
+                return { ...link, t: remap.get(link.t) };
+              }
+              return link;
+            });
           }
         }
 
-        const rawF = update.$set["f"];
-        if (Array.isArray(rawF)) {
-          update.$set["f"] = rawF.map((pLid: number) => remap.get(pLid) ?? pLid);
-        }
-
-        const rawA = update.$set["A"];
-        if (rawA !== undefined && rawA !== null) {
-          const mainLID = extractMainNodeLIDFromA(rawA);
-          if (mainLID && remap.has(mainLID)) {
-            const newMainLID = remap.get(mainLID);
-            update.$set["A"] = patchMainNodeLIDInA(rawA, newMainLID);
+        if (ownDeskRemap && ownDeskRemap.size > 0) {
+          const rawP = update.$set["P"];
+          if (rawP !== undefined && rawP !== null) {
+            const unpackedP = unpackP(rawP);
+            if (
+              unpackedP.selectedOutLID &&
+              ownDeskRemap.has(unpackedP.selectedOutLID)
+            ) {
+              const newSelectedOutLID = ownDeskRemap.get(
+                unpackedP.selectedOutLID,
+              );
+              const packedP = packP(newSelectedOutLID, unpackedP.outLimit);
+              if (packedP !== null) {
+                update.$set["P"] = packedP;
+              } else {
+                delete update.$set["P"];
+                if (!update.$unset) update.$unset = {};
+                update.$unset["P"] = "";
+              }
+            }
           }
         }
       }
+    }
+
+    for (const meta of pendingMergedMeta) {
+      const update = (ops[meta.opIdx] as any)?.updateOne?.update as
+        | { $set?: Record<string, any>; $unset?: Record<string, string> }
+        | undefined;
+      const finalSet = update?.$set ?? {};
+      const finalUnset = update?.$unset ?? {};
+      const mergedDoc: Record<string, any> = {
+        ...meta.existingDoc,
+        ...finalSet,
+        _id: meta.idStr,
+        v: meta.nextV,
+        lU: now,
+      };
+      for (const key of Object.keys(finalUnset)) {
+        delete mergedDoc[key];
+      }
+      delete mergedDoc.UI;
+      delete mergedDoc.__v;
+      delete mergedDoc.lastOpId;
+      mergedDocsById.set(meta.idStr, mergedDoc);
     }
 
     return { ops, opOrigIndexes, existingOpsCount };
@@ -869,6 +955,12 @@ export async function bulkSaveNodes(
     if (currentTargetIndexes.length === 0) {
       break;
     }
+
+    const retryDesks = new Set<string>();
+    for (const idx of currentTargetIndexes) {
+      retryDesks.add(effectiveDeskByOrigIdx.get(idx) ?? "root");
+    }
+    await loadDeskLIDState(retryDesks);
   }
 
   if (

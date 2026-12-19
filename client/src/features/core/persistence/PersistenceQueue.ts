@@ -4,6 +4,7 @@ import { applyIncomingState } from "@/features/nodes/incomingStateApplier";
 import {
   toDBWithDirtyFields,
   patchLIDInS,
+  buildPostponedSyncedSnapshot,
   type INodeDB,
 } from "@shared/types/INodeDB";
 import Tools from "../Tools";
@@ -373,6 +374,8 @@ export class PersistenceQueue {
           if (updateDate) {
             targetNode.lastUpdate = updateDate;
           }
+          const prevBaseV = targetNode.baseV ?? targetNode.v;
+          const prevSynced = targetNode.lastSyncedSnapshot;
           const nextV = versions?.[savedId];
           if (typeof nextV === "number") {
             targetNode.v = nextV;
@@ -417,11 +420,26 @@ export class PersistenceQueue {
               this.dirtyNodes.has(targetNode);
 
             if (isEditing) {
-              applyIncomingState(targetNode, mergedDoc, {
+              const applyResult = applyIncomingState(targetNode, mergedDoc, {
                 source: "saveResponse",
                 isProtected: true,
               });
-              targetNode.lastSyncedSnapshot = serverSnap;
+              if (applyResult === "postponed") {
+                const { snapshot, hasPostponedRemoteGroups, safeBaseV } =
+                  buildPostponedSyncedSnapshot(
+                    prevSynced,
+                    item.db,
+                    serverSnap,
+                    prevBaseV,
+                  );
+                targetNode.lastSyncedSnapshot = snapshot;
+                if (hasPostponedRemoteGroups) {
+                  targetNode.v = safeBaseV;
+                  targetNode.baseV = safeBaseV;
+                }
+              } else if (applyResult === "applied") {
+                targetNode.lastSyncedSnapshot = serverSnap;
+              }
             } else {
               applyIncomingState(targetNode, mergedDoc, {
                 source: "saveResponse",

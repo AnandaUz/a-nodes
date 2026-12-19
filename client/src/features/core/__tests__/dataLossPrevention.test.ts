@@ -902,11 +902,11 @@ describe("Anti-Data-Loss Suite: гарантии сохранности данн
     expect(sp.hasFlushedOnUnload).toBe(true);
   });
 
-  it("17. суммарный объём keepalive-запросов не превышает лимит и корректно чанкуется", async () => {
+  it("17. суммарный объём keepalive-запросов не превышает глобальный лимит 64 КБ", async () => {
     const { flushPendingViaKeepalive } = await import("../persistenceKeepalive");
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
 
-    // Создаём 50 нод с крупным текстом, чтобы превысить 48 КБ
+    // Создаём 50 нод с крупным текстом, чтобы превысить бюджет одного keepalive-запроса
     const bigNodes: any[] = [];
     for (let i = 0; i < 50; i++) {
       bigNodes.push({
@@ -921,13 +921,14 @@ describe("Anti-Data-Loss Suite: гарантии сохранности данн
 
     flushPendingViaKeepalive(bigNodes, [], "mock-token");
 
-    // Запросы отправлены, каждый чанк строго меньше 56 КБ
-    expect(fetchSpy.mock.calls.length).toBeGreaterThan(1);
+    // Отправляется ровно один keepalive-запрос в рамках глобального лимита (остаток дошлётся из localStorage-бэкапа)
+    expect(fetchSpy.mock.calls.length).toBe(1);
+    let totalBytes = 0;
     for (const call of fetchSpy.mock.calls) {
       const body = (call[1] as any)?.body;
-      const bytes = new TextEncoder().encode(String(body)).length;
-      expect(bytes).toBeLessThanOrEqual(56 * 1024);
+      totalBytes += new TextEncoder().encode(String(body)).length;
     }
+    expect(totalBytes).toBeLessThanOrEqual(56 * 1024);
   });
 
   it("18. initHydration только читает мутации из стора: перенос и удаление орфанов — зона ответственности стора", async () => {
