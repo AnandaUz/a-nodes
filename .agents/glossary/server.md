@@ -11,7 +11,7 @@ Backend-слой на Express 5 + Mongoose: авторизация, многоп
 ### Code References
 
 - **Server**:
-  - [node.service.ts](file:///a:/a-node_2.0/server/src/services/node.service.ts) — Фасад и запись (`bulkSaveNodes`, удаление, миграция `UI`) + реэкспорт подсервисов.
+  - [node.service.ts](file:///a:/a-node_2.0/server/src/services/node.service.ts) — Фасад и запись (`bulkSaveNodes` с частичными патчами `dirtyFields`, удаление, миграция `UI`) + реэкспорт подсервисов.
   - [nodeAccess.service.ts](file:///a:/a-node_2.0/server/src/services/nodeAccess.service.ts) — Проверка прав и владения страницами (`canUserAccessPage`, `getUserPageIds`).
   - [nodeRead.service.ts](file:///a:/a-node_2.0/server/src/services/nodeRead.service.ts) — Загрузка доски, дельта-синхронизация, кросс-досковые клоны и хлебные крошки.
   - [nodeOutProjection.service.ts](file:///a:/a-node_2.0/server/src/services/nodeOutProjection.service.ts) — Динамическая проекция OUT-фреймов (`buildPagesOutProjections`, `invalidatePageOutCache`, `touchPagesForOutDelta`).

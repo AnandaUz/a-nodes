@@ -12,6 +12,7 @@ import {
   toDB,
   fromDB,
   toDBWithDirtyFields,
+  toDBPatch,
   S_BITMASKS,
   type INodeDB,
   type ILNode,
@@ -324,6 +325,76 @@ describe("Контракт календарных дат и упаковки б�
       expect(
         computeDirtyFieldGroups(base, { ...base, planReroute: true }),
       ).toEqual(["plan"]);
+    });
+
+    it("toDBPatch формирует минимальный патч без неизменённого текста и связей и полный снимок для новых/восстанавливаемых нод", () => {
+      const bigText = "A".repeat(50 * 1024);
+      const links = [{ t: 12, c: "#ff0000" }];
+      const node = {
+        _id: "node-patch-1",
+        pageId: "page-1",
+        type: 1,
+        title: bigText,
+        x: 10,
+        y: 20,
+        v: 3,
+        baseV: 3,
+        lID: 5,
+        deadline: "2026-12-30",
+        dayCount: 2,
+        links: { toDB: () => links },
+        frame: { isFrame: false, parents: new Set(), pack: () => null },
+        repeatMode: { mode: 0, date: null },
+        list: { tab: 0, index: 0, isListOpen: true, isHiddenOpen: false },
+      } as unknown as ILNode;
+
+      // Новая нода без lastSyncedSnapshot -> полный снимок
+      const fullForNew = toDBPatch(node);
+      expect(fullForNew.t).toBe(bigText);
+      expect(fullForNew.K).toEqual(links);
+      expect(fullForNew.dirtyFields).toBeUndefined();
+
+      // Зафиксируем базовый снимок и сдвинем координаты
+      node.lastSyncedSnapshot = toDB(node);
+      node.x = 250;
+      node.y = 350;
+
+      const posPatch = toDBPatch(node);
+      expect(posPatch._id).toBe("node-patch-1");
+      expect(posPatch.pI).toBe("page-1");
+      expect(posPatch.v).toBe(3);
+      expect(posPatch.baseV).toBe(3);
+      expect(posPatch.dirtyFields).toEqual(["pos"]);
+      expect(posPatch.x).toBe(250);
+      expect(posPatch.y).toBe(350);
+      expect("t" in posPatch).toBe(false);
+      expect("K" in posPatch).toBe(false);
+      expect("L" in posPatch).toBe(false);
+      expect("s" in posPatch).toBe(false);
+
+      // Очистка дедлайна -> null для полей группы deadline
+      node.lastSyncedSnapshot = toDB(node);
+      node.deadline = null;
+      node.dayCount = 0;
+
+      const deadlinePatch = toDBPatch(node);
+      expect(deadlinePatch.dirtyFields).toEqual(["deadline"]);
+      expect(deadlinePatch.deadline).toBeNull();
+      expect(deadlinePatch.dayCount).toBeNull();
+      expect("t" in deadlinePatch).toBe(false);
+
+      // Холостой сейв без изменений -> пустой dirtyFields
+      node.lastSyncedSnapshot = toDB(node);
+      const emptyPatch = toDBPatch(node);
+      expect(emptyPatch.dirtyFields).toEqual([]);
+      expect("x" in emptyPatch).toBe(false);
+      expect("t" in emptyPatch).toBe(false);
+
+      // Восстановление из корзины -> полный снимок
+      node.pendingRestore = true;
+      const restoreSnap = toDBPatch(node);
+      expect(restoreSnap.restore).toBe(true);
+      expect(restoreSnap.t).toBe(bigText);
     });
   });
 });

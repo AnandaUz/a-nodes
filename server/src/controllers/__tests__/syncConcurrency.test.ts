@@ -254,13 +254,21 @@ describe("Конкурентная синхронизация и версион�
     const ops = (Node.bulkWrite as any).mock.calls[0][0];
     const updateOp = ops[0].updateOne;
 
-    // Текст и стили Браузера A сохранены, новые координаты Браузера B применены
-    expect(updateOp.update.$set.t).toBe("Обновлённый текст из Браузера A");
-    expect(updateOp.update.$set.exData).toEqual({ bgColor: "#ffe4b5" });
+    // Текст и стили Браузера A не затрагиваются в $set, новые координаты Браузера B применены
+    expect(updateOp.update.$set.t).toBeUndefined();
+    expect(updateOp.update.$set.exData).toBeUndefined();
     expect(updateOp.update.$set.x).toBe(420);
     expect(updateOp.update.$set.y).toBe(310);
     expect(updateOp.update.$inc.v).toBe(1);
     expect(updateOp.update.$set.dirtyFields).toBeUndefined();
+    expect(res.mergedNodes?.[0]).toMatchObject({
+      _id: nodeId,
+      t: "Обновлённый текст из Браузера A",
+      exData: { bgColor: "#ffe4b5" },
+      x: 420,
+      y: 310,
+      v: 3,
+    });
 
     // Сервер возвращает новую версию v = 3 для актуализации клиента
     expect(res.versions).toEqual({ [nodeId]: 3 });
@@ -309,8 +317,15 @@ describe("Конкурентная синхронизация и версион�
     const updateOp = ops[0].updateOne;
 
     expect(updateOp.update.$set.t).toBe("Новый текст от Браузера B");
-    expect(updateOp.update.$set.x).toBe(600);
-    expect(updateOp.update.$set.y).toBe(700);
+    expect(updateOp.update.$set.x).toBeUndefined();
+    expect(updateOp.update.$set.y).toBeUndefined();
+    expect(res.mergedNodes?.[0]).toMatchObject({
+      _id: nodeId,
+      t: "Новый текст от Браузера B",
+      x: 600,
+      y: 700,
+      v: 6,
+    });
     expect(res.versions).toEqual({ [nodeId]: 6 });
   });
 
@@ -733,7 +748,7 @@ describe("Конкурентная синхронизация и версион�
     expect(Node.bulkWrite).toHaveBeenCalledTimes(1);
     const ops = (Node.bulkWrite as any).mock.calls[0][0];
     const updateOp = ops[0].updateOne;
-    expect(updateOp.update.$set.deadline).toBe("2026-12-30");
+    expect(updateOp.update.$set.deadline).toBeUndefined();
     expect(updateOp.update.$set.planY).toBe(220);
   });
 
@@ -777,10 +792,10 @@ describe("Конкурентная синхронизация и версион�
     const ops = (Node.bulkWrite as any).mock.calls[0][0];
     const setFields = ops[0].updateOne.update.$set;
     expect(setFields.t).toBe("Новый текст");
-    expect(setFields.deadline).toBe("2026-12-31");
-    expect(setFields.dayCount).toBe(3);
-    expect(setFields.planY).toBe(420);
-    expect(setFields.planReroute).toBe(true);
+    expect(setFields.deadline).toBeUndefined();
+    expect(setFields.dayCount).toBeUndefined();
+    expect(setFields.planY).toBeUndefined();
+    expect(setFields.planReroute).toBeUndefined();
 
     expect(result.mergedNodes).toHaveLength(1);
     expect(result.mergedNodes?.[0]).toMatchObject({
@@ -861,7 +876,13 @@ describe("Конкурентная синхронизация и версион�
     const retryOps = (Node.bulkWrite as any).mock.calls[1][0];
     expect(retryOps[0].updateOne.filter.v).toBe(2);
     expect(retryOps[0].updateOne.update.$set.t).toBe("Обновлённый");
-    expect(retryOps[0].updateOne.update.$set.x).toBe(200);
+    expect(retryOps[0].updateOne.update.$set.x).toBeUndefined();
+    expect(result.mergedNodes?.[0]).toMatchObject({
+      _id: nodeId,
+      t: "Обновлённый",
+      x: 200,
+      v: 3,
+    });
     expect(result.versions[nodeId]).toBe(3);
   });
 

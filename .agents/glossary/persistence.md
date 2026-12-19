@@ -19,7 +19,7 @@
 
 - **Client**:
   - [serverPersistence.ts](file:///a:/a-node_2.0/client/src/features/core/serverPersistence.ts) — Дебаунс-сохранение, `applyDelta`, обработка ошибок и keepalive.
-  - [PersistenceQueue.ts](file:///a:/a-node_2.0/client/src/features/core/persistence/PersistenceQueue.ts) — Очередь исходящих мутаций, батчинг и повторные попытки с backoff.
+  - [PersistenceQueue.ts](file:///a:/a-node_2.0/client/src/features/core/persistence/PersistenceQueue.ts) — Очередь исходящих мутаций, батчинг частичных патчей (`toDBPatch`), мёрж `lastSyncedSnapshot` и повторные попытки с backoff.
   - [PersistenceSaver.ts](file:///a:/a-node_2.0/client/src/features/core/persistence/PersistenceSaver.ts) — Дебаунс-сохранение батчей, генерация и переиспользование `X-Mutation-Id` при ретраях.
   - [PersistenceHydrator.ts](file:///a:/a-node_2.0/client/src/features/core/persistence/PersistenceHydrator.ts) — Гидратация графа узлов из кэша IndexedDB и сервера.
   - [PersistenceDeltaSync.ts](file:///a:/a-node_2.0/client/src/features/core/persistence/PersistenceDeltaSync.ts) — Точечная синхронизация дельт и слияние изменений.

@@ -386,6 +386,32 @@ export async function bulkSaveNodes(
         continue;
       }
 
+      const dirtyGroups =
+        existingDoc && !isRestoring && Array.isArray(node.dirtyFields)
+          ? new Set<string>(
+              node.dirtyFields.filter(
+                (g: unknown): g is string => typeof g === "string",
+              ),
+            )
+          : null;
+
+      if (existingDoc && !isRestoring && dirtyGroups && dirtyGroups.size === 0) {
+        if (idStr) {
+          const currentV = typeof existingDoc.v === "number" ? existingDoc.v : 1;
+          versions[idStr] = currentV;
+          upsertedByOriginalIndex.set(index, idStr);
+        }
+        continue;
+      }
+
+      const allowedDirtyFields = dirtyGroups
+        ? new Set<string>(
+            Array.from(dirtyGroups).flatMap(
+              (group) => DIRTY_GROUP_FIELDS[group] ?? [],
+            ),
+          )
+        : null;
+
       const targetPageId = updateData.pI ?? updateData.pageId;
       if (
         targetPageId &&
@@ -407,6 +433,7 @@ export async function bulkSaveNodes(
 
       for (const [key, value] of Object.entries(updateData)) {
         if (!ALLOWED_NODE_FIELDS.has(key)) continue;
+        if (allowedDirtyFields && !allowedDirtyFields.has(key)) continue;
         if (value === null) {
           unsetFields[key] = "";
         } else {
@@ -423,16 +450,18 @@ export async function bulkSaveNodes(
       if (setFields.T !== undefined && setFields.T !== null)
         setFields.T = Number(setFields.T);
 
-      const rawPI = updateData.pI ?? updateData.pageId;
-      if (rawPI === "root" || rawPI === "") {
-        delete setFields.pI;
-        unsetFields.pI = "";
-      } else if (rawPI !== undefined) {
-        if (isValidObjectId(String(rawPI))) {
-          setFields.pI = new mongoose.Types.ObjectId(String(rawPI));
-        } else {
+      if (!allowedDirtyFields || allowedDirtyFields.has("pI")) {
+        const rawPI = updateData.pI ?? updateData.pageId;
+        if (rawPI === "root" || rawPI === "") {
           delete setFields.pI;
           unsetFields.pI = "";
+        } else if (rawPI !== undefined) {
+          if (isValidObjectId(String(rawPI))) {
+            setFields.pI = new mongoose.Types.ObjectId(String(rawPI));
+          } else {
+            delete setFields.pI;
+            unsetFields.pI = "";
+          }
         }
       }
 
@@ -450,14 +479,20 @@ export async function bulkSaveNodes(
           : "root";
       effectiveDeskByOrigIdx.set(index, resolvedDesk);
 
-      if (isRootNode || effectiveType === 4) {
-        setFields.UI = userObjectId;
-        delete unsetFields.UI;
-      } else {
-        if (existingDoc?.UI) {
-          unsetFields.UI = "";
+      if (
+        !allowedDirtyFields ||
+        allowedDirtyFields.has("pI") ||
+        allowedDirtyFields.has("T")
+      ) {
+        if (isRootNode || effectiveType === 4) {
+          setFields.UI = userObjectId;
+          delete unsetFields.UI;
+        } else {
+          if (existingDoc?.UI) {
+            unsetFields.UI = "";
+          }
+          delete setFields.UI;
         }
-        delete setFields.UI;
       }
 
       if (setFields.c !== undefined) {
@@ -493,34 +528,8 @@ export async function bulkSaveNodes(
         if (idStr) {
           mergedNodeIds.add(idStr);
         }
-        const dirtyGroups = Array.isArray(node.dirtyFields)
-          ? new Set<string>(
-              node.dirtyFields.filter(
-                (g: unknown): g is string => typeof g === "string",
-              ),
-            )
-          : null;
 
         if (dirtyGroups && dirtyGroups.size > 0) {
-          for (const [groupName, fields] of Object.entries(
-            DIRTY_GROUP_FIELDS,
-          )) {
-            if (dirtyGroups.has(groupName)) continue;
-            for (const field of fields) {
-              if (field === "s" && dirtyGroups.has("sFlags")) continue;
-              if (field === "D" && dirtyGroups.has("repeat")) continue;
-              if (field === "P" && dirtyGroups.has("pageSettings")) continue;
-              if ((field === "i" || field === "o") && dirtyGroups.has("io"))
-                continue;
-              delete unsetFields[field];
-              const serverVal = existingDoc[field];
-              if (serverVal !== undefined && serverVal !== null) {
-                setFields[field] = serverVal;
-              } else {
-                delete setFields[field];
-              }
-            }
-          }
           if (!dirtyGroups.has("structure")) {
             delete setFields.UI;
             delete unsetFields.UI;
@@ -965,6 +974,7 @@ export async function bulkSaveNodes(
 
   if (
     validNodeIndexes.length === 0 &&
+    Object.keys(versions).length === 0 &&
     rejectedDeletedIds.length === 0 &&
     nodes.length > 0
   ) {
@@ -1014,7 +1024,7 @@ export async function bulkSaveNodes(
     }
   }
 
-  if (allSavedIds.length > 0) {
+  if (validNodeIndexes.length > 0 && allSavedIds.length > 0) {
     await Node.updateMany({ c: { $in: allSavedIds } }, { $set: { lU: now } });
 
     // Каскад для оригиналов клонов: находим страницы, где лежат их клоны

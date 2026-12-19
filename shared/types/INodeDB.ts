@@ -822,7 +822,11 @@ export function buildPostponedSyncedSnapshot(
   const { dirtyFields: _df, baseS: _bs, restore: _r, ...cleanServer } = serverSnap;
   const { dirtyFields: _sdf, baseS: _sbs, restore: _sr, ...cleanSent } = sentDb;
   const baseFallback: INodeDB = prevBaseline ?? cleanSent;
-  const postponedGroups = computeDirtyFieldGroups(cleanSent, cleanServer);
+  const effectiveSent: INodeDB =
+    prevBaseline && Array.isArray(sentDb.dirtyFields)
+      ? { ...prevBaseline, ...cleanSent }
+      : cleanSent;
+  const postponedGroups = computeDirtyFieldGroups(effectiveSent, cleanServer);
   const result: INodeDB = { ...cleanServer };
 
   for (const group of postponedGroups) {
@@ -866,6 +870,38 @@ export function toDBWithDirtyFields(node: ILNode): INodeSnapshot {
     }
   }
   return snap;
+}
+
+export function toDBPatch(node: ILNode): INodeSnapshot {
+  if (!node.lastSyncedSnapshot || node.baseV === undefined || node.pendingRestore) {
+    return toDBWithDirtyFields(node);
+  }
+  const fullSnap = toDB(node);
+  const dirtyFields = computeDirtyFieldGroups(node.lastSyncedSnapshot, fullSnap);
+  const patch: INodeSnapshot = {
+    _id: fullSnap._id,
+    pI: fullSnap.pI,
+    v: fullSnap.v,
+    baseV: fullSnap.baseV,
+    dirtyFields,
+  };
+  if (
+    (dirtyFields.includes("sFlags") || dirtyFields.includes("flags")) &&
+    (node.lastSyncedSnapshot.s ?? null) !== (fullSnap.s ?? null)
+  ) {
+    patch.baseS = node.lastSyncedSnapshot.s ?? 0;
+  }
+  for (const group of dirtyFields) {
+    for (const key of DIRTY_FIELD_GROUP_KEYS[group]) {
+      const value = fullSnap[key];
+      (patch as Record<string, unknown>)[key] = value === undefined ? null : value;
+    }
+  }
+  if (fullSnap.isLockedInOutFrame) {
+    patch.isLockedInOutFrame = true;
+    patch.outFrameLID = fullSnap.outFrameLID;
+  }
+  return patch;
 }
 
 interface INodeDBLegacyAliases {

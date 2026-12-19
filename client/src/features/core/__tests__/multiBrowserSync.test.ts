@@ -386,11 +386,14 @@ describe("multiBrowserSync: Комплексные сценарии синхро
 
     await (sp as any).saver.saveDirtyNodes();
 
-    // Проверяем, что во втором сохранении baseV = 4 и текст остался "Текст A" (не затер старым)
+    // Проверяем, что во втором сохранении baseV = 4, отправлен только патч pos и текст остался "Текст A" в снимке
     expect(secondSavePayload).toBeDefined();
     const secondNodeItem = secondSavePayload.find((n: any) => n._id === "node-conflict-1");
     expect(secondNodeItem.baseV).toBe(4);
-    expect(secondNodeItem.t).toBe("Текст A");
+    expect(secondNodeItem.dirtyFields).toEqual(["pos"]);
+    expect(secondNodeItem.x).toBe(250);
+    expect("t" in secondNodeItem).toBe(false);
+    expect(node.lastSyncedSnapshot?.t).toBe("Текст A");
   });
 
   it("сценарий 12: клиент применяет reassignedLIDs из ответа saveNodes и обновляет nodesByLID", async () => {

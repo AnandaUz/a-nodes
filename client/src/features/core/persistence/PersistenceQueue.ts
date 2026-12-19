@@ -3,6 +3,7 @@ import { applyPendingRemoteUpdate } from "@/features/nodes/nodeSnapshotDiff";
 import { applyIncomingState } from "@/features/nodes/incomingStateApplier";
 import {
   toDBWithDirtyFields,
+  toDBPatch,
   patchLIDInS,
   buildPostponedSyncedSnapshot,
   type INodeDB,
@@ -226,7 +227,7 @@ export class PersistenceQueue {
     const restoredList = restoredEntries.map(([, db]) => db);
     const dirtySnapshots = dirtyList.map((node) => ({
       node,
-      db: toDBWithDirtyFields(node),
+      db: toDBPatch(node),
     }));
 
     const itemsToSend: BatchItem[] = [];
@@ -375,7 +376,7 @@ export class PersistenceQueue {
             targetNode.lastUpdate = updateDate;
           }
           const prevBaseV = targetNode.baseV ?? targetNode.v;
-          const prevSynced = targetNode.lastSyncedSnapshot;
+          let prevSynced = targetNode.lastSyncedSnapshot;
           const nextV = versions?.[savedId];
           if (typeof nextV === "number") {
             targetNode.v = nextV;
@@ -394,6 +395,7 @@ export class PersistenceQueue {
                   ...targetNode.lastSyncedSnapshot,
                   s: patchLIDInS(targetNode.lastSyncedSnapshot.s, newLID),
                 };
+                prevSynced = targetNode.lastSyncedSnapshot;
               }
             }
           }
@@ -449,8 +451,14 @@ export class PersistenceQueue {
               targetNode.lastSyncedSnapshot = serverSnap;
             }
           } else {
-            const { dirtyFields: _ignoredDirty, ...cleanSynced } = item.db;
+            const {
+              dirtyFields: _ignoredDirty,
+              baseS: _ignoredBaseS,
+              restore: _ignoredRestore,
+              ...cleanSynced
+            } = item.db;
             targetNode.lastSyncedSnapshot = {
+              ...(prevSynced ?? {}),
               ...cleanSynced,
               _id: savedId,
               ...(typeof targetNode.v === "number"
