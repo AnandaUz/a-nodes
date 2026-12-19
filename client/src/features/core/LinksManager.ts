@@ -1,6 +1,13 @@
-import type { ILinkDB } from "@shared/types/INodeDB";
+import {
+  DEFAULT_LINK_COLOR,
+  DEFAULT_LINK_STYLE,
+  type ILinkDB,
+  type ILinkStyle,
+} from "@shared/types/INodeDB";
 import type { LNode } from "@/features/nodes/LNode/LNode";
 import { core, EVENTS } from "./core";
+
+export { DEFAULT_LINK_STYLE, type ILinkStyle };
 
 export interface ILinkKey {
   sourceLID: number;
@@ -11,21 +18,8 @@ export interface ILinkRef extends ILinkKey {
   link: ILinkDB;
 }
 
-export interface ILinkStyle {
-  c?: string | undefined;
-  w?: number | undefined;
-  a: 0 | 1;
-  d: 0 | 1 | 2;
-}
-
-export const DEFAULT_LINK_STYLE: Readonly<ILinkStyle> = {
-  c: undefined,
-  w: 2,
-  a: 1,
-  d: 0,
-};
-
-const STORAGE_KEY_DEFAULT_STYLE = "a-node:defaultLinkStyle";
+const STORAGE_KEY_DEFAULT_STYLE = "a-node:defaultLinkStyle:v2";
+const LEGACY_STORAGE_KEY_DEFAULT_STYLE = "a-node:defaultLinkStyle";
 
 function linkKeyStr(sourceLID: number, index: number): string {
   return `${sourceLID}:${index}`;
@@ -50,11 +44,17 @@ export class LinksManager {
   private loadDefaultStyle(): void {
     try {
       if (typeof localStorage === "undefined") return;
+      localStorage.removeItem(LEGACY_STORAGE_KEY_DEFAULT_STYLE);
       const raw = localStorage.getItem(STORAGE_KEY_DEFAULT_STYLE);
       if (!raw) return;
       const parsed = JSON.parse(raw) as Partial<ILinkStyle>;
       this.defaultStyle = {
-        c: typeof parsed.c === "string" && parsed.c !== "" ? parsed.c : undefined,
+        c:
+          typeof parsed.c === "string" &&
+          parsed.c !== "" &&
+          parsed.c !== DEFAULT_LINK_COLOR
+            ? parsed.c
+            : undefined,
         w:
           typeof parsed.w === "number" && Number.isFinite(parsed.w) && parsed.w > 0
             ? parsed.w
@@ -88,7 +88,12 @@ export class LinksManager {
 
   setDefaultStyle(patch: Partial<ILinkStyle>): void {
     this.defaultStyle = {
-      c: "c" in patch ? (patch.c || undefined) : this.defaultStyle.c,
+      c:
+        "c" in patch
+          ? patch.c && patch.c !== DEFAULT_LINK_COLOR
+            ? patch.c
+            : undefined
+          : this.defaultStyle.c,
       w:
         "w" in patch
           ? patch.w && Number.isFinite(patch.w) && patch.w > 0

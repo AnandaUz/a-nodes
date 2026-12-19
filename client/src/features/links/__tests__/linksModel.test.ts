@@ -80,7 +80,7 @@ describe("Модель связей (Блок А)", () => {
 
     const db = toDB(node);
     expect(db.K).toEqual([
-      { t: 20, c: "#ff0000", w: 3, a: 1, d: 0 },
+      { t: 20, c: "#ff0000", w: 3 },
       { t: 20, a: 0, d: 2 },
     ]);
 
@@ -241,5 +241,47 @@ describe("Модель связей (Блок А)", () => {
     core.history.undo();
     expect(a.links.items).toHaveLength(1);
     expect(m.links.items).toHaveLength(1);
+  });
+
+  it("не сохраняет поля стиля, равные значениям по умолчанию, и подставляет их при чтении", () => {
+    const n1 = makeNode(1);
+    makeNode(2);
+
+    core.links.add(n1, {
+      t: 2,
+      c: "#64748b",
+      w: DEFAULT_LINK_STYLE.w,
+      a: DEFAULT_LINK_STYLE.a,
+      d: DEFAULT_LINK_STYLE.d,
+    });
+
+    expect(n1.links.items).toEqual([{ t: 2 }]);
+    expect(toDB(n1).K).toEqual([{ t: 2 }]);
+
+    // При выделении связи подставляются значения по умолчанию
+    core.links.selectLink({ sourceLID: 1, index: 0 });
+    expect(core.links.getDefaultStyle()).toEqual({
+      c: undefined,
+      w: DEFAULT_LINK_STYLE.w,
+      a: DEFAULT_LINK_STYLE.a,
+      d: DEFAULT_LINK_STYLE.d,
+    });
+
+    // После изменения на кастомные и возврата к дефолтным поля снова удаляются
+    core.history.execute(
+      new UpdateLinkCommand(1, 0, { c: "#ef4444", w: 3, a: 0, d: 2 }),
+    );
+    expect(n1.links.items).toEqual([{ t: 2, c: "#ef4444", w: 3, a: 0, d: 2 }]);
+
+    core.history.execute(
+      new UpdateLinkCommand(1, 0, {
+        c: undefined,
+        w: DEFAULT_LINK_STYLE.w,
+        a: DEFAULT_LINK_STYLE.a,
+        d: DEFAULT_LINK_STYLE.d,
+      }),
+    );
+    expect(n1.links.items).toEqual([{ t: 2 }]);
+    expect(toDB(n1).K).toEqual([{ t: 2 }]);
   });
 });

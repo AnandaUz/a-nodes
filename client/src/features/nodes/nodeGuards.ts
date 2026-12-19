@@ -3,6 +3,7 @@ import type { LNode_TextEdit } from "./LNode/LNode_TextEdit";
 import type { LNode_TEClone } from "./LNode/LNode_TEClone";
 import type { LNode_Page } from "./LNode/LNode_Page";
 import type { LNode_Reroute } from "./LNode/LNode_Reroute";
+import type { LNode_Shape } from "./LNode/LNode_Shape";
 import type { VNode } from "./VNode/VNode";
 import type VTextEdit from "./VNode/VTextEdit";
 import { NODE_TYPES } from "./node-registry";
@@ -29,6 +30,10 @@ export function isPageNode(node?: LNode | null): node is LNode_Page {
 
 export function isRerouteNode(node?: LNode | null): node is LNode_Reroute {
   return !!node && node.type === NODE_TYPES.REROUTE.id;
+}
+
+export function isShapeNode(node?: LNode | null): node is LNode_Shape {
+  return !!node && node.type === NODE_TYPES.SHAPE.id;
 }
 
 export function hasFrame(node?: LNode | null): node is IFrameCapableNode {

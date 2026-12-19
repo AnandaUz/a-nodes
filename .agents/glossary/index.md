@@ -38,3 +38,4 @@
 | `!планёр`, `!планирование`, `!planPage` | [.agents/glossary/plan-page.md](file:///a:/a-node_2.0/.agents/glossary/plan-page.md) |
 | `!связи`, `!links` | [.agents/glossary/links.md](file:///a:/a-node_2.0/.agents/glossary/links.md) |
 | `!степер`, `!степпер`, `!stepper` | [.agents/glossary/stepper.md](file:///a:/a-node_2.0/.agents/glossary/stepper.md) |
+| `!нодаШэйп`, `!shapeNode` | [.agents/glossary/shape-node.md](file:///a:/a-node_2.0/.agents/glossary/shape-node.md) |

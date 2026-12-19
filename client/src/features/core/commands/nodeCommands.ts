@@ -102,6 +102,25 @@ export const nodeCreationCommands: UICommand[] = [
       }
     },
   },
+  {
+    label: "Шэйп",
+    description: "Создать графическую ноду-шэйп",
+    shortcuts: ["4"],
+    execute: (e) => {
+      if (core.mode.textEditing) return;
+      Tools.stopEvent(e);
+      const newNode =
+        core.nodeManager.createNodeWithTypeAndPositionFromCursor(
+          NODE_TYPES.SHAPE.id,
+        );
+      if (newNode) {
+        core.history.push({
+          execute: () => core.nodeManager.restoreNodeFromTrash(newNode),
+          undo: () => core.nodeManager.putNodeInTrash(newNode),
+        });
+      }
+    },
+  },
 ];
 
 export const nodeActionCommands: UICommand[] = [

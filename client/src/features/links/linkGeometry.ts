@@ -1,3 +1,5 @@
+import { GRID } from "../core/CONST";
+
 export interface IPoint {
   x: number;
   y: number;
@@ -37,24 +39,25 @@ export interface ILinkSvgPathOptions {
   dotRadius?: number;
 }
 
-const DEFAULT_ARROW_ANGLE = Math.PI / 6; // 30°
+const DEFAULT_ARROW_ANGLE = Math.PI / 12; // 15°
 const DEFAULT_DOT_RADIUS = 3.5;
 
 /**
  * Возвращает 4 точки привязки прямоугольника:
- * середины граней, каждая с внешней нормалью.
+ * верхняя и нижняя грани — с отступом слева на один `GRID.x` (для узких прямоугольников <= `GRID.x` — по центру),
+ * левая и правая — по вертикальной середине, каждая с внешней нормалью.
  */
 export function getRectAnchorPoints(rect: IRect): IAnchorPoint[] {
   const { x, y, width, height } = rect;
-  const cx = x + width / 2;
+  const topBottomX = width > GRID.x ? x + GRID.x : x + width / 2;
   const cy = y + height / 2;
   const right = x + width;
   const bottom = y + height;
 
   return [
-    { side: "top", x: cx, y, nx: 0, ny: -1 },
+    { side: "top", x: topBottomX, y, nx: 0, ny: -1 },
     { side: "right", x: right, y: cy, nx: 1, ny: 0 },
-    { side: "bottom", x: cx, y: bottom, nx: 0, ny: 1 },
+    { side: "bottom", x: topBottomX, y: bottom, nx: 0, ny: 1 },
     { side: "left", x, y: cy, nx: -1, ny: 0 },
   ];
 }
@@ -224,7 +227,7 @@ export function buildLinkSvgPath(
     `M ${fmt(p1.x)} ${fmt(p1.y)} C ${fmt(c1.x)} ${fmt(c1.y)}, ${fmt(c2.x)} ${fmt(c2.y)}, ${fmt(p2.x)} ${fmt(p2.y)}`,
   ];
 
-  const strokeWidth = options.strokeWidth ?? 2;
+  const strokeWidth = options.strokeWidth ?? 1;
   const armLen = Math.max(8, strokeWidth * 3.5);
 
   if (options.arrow === 1) {

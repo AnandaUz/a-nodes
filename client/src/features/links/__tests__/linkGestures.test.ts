@@ -108,22 +108,22 @@ describe("Жесты со связями и их откат (Блок Г)", () =
 
     core.history.execute(new BatchCommand(cmds));
 
-    expect(nodeA.links.items).toEqual([{ t: 3, c: "#16a34a", w: 4, a: 1, d: 2 }]);
-    expect(nodeN.links.items).toEqual([{ t: 2, c: "#16a34a", w: 4, a: 1, d: 2 }]);
+    expect(nodeA.links.items).toEqual([{ t: 3, c: "#16a34a", w: 4, d: 2 }]);
+    expect(nodeN.links.items).toEqual([{ t: 2, c: "#16a34a", w: 4, d: 2 }]);
     expect(core.links.getIncoming(2).map((r) => r.sourceLID)).toEqual([3]);
     expect(core.links.getIncoming(3).map((r) => r.sourceLID)).toEqual([1]);
 
     core.history.undo();
 
-    expect(nodeA.links.items).toEqual([{ t: 2, c: "#16a34a", w: 4, a: 1, d: 2 }]);
+    expect(nodeA.links.items).toEqual([{ t: 2, c: "#16a34a", w: 4, d: 2 }]);
     expect(nodeN.links.items).toEqual([]);
     expect(core.links.getIncoming(2).map((r) => r.sourceLID)).toEqual([1]);
     expect(core.links.getIncoming(3)).toEqual([]);
 
     core.history.redo();
 
-    expect(nodeA.links.items).toEqual([{ t: 3, c: "#16a34a", w: 4, a: 1, d: 2 }]);
-    expect(nodeN.links.items).toEqual([{ t: 2, c: "#16a34a", w: 4, a: 1, d: 2 }]);
+    expect(nodeA.links.items).toEqual([{ t: 3, c: "#16a34a", w: 4, d: 2 }]);
+    expect(nodeN.links.items).toEqual([{ t: 2, c: "#16a34a", w: 4, d: 2 }]);
   });
 
   it("вынос ноды (Alt) удаляет все её входящие и исходящие связи без обхода A->B и откатывается", () => {
@@ -145,8 +145,8 @@ describe("Жесты со связями и их откат (Блок Г)", () =
 
     core.history.undo();
 
-    expect(nodeA.links.items).toEqual([{ t: 2, a: 1, d: 0 }]);
-    expect(nodeN.links.items).toEqual([{ t: 3, a: 1, d: 0 }]);
+    expect(nodeA.links.items).toEqual([{ t: 2 }]);
+    expect(nodeN.links.items).toEqual([{ t: 3 }]);
     expect(core.links.getIncoming(2).map((r) => r.sourceLID)).toEqual([1]);
     expect(core.links.getIncoming(3).map((r) => r.sourceLID)).toEqual([2]);
   });
@@ -218,11 +218,11 @@ describe("Жесты со связями и их откат (Блок Г)", () =
 
     expect(core.linkCut.isActive).toBe(false);
     expect(nodeA.links.items).toEqual([]);
-    expect(nodeC.links.items).toEqual([{ t: 4, a: 1, d: 0 }]);
+    expect(nodeC.links.items).toEqual([{ t: 4 }]);
 
     core.history.undo();
-    expect(nodeA.links.items).toEqual([{ t: 2, a: 1, d: 0 }]);
-    expect(nodeC.links.items).toEqual([{ t: 4, a: 1, d: 0 }]);
+    expect(nodeA.links.items).toEqual([{ t: 2 }]);
+    expect(nodeC.links.items).toEqual([{ t: 4 }]);
   });
 
   it("перетаскивание C в цепочке A->C->B с Alt сразу показывает отрыв и связь A->B, а при отпускании замыкает A->B", () => {
@@ -254,8 +254,8 @@ describe("Жесты со связями и их откат (Блок Г)", () =
       previewItems[0]!.querySelector(".desk-link-path")?.getAttribute("stroke"),
     ).toBe("#16a34a");
     // В модели связи ещё не изменены до отпускания
-    expect(nodeA.links.items).toEqual([{ t: 2, c: "#64748b", a: 1, d: 0 }]);
-    expect(nodeC.links.items).toEqual([{ t: 3, c: "#16a34a", w: 4, a: 1, d: 2 }]);
+    expect(nodeA.links.items).toEqual([{ t: 2 }]);
+    expect(nodeC.links.items).toEqual([{ t: 3, c: "#16a34a", w: 4, d: 2 }]);
 
     // При отпускании Alt до отпускания мыши превью сбрасывается и возвращаются A->C и C->B
     updateDragLinkGesturePreview({
@@ -279,13 +279,13 @@ describe("Жесты со связями и их откат (Блок Г)", () =
     core.history.push(new BatchCommand(cmds));
     core.linksRenderer.flush();
 
-    expect(nodeA.links.items).toEqual([{ t: 3, c: "#16a34a", w: 4, a: 1, d: 2 }]);
+    expect(nodeA.links.items).toEqual([{ t: 3, c: "#16a34a", w: 4, d: 2 }]);
     expect(nodeC.links.items).toEqual([]);
     expect(core.links.getIncoming(2)).toEqual([]);
     expect(core.links.getIncoming(3).map((r) => r.sourceLID)).toEqual([1]);
 
     core.history.undo();
-    expect(nodeA.links.items).toEqual([{ t: 2, c: "#64748b", a: 1, d: 0 }]);
-    expect(nodeC.links.items).toEqual([{ t: 3, c: "#16a34a", w: 4, a: 1, d: 2 }]);
+    expect(nodeA.links.items).toEqual([{ t: 2 }]);
+    expect(nodeC.links.items).toEqual([{ t: 3, c: "#16a34a", w: 4, d: 2 }]);
   });
 });

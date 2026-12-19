@@ -144,6 +144,9 @@ export class ViewportCuller {
 
     core.nodeManager.nodes.forEach(processNode);
     core.nodeManager.virtualNodes.forEach(processNode);
+    if (planMode) {
+      core.nodeManager.planSubtreeNodes.forEach(processNode);
+    }
     if (rootsToRelayout?.size) {
       for (const root of rootsToRelayout) {
         if (root.hidden || root.inTrash || !root.vNode) continue;

@@ -35,13 +35,16 @@ import {
   deduplicateLIDs,
 } from "./nodeLIDManager";
 import { DropSlotService } from "./DropSlotService";
-import { fromDB, type INodeSnapshot } from "@shared/types/INodeDB";
+import { fromDB, toDB, type INodeDB, type INodeSnapshot } from "@shared/types/INodeDB";
+import type { BreadcrumbItem } from "./VNode/lineOfParentsTitle";
 
 export class NodeManager {
   nodes = new Set<LNode>();
   virtualNodes = new Set<LNode>();
+  planSubtreeNodes = new Set<LNode>();
   nodesByLID = new Map<number, LNode>();
   nodesById = new Map<string, LNode>();
+  planSubtreeNodesById = new Map<string, LNode>();
   externalNodesById = new Map<string, LNode>();
   private maxLID = 1;
   pendingUpdatedNodes = new Set<LNode>();
@@ -110,7 +113,11 @@ export class NodeManager {
     const batch = Array.from(this.pendingUpdatedNodes);
     this.pendingUpdatedNodes.clear();
     for (const node of batch) {
-      if (this.nodes.has(node) || this.virtualNodes.has(node)) {
+      if (
+        this.nodes.has(node) ||
+        this.virtualNodes.has(node) ||
+        (core.mode?.planMode && this.planSubtreeNodes.has(node))
+      ) {
         this.spatialIndex.update(node);
       }
     }
@@ -124,6 +131,7 @@ export class NodeManager {
     this.virtualNodes.forEach((node) => {
       node.vNode?.remove();
     });
+    this.clearPlanSubtreeNodes();
     this.nodes.clear();
     this.virtualNodes.clear();
     this.nodesByLID.clear();
@@ -240,7 +248,89 @@ export class NodeManager {
         return node;
       }
     }
-    return this.externalNodesById.get(id);
+    return (
+      this.externalNodesById.get(id) ?? this.planSubtreeNodesById.get(id)
+    );
+  }
+
+  getNodeByPageAndLID(
+    pageId: string | undefined,
+    lID: number,
+  ): LNode | undefined {
+    if (!lID) return undefined;
+    const currentDeskId = core.mode?.deskId;
+    if (!pageId || pageId === currentDeskId) {
+      return this.getNodeByLID(lID);
+    }
+    for (const node of this.planSubtreeNodes) {
+      if (node.pageId === pageId && node.lID === lID) {
+        return node;
+      }
+    }
+    return undefined;
+  }
+
+  clearPlanSubtreeNodes(): void {
+    this.planSubtreeNodes.forEach((node) => {
+      this.spatialIndex.remove(node);
+      this.pendingUpdatedNodes.delete(node);
+      node.vNode?.remove();
+    });
+    this.planSubtreeNodes.clear();
+    this.planSubtreeNodesById.clear();
+  }
+
+  setPlanSubtreeNodes(data: {
+    nodes: INodeDB[];
+    pageBreadcrumbs: Record<string, BreadcrumbItem[]>;
+    listAncestorsByNodeId: Record<string, BreadcrumbItem[]>;
+  }): void {
+    this.clearPlanSubtreeNodes();
+    if (!data?.nodes?.length) {
+      this.rebuildSpatialIndex();
+      return;
+    }
+
+    const prevHydrating = this.isHydrating;
+    this.isHydrating = true;
+    try {
+      for (const dbNode of data.nodes) {
+        const id = dbNode._id ? String(dbNode._id) : "";
+        if (!id || this.nodesById.has(id)) continue;
+
+        const rawType = dbNode.T ?? (dbNode as { type?: number }).type ?? 0;
+        const lNode = this.addNode(rawType);
+        if (!lNode) continue;
+
+        fromDB(dbNode, lNode);
+        lNode.isPlanSubtreeNode = true;
+
+        const pageId = lNode.pageId || "";
+        const pageCrumbs = data.pageBreadcrumbs[pageId] ?? [];
+        const listCrumbs = data.listAncestorsByNodeId[id] ?? [];
+        lNode.planSubtreeBreadcrumbs = [...pageCrumbs, ...listCrumbs];
+        lNode.lastSyncedSnapshot = toDB(lNode);
+
+        this.planSubtreeNodes.add(lNode);
+        this.planSubtreeNodesById.set(id, lNode);
+
+        const visible = isNodeVisibleInMode(lNode, Boolean(core.mode?.planMode));
+        core.nodeRenderer?.createVNode(lNode);
+        if (lNode.vNode) {
+          lNode.vNode.setPlanHidden(!visible);
+          if (visible) {
+            lNode.vNode.applyPosition();
+            lNode.vNode.render();
+          }
+          lNode.vNode.refreshDeadlineBadge?.();
+          lNode.vNode.refreshDayCount?.();
+        }
+      }
+    } finally {
+      this.isHydrating = prevHydrating;
+    }
+
+    this.rebuildSpatialIndex();
   }
 
   upsertExternalCloneSource(nodeData: INodeSnapshot): void {
@@ -530,14 +620,26 @@ export class NodeManager {
   }
 
   rebuildSpatialIndex(): void {
-    this.spatialIndex.load([...this.nodes, ...this.virtualNodes]);
+    if (core.mode?.planMode) {
+      this.spatialIndex.load([
+        ...this.nodes,
+        ...this.virtualNodes,
+        ...this.planSubtreeNodes,
+      ]);
+    } else {
+      this.spatialIndex.load([...this.nodes, ...this.virtualNodes]);
+    }
   }
 
   ensureSpatialIndexSynced(): void {
     if (this.pendingUpdatedNodes.size > 0) {
       this.flushPendingUpdates();
     }
-    if (this.spatialIndex.size !== this.nodes.size + this.virtualNodes.size) {
+    const expectedSize =
+      this.nodes.size +
+      this.virtualNodes.size +
+      (core.mode?.planMode ? this.planSubtreeNodes.size : 0);
+    if (this.spatialIndex.size !== expectedSize) {
       this.rebuildSpatialIndex();
     }
   }

@@ -13,24 +13,30 @@ import {
 
 export class AddLinkCommand implements Command {
   private sourceLID: number;
+  private sourceId?: string | undefined;
   private link: ILinkDB;
   private at?: number | undefined;
   private insertedIndex?: number | undefined;
 
-  constructor(sourceLID: number, link: ILinkDB, at?: number) {
+  constructor(sourceLID: number, link: ILinkDB, at?: number, sourceId?: string) {
     this.sourceLID = sourceLID;
+    this.sourceId = sourceId;
     this.link = cloneLinkDB(link);
     this.at = at;
   }
 
   execute(): void {
-    const sourceNode = core.nodeManager?.getNodeByLID(this.sourceLID);
+    const sourceNode =
+      (this.sourceId ? core.nodeManager?.getNodeById(this.sourceId) : undefined) ??
+      core.nodeManager?.getNodeByLID(this.sourceLID);
     if (!sourceNode || !core.links) return;
     this.insertedIndex = core.links.add(sourceNode, this.link, this.at);
   }
 
   undo(): void {
-    const sourceNode = core.nodeManager?.getNodeByLID(this.sourceLID);
+    const sourceNode =
+      (this.sourceId ? core.nodeManager?.getNodeById(this.sourceId) : undefined) ??
+      core.nodeManager?.getNodeByLID(this.sourceLID);
     if (!sourceNode || !core.links || this.insertedIndex === undefined) return;
     core.links.removeAt(sourceNode, this.insertedIndex);
   }

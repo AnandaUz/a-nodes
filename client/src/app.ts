@@ -13,10 +13,12 @@ import { LNode_TextEdit } from "@features/nodes/LNode/LNode_TextEdit";
 import { LNode_TEClone } from "@features/nodes/LNode/LNode_TEClone";
 import { LNode_Page } from "@features/nodes/LNode/LNode_Page";
 import { LNode_Reroute } from "@features/nodes/LNode/LNode_Reroute";
+import { LNode_Shape } from "@features/nodes/LNode/LNode_Shape";
 import VTextEdit from "@features/nodes/VNode/VTextEdit";
 import VTextEditClone from "@features/nodes/VNode/VTextEditClone";
 import { VPage } from "@features/nodes/VNode/VPage";
 import VReroute from "@features/nodes/VNode/VReroute";
+import VShape from "@features/nodes/VNode/VShape";
 
 registerNodeTypeDescriptor({
   type: NODE_TYPES.TEXT_EDIT.id,
@@ -50,6 +52,15 @@ registerNodeTypeDescriptor({
   label: "Точка связи",
   LNodeClass: LNode_Reroute,
   VNodeClass: VReroute,
+  capabilities: { canClone: false, canFrame: false, canList: false },
+});
+registerNodeTypeDescriptor({
+  type: NODE_TYPES.SHAPE.id,
+  key: "shape",
+  label: "Шэйп",
+  shortcut: "4",
+  LNodeClass: LNode_Shape,
+  VNodeClass: VShape,
   capabilities: { canClone: false, canFrame: false, canList: false },
 });
 

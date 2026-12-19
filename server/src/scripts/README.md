@@ -13,5 +13,6 @@
 | `clearTrash.ts` | Сервисный | `CONFIRM_CLEAN_TRASH=1` | Очистка устаревших удалённых нод из корзины (`inTrash: true`) в облачной БД |
 | `migrate_pages_ui.ts` | Завершена (19.11.2026) | `CONFIRM_MIGRATION=1` | Миграция поля владения страниц (`UI` / `T=4`) и очистка дочерних нод |
 | `migrate_unset_out.ts` | Завершена (26.11.2026) | `CONFIRM_MIGRATION=1` | Очистка устаревшего статического поля `out` из документов коллекции `nodes` |
+| `migrate_reset_link_styles.ts` | Завершена (14.12.2026) | `CONFIRM_MIGRATION=1` | Сброс настроек стилей связей (`c`, `w`, `a`, `d` в `K`) к значениям по умолчанию |
 | `loadToBase.ts` | Архивный | `CONFIRM_MIGRATION=1` | Копирование коллекций из локальной базы в Atlas |
 | `migration.ts` | Архивный | `CONFIRM_MIGRATION=1` | Первичная конвертация схемы из Harmonizer в a-nodes |

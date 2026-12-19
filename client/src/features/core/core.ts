@@ -1,4 +1,5 @@
 import { Store, EVENTS } from "./store";
+import api from "./api";
 import { isNodeVisibleInMode } from "../desk/planVisibility";
 import { NodeRenderer } from "@/features/nodes/nodeRenderer";
 import { Desk } from "@features/desk/desk";
@@ -42,6 +43,7 @@ export class Core {
   private unsubscribers: (() => void)[] = [];
   private abortController = new AbortController();
   private initGeneration = 0;
+  private planSubtreeAbortController: AbortController | null = null;
 
   mode: ReactiveModeStore;
 
@@ -190,6 +192,9 @@ export class Core {
         } else {
           breadcrumbsService.clear();
         }
+        if (this.mode.planMode) {
+          void this.loadPlanSubtree();
+        }
       }),
       this.store.on(EVENTS.node.updated, (node) => {
         if (node && node._id && node._id === this.mode.deskId) {
@@ -269,6 +274,8 @@ export class Core {
     this.links?.unmount();
     this.unsubscribers.forEach((fn) => fn());
     this.unsubscribers = [];
+    this.planSubtreeAbortController?.abort();
+    this.planSubtreeAbortController = null;
     this.mode.planMode = false;
   }
 
@@ -313,6 +320,39 @@ export class Core {
       this.viewportCuller?.scheduleUpdate();
     }
     this.linksRenderer?.scheduleRenderAll();
+    if (enabled) {
+      void this.loadPlanSubtree();
+    } else {
+      this.planSubtreeAbortController?.abort();
+      this.planSubtreeAbortController = null;
+      this.nodeManager?.clearPlanSubtreeNodes();
+    }
+  }
+
+  async loadPlanSubtree(): Promise<void> {
+    const deskId = this.mode.deskId;
+    if (!deskId || !this.mode.planMode) return;
+
+    this.planSubtreeAbortController?.abort();
+    const controller = new AbortController();
+    this.planSubtreeAbortController = controller;
+
+    try {
+      const data = await api.loadPlanSubtree(deskId, controller.signal);
+      if (
+        controller.signal.aborted ||
+        !this.mode.planMode ||
+        this.mode.deskId !== deskId
+      ) {
+        return;
+      }
+      this.nodeManager?.setPlanSubtreeNodes(data);
+      this.viewportCuller?.scheduleUpdate();
+      this.linksRenderer?.scheduleRenderAll();
+    } catch (err: unknown) {
+      if ((err as { name?: string })?.name === "AbortError") return;
+      console.warn("[PlanSubtree] Ошибка загрузки дочерних дедлайнов:", err);
+    }
   }
 
   togglePlanMode(): void {

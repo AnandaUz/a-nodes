@@ -126,7 +126,9 @@ export async function refreshAccessToken(): Promise<string | null> {
         if (response.status === 401 || response.status === 403) {
           clearAuthTokensOnly();
           if (typeof window !== "undefined") {
-            window.dispatchEvent(new CustomEvent("auth:logout"));
+            window.dispatchEvent(
+              new CustomEvent("auth:logout", { detail: { reason: "expired" } }),
+            );
           }
         }
         return null;
@@ -184,7 +186,9 @@ export async function logout(): Promise<void> {
     clearUsersCache();
     await clearAllAppData();
     if (typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent("auth:logout"));
+      window.dispatchEvent(
+        new CustomEvent("auth:logout", { detail: { reason: "manual" } }),
+      );
     }
   }
 }

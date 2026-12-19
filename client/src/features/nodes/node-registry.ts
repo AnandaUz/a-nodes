@@ -16,6 +16,9 @@ export const NODE_TYPES = {
   REROUTE: {
     id: 5,
   },
+  SHAPE: {
+    id: 6,
+  },
 };
 export type NodeType = (typeof NODE_TYPES)[keyof typeof NODE_TYPES];
 

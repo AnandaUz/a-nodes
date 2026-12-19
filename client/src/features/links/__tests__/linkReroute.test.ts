@@ -118,26 +118,26 @@ describe("Re-route нода (Блок Д)", () => {
     expect(reroute!.vNode?.height).toBe(REROUTE_SIZE);
 
     expect(nodeA.links.items).toEqual([
-      { t: reroute!.lID!, c: "#ef4444", w: 3, a: 1, d: 2 },
+      { t: reroute!.lID!, c: "#ef4444", w: 3, d: 2 },
     ]);
     expect(reroute!.links.items).toEqual([
-      { t: 2, c: "#ef4444", w: 3, a: 1, d: 2 },
+      { t: 2, c: "#ef4444", w: 3, d: 2 },
     ]);
 
     core.history.undo();
     expect(reroute!.inTrash).toBe(true);
     expect(nodeA.links.items).toEqual([
-      { t: 2, c: "#ef4444", w: 3, a: 1, d: 2 },
+      { t: 2, c: "#ef4444", w: 3, d: 2 },
     ]);
     expect(reroute!.links.items).toEqual([]);
 
     core.history.redo();
     expect(reroute!.inTrash).toBe(false);
     expect(nodeA.links.items).toEqual([
-      { t: reroute!.lID!, c: "#ef4444", w: 3, a: 1, d: 2 },
+      { t: reroute!.lID!, c: "#ef4444", w: 3, d: 2 },
     ]);
     expect(reroute!.links.items).toEqual([
-      { t: 2, c: "#ef4444", w: 3, a: 1, d: 2 },
+      { t: 2, c: "#ef4444", w: 3, d: 2 },
     ]);
   });
 
@@ -203,16 +203,16 @@ describe("Re-route нода (Блок Д)", () => {
     await deleteNodesFamilyWithHistory(core.nodeManager, [reroute], false);
     expect(reroute.inTrash).toBe(true);
     expect(nodeA.links.items).toEqual([
-      { t: 2, c: "#10b981", w: 3, a: 1, d: 1 },
+      { t: 2, c: "#10b981", w: 3, d: 1 },
     ]);
 
     core.history.undo();
     expect(reroute.inTrash).toBe(false);
     expect(nodeA.links.items).toEqual([
-      { t: reroute.lID!, c: "#10b981", w: 3, a: 1, d: 1 },
+      { t: reroute.lID!, c: "#10b981", w: 3, d: 1 },
     ]);
     expect(reroute.links.items).toEqual([
-      { t: 2, c: "#10b981", w: 3, a: 1, d: 1 },
+      { t: 2, c: "#10b981", w: 3, d: 1 },
     ]);
   });
 
@@ -227,13 +227,13 @@ describe("Re-route нода (Блок Д)", () => {
 
     const db = toDB(reroute);
     expect(db.T).toBe(NODE_TYPES.REROUTE.id);
-    expect(db.K).toEqual([{ t: 20, c: "#f59e0b", w: 2, a: 1, d: 0 }]);
+    expect(db.K).toEqual([{ t: 20, c: "#f59e0b", w: 2 }]);
 
     const restored = new LNode_Reroute();
     fromDB(db, restored);
     expect(restored.type).toBe(NODE_TYPES.REROUTE.id);
     expect(restored.links.items).toEqual([
-      { t: 20, c: "#f59e0b", w: 2, a: 1, d: 0 },
+      { t: 20, c: "#f59e0b", w: 2 },
     ]);
   });
 });

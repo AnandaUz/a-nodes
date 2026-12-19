@@ -1,6 +1,10 @@
 import { Router } from "@/lib/router/router";
 import { getToken, getUser } from "@/services/auth.service";
-import { authGuard } from "@/services/auth.guard";
+import {
+  authGuard,
+  clearAuthRedirect,
+  saveAuthRedirect,
+} from "@/services/auth.guard";
 import api from "@/features/core/api";
 import { breadcrumbsService } from "@/features/breadcrumbs/breadcrumbsService";
 import { renderHeader } from "@/components/header";
@@ -76,7 +80,13 @@ export class AppRouter extends Router {
 export const router = new AppRouter();
 
 if (typeof window !== "undefined") {
-  window.addEventListener("auth:logout", () => {
+  window.addEventListener("auth:logout", (e: Event) => {
+    const detail = (e as CustomEvent<{ reason?: "expired" | "manual" }>).detail;
+    if (detail?.reason === "manual") {
+      clearAuthRedirect();
+    } else {
+      saveAuthRedirect();
+    }
     router.gotoPage_welcome();
   });
 

@@ -1,4 +1,4 @@
-import type { ILinkDB } from "@shared/types/INodeDB";
+import { DEFAULT_LINK_COLOR, type ILinkDB } from "@shared/types/INodeDB";
 import { core, EVENTS } from "@/features/core/core";
 import { createRerouteOnLink } from "@/features/core/commands/linkCommands";
 import { DEFAULT_LINK_STYLE } from "@/features/core/LinksManager";
@@ -19,7 +19,7 @@ import {
   type IDissolveNewLink,
 } from "./linkDissolve";
 
-export const DEFAULT_LINK_COLOR = "#64748b";
+export { DEFAULT_LINK_COLOR };
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 export interface IResolvedEndpoint {
@@ -443,6 +443,10 @@ export class LinksRenderer {
     if (this.isDestroyed) return;
     let added = false;
     for (const node of nodes) {
+      if (node.isPlanSubtreeNode || (core.mode?.planMode && core.nodeManager?.planSubtreeNodes?.size)) {
+        this.scheduleRenderAll();
+        return;
+      }
       if (this.collectNodeAndCollapsedChildren(node)) {
         added = true;
       }
@@ -539,13 +543,22 @@ export class LinksRenderer {
       return;
     }
 
-    for (const sourceNode of nodes) {
+    const allSources: LNode[] = [...nodes];
+    if (core.mode?.planMode && core.nodeManager?.planSubtreeNodes?.size) {
+      for (const subNode of core.nodeManager.planSubtreeNodes) {
+        allSources.push(subNode);
+      }
+    }
+
+    for (const sourceNode of allSources) {
       const sourceLID = sourceNode.lID;
       if (!sourceLID || sourceNode.links.items.length === 0) continue;
 
       const items = sourceNode.links.items;
       for (let index = 0; index < items.length; index++) {
-        const key = linkKey(sourceLID, index);
+        const key = sourceNode.isPlanSubtreeNode && sourceNode._id
+          ? `sub:${sourceNode._id}:${index}`
+          : linkKey(sourceLID, index);
         if (
           this.renderSingleLink(
             key,
@@ -716,7 +729,9 @@ export class LinksRenderer {
       return false;
     }
 
-    const targetNode = core.nodeManager?.getNodeByLID(link.t);
+    const targetNode = link.tId
+      ? core.nodeManager?.getNodeById(link.tId)
+      : core.nodeManager?.getNodeByPageAndLID(sourceNode.pageId, link.t);
     if (!targetNode) {
       this.removePathByKey(key);
       return false;
@@ -760,7 +775,7 @@ export class LinksRenderer {
       }
     }
 
-    const strokeWidth = link.w ?? DEFAULT_LINK_STYLE.w ?? 2;
+    const strokeWidth = link.w ?? DEFAULT_LINK_STYLE.w ?? 1;
     const { d, curve } = computeLinkPathBetweenRects(fromRect, toRect, {
       arrow: link.a ?? DEFAULT_LINK_STYLE.a,
       direction: link.d ?? DEFAULT_LINK_STYLE.d,

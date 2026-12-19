@@ -8,7 +8,7 @@ import {
 } from "@/features/core/LinksManager";
 import { OptionsBlock, BtnGroup, type IBtnData } from "./MenuControls";
 
-const WIDTH_PRESETS = [1, 2, 3, 5] as const;
+const WIDTH_PRESETS = [1, 2, 3, 4] as const;
 
 export class LinkSection {
   block: OptionsBlock;
@@ -42,7 +42,7 @@ export class LinkSection {
       value: String(w),
     }));
     this.widthGroup = new BtnGroup(widthBtns, widthEl, (value) => {
-      const w = value ? Number(value) : DEFAULT_LINK_STYLE.w ?? 2;
+      const w = value ? Number(value) : DEFAULT_LINK_STYLE.w ?? 1;
       this.applyPatch({ w });
     });
 
@@ -89,7 +89,7 @@ export class LinkSection {
 
       this.colorGroup.setActiveBtn(link.c || "", true);
       this.widthGroup.setActiveBtn(
-        String(link.w ?? DEFAULT_LINK_STYLE.w ?? 2),
+        String(link.w ?? DEFAULT_LINK_STYLE.w ?? 1),
         true,
       );
       this.arrowGroup.setActiveBtn(

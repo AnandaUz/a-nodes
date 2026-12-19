@@ -62,7 +62,7 @@ export class LinkDrawController {
 
     const style = core.links.getDefaultStyle();
     const stroke = style.c || DEFAULT_LINK_COLOR;
-    const strokeWidth = String(style.w ?? DEFAULT_LINK_STYLE.w ?? 2);
+    const strokeWidth = String(style.w ?? DEFAULT_LINK_STYLE.w ?? 1);
 
     this.previews = this.sources.map(() => {
       const path = document.createElementNS(SVG_NS, "path");
@@ -126,7 +126,7 @@ export class LinkDrawController {
     this.setHoveredTarget(target);
 
     const style = core.links.getDefaultStyle();
-    const strokeWidth = style.w ?? DEFAULT_LINK_STYLE.w ?? 2;
+    const strokeWidth = style.w ?? DEFAULT_LINK_STYLE.w ?? 1;
 
     for (let i = 0; i < this.sources.length; i++) {
       const src = this.sources[i]!;
@@ -225,14 +225,19 @@ export class LinkDrawController {
       const sourceLID = core.nodeManager.ensureLID(src);
       if (!sourceLID) continue;
 
+      const isCrossPage =
+        (src.pageId || core.mode?.deskId) !== (target.pageId || core.mode?.deskId);
       const link: ILinkDB = {
         t: targetLID,
-        ...(style.c ? { c: style.c } : {}),
-        ...(style.w ? { w: style.w } : {}),
-        a: style.a,
-        d: style.d,
+        ...(isCrossPage && target._id ? { tId: target._id } : {}),
+        ...(style.c && style.c !== DEFAULT_LINK_COLOR ? { c: style.c } : {}),
+        ...(style.w !== undefined && style.w !== DEFAULT_LINK_STYLE.w
+          ? { w: style.w }
+          : {}),
+        ...(style.a !== DEFAULT_LINK_STYLE.a ? { a: style.a } : {}),
+        ...(style.d !== DEFAULT_LINK_STYLE.d ? { d: style.d } : {}),
       };
-      commands.push(new AddLinkCommand(sourceLID, link));
+      commands.push(new AddLinkCommand(sourceLID, link, undefined, src._id));
     }
 
     if (commands.length === 0) return;

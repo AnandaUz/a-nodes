@@ -1,5 +1,5 @@
 .lod-compact {
-    .vNode:not(.h1):not(.h2):not(.h3):not(.frame):not(.v-n-page):not(.is-editing):not(.is-selected) {
+    .vNode:not(.h1):not(.h2):not(.h3):not(.frame):not(.v-n-page):not(.vNode-shape):not(.is-editing):not(.is-selected) {
         border-bottom-color: transparent;
 
         .el-list-btns,

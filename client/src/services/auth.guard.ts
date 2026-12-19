@@ -3,6 +3,25 @@ import api from "@features/core/api";
 import { router } from "@/router";
 import { renderHeader } from "@/components/header";
 
+const PUBLIC_ROUTES = ["/welcome", "/register"];
+export const AUTH_REDIRECT_KEY = "auth_redirect";
+
+export function saveAuthRedirect(): void {
+  if (typeof window === "undefined") return;
+  const path = window.location.pathname;
+  if (path !== "/" && !PUBLIC_ROUTES.includes(path)) {
+    sessionStorage.setItem(
+      AUTH_REDIRECT_KEY,
+      path + window.location.search + window.location.hash,
+    );
+  }
+}
+
+export function clearAuthRedirect(): void {
+  if (typeof window === "undefined") return;
+  sessionStorage.removeItem(AUTH_REDIRECT_KEY);
+}
+
 export function verifyTokenInBackground(): void {
   const token = getToken();
   if (!token) return;
@@ -16,15 +35,8 @@ export function verifyTokenInBackground(): void {
           saveUser(data.user);
           renderHeader();
           const path = window.location.pathname;
-          const publicRoutes = ["/welcome", "/register"];
-          const isPublic = publicRoutes.includes(path);
           if (!data.user.isRegistered && path !== "/register") {
-            if (path !== "/" && !isPublic) {
-              sessionStorage.setItem(
-                "auth_redirect",
-                path + window.location.search + window.location.hash,
-              );
-            }
+            saveAuthRedirect();
             router.gotoPage_register();
           }
         }
@@ -39,16 +51,10 @@ export function authGuard(): void {
   const token = getToken();
   const path = window.location.pathname;
 
-  const publicRoutes = ["/welcome", "/register"];
-  const isPublic = publicRoutes.includes(path);
+  const isPublic = PUBLIC_ROUTES.includes(path);
 
   if (!token && !isPublic) {
-    if (path !== "/") {
-      sessionStorage.setItem(
-        "auth_redirect",
-        path + window.location.search + window.location.hash,
-      );
-    }
+    saveAuthRedirect();
     history.replaceState({}, "", "/welcome");
     return;
   }

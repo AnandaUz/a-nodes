@@ -117,8 +117,11 @@ export class TransformMove {
       this.selectManager.selectedNodes.forEach((node) => {
         const startPos = this.startPositions.get(node);
         if (!startPos || !node.vNode) return;
+        const rawX = Math.round(startPos.x + dx);
+        const isPlanReroute =
+          node.type === NODE_TYPES.REROUTE.id && node.planReroute;
         node.vNode.planDragPos = {
-          x: Math.round(startPos.x + dx),
+          x: isPlanReroute ? rawX : snapPlanXToDate(rawX).x,
           y: Math.round(startPos.y + dy),
         };
         node.vNode.applyPosition(true);

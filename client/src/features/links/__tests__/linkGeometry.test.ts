@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { GRID } from "../../core/CONST";
 import {
   buildLinkSvgPath,
   computeBezierBetweenAnchors,
@@ -13,7 +14,7 @@ import {
 } from "../linkGeometry";
 
 describe("геометрия связей (linkGeometry)", () => {
-  it("возвращает ровно 4 точки привязки прямоугольника (середины граней)", () => {
+  it("возвращает ровно 4 точки привязки: верх/низ с отступом слева на GRID.x, лево/право по середине", () => {
     const rect: IRect = { x: 100, y: 200, width: 80, height: 40 };
     const points = getRectAnchorPoints(rect);
 
@@ -26,16 +27,28 @@ describe("геометрия связей (linkGeometry)", () => {
     ]);
 
     const top = points.find((p) => p.side === "top")!;
-    expect(top).toMatchObject({ x: 140, y: 200, nx: 0, ny: -1 });
+    expect(top).toMatchObject({ x: 100 + GRID.x, y: 200, nx: 0, ny: -1 });
 
     const right = points.find((p) => p.side === "right")!;
     expect(right).toMatchObject({ x: 180, y: 220, nx: 1, ny: 0 });
 
     const bottom = points.find((p) => p.side === "bottom")!;
-    expect(bottom).toMatchObject({ x: 140, y: 240, nx: 0, ny: 1 });
+    expect(bottom).toMatchObject({ x: 100 + GRID.x, y: 240, nx: 0, ny: 1 });
 
     const left = points.find((p) => p.side === "left")!;
     expect(left).toMatchObject({ x: 100, y: 220, nx: -1, ny: 0 });
+
+    // Для узкой ноды (width <= GRID.x, например reroute) верх/низ центрируются
+    const narrow: IRect = { x: 100, y: 200, width: 16, height: 16 };
+    const narrowPoints = getRectAnchorPoints(narrow);
+    expect(narrowPoints.find((p) => p.side === "top")).toMatchObject({
+      x: 108,
+      y: 200,
+    });
+    expect(narrowPoints.find((p) => p.side === "bottom")).toMatchObject({
+      x: 108,
+      y: 216,
+    });
   });
 
   it("выбирает пару точек выхода/входа по кратчайшему расстоянию (горизонталь, вертикаль, диагональ)", () => {

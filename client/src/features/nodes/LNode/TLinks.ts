@@ -1,14 +1,35 @@
-import type { ILinkDB } from "@shared/types/INodeDB";
+import {
+  DEFAULT_LINK_COLOR,
+  DEFAULT_LINK_STYLE,
+  type ILinkDB,
+} from "@shared/types/INodeDB";
 import type { ILinks } from "@shared/types/ILNode";
 import type { LNode } from "./LNode";
 
-/** Нормализует запись связи, отбрасывая пустые опциональные поля. */
+/** Нормализует запись связи, отбрасывая пустые и равные значениям по умолчанию поля. */
 export function cloneLinkDB(link: ILinkDB): ILinkDB {
   const res: ILinkDB = { t: link.t };
-  if (link.c !== undefined && link.c !== "") res.c = link.c;
-  if (link.w !== undefined && Number.isFinite(link.w)) res.w = link.w;
-  if (link.a !== undefined) res.a = link.a;
-  if (link.d !== undefined) res.d = link.d;
+  if (link.tId !== undefined && link.tId !== "") res.tId = link.tId;
+  if (
+    link.c !== undefined &&
+    link.c !== "" &&
+    link.c !== DEFAULT_LINK_COLOR
+  ) {
+    res.c = link.c;
+  }
+  if (
+    link.w !== undefined &&
+    Number.isFinite(link.w) &&
+    link.w !== DEFAULT_LINK_STYLE.w
+  ) {
+    res.w = link.w;
+  }
+  if (link.a !== undefined && link.a !== DEFAULT_LINK_STYLE.a) {
+    res.a = link.a;
+  }
+  if (link.d !== undefined && link.d !== DEFAULT_LINK_STYLE.d) {
+    res.d = link.d;
+  }
   return res;
 }
 

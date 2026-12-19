@@ -5,6 +5,7 @@ import "./c-nodes-menu.scss";
 import "@/components/c-tri-toggle";
 import "a-ui/c-stepper";
 import { StyleSection } from "./StyleSection";
+import { ShapeSection } from "./ShapeSection";
 import { FrameIoSection } from "./FrameIoSection";
 import { PageOutSection } from "./PageOutSection";
 import { UrlSection } from "./UrlSection";
@@ -12,9 +13,10 @@ import { RepeatSection } from "./RepeatSection";
 import { DeadlineSection } from "./DeadlineSection";
 import { LinkSection } from "./LinkSection";
 import type { OptionsBlock } from "./MenuControls";
-import { isRerouteNode } from "@/features/nodes/nodeGuards";
+import { isRerouteNode, isShapeNode } from "@/features/nodes/nodeGuards";
 
 export class CNodesMenu extends DisposableComponent {
+  private shapeSection?: ShapeSection;
   private styleSection?: StyleSection;
   private frameIoSection?: FrameIoSection;
   private pageOutSection?: PageOutSection;
@@ -25,6 +27,7 @@ export class CNodesMenu extends DisposableComponent {
 
   get optionsBlocks(): OptionsBlock[] {
     const blocks: OptionsBlock[] = [];
+    if (this.shapeSection) blocks.push(this.shapeSection.block);
     if (this.styleSection) blocks.push(this.styleSection.block);
     if (this.frameIoSection) blocks.push(this.frameIoSection.block);
     if (this.pageOutSection) blocks.push(this.pageOutSection.block);
@@ -37,6 +40,7 @@ export class CNodesMenu extends DisposableComponent {
   private syncSections(): void {
     const hasLinks = core.links?.hasSelection() ?? false;
     if (hasLinks) {
+      this.shapeSection?.hide();
       this.styleSection?.hide();
       this.frameIoSection?.hide();
       this.pageOutSection?.hide();
@@ -53,6 +57,7 @@ export class CNodesMenu extends DisposableComponent {
       const selected = Array.from(core.selectManager.selectedNodes.values());
       const nonReroute = selected.filter((n) => !isRerouteNode(n));
       if (nonReroute.length === 0) {
+        this.shapeSection?.hide();
         this.styleSection?.hide();
         this.frameIoSection?.hide();
         this.pageOutSection?.hide();
@@ -62,6 +67,17 @@ export class CNodesMenu extends DisposableComponent {
         return;
       }
       const firstNode = nonReroute[0];
+      if (isShapeNode(firstNode)) {
+        this.shapeSection?.render(firstNode);
+        this.styleSection?.hide();
+        this.frameIoSection?.hide();
+        this.pageOutSection?.hide();
+        this.urlSection?.hide();
+        this.repeatSection?.render();
+        this.deadlineSection?.render();
+        return;
+      }
+      this.shapeSection?.hide();
       this.styleSection?.render();
       this.frameIoSection?.render(firstNode);
       this.pageOutSection?.render(firstNode);
@@ -71,6 +87,7 @@ export class CNodesMenu extends DisposableComponent {
       return;
     }
 
+    this.shapeSection?.hide();
     this.styleSection?.hide();
     this.frameIoSection?.hide();
     this.pageOutSection?.hide();
@@ -85,6 +102,7 @@ export class CNodesMenu extends DisposableComponent {
     this.listen(this, "click", (e) => e.stopPropagation());
     this.innerHTML = html;
 
+    this.shapeSection = new ShapeSection(this);
     this.styleSection = new StyleSection(this);
     this.frameIoSection = new FrameIoSection(this);
     this.pageOutSection = new PageOutSection(this);

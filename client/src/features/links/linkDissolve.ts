@@ -1,4 +1,5 @@
 import type { ILinkDB } from "@shared/types/INodeDB";
+import { cloneLinkDB } from "@features/nodes/LNode/TLinks";
 
 export interface IDissolveInputLink {
   sourceLID: number;
@@ -16,15 +17,6 @@ export interface IDissolvePlan {
   toRemove: IDissolveInputLink[];
   /** Новые обходные связи A -> B (стиль берётся от исходящей связи). */
   toAdd: IDissolveNewLink[];
-}
-
-function copyLink(link: ILinkDB): ILinkDB {
-  const res: ILinkDB = { t: link.t };
-  if (link.c !== undefined && link.c !== "") res.c = link.c;
-  if (link.w !== undefined && Number.isFinite(link.w)) res.w = link.w;
-  if (link.a !== undefined) res.a = link.a;
-  if (link.d !== undefined) res.d = link.d;
-  return res;
 }
 
 /**
@@ -46,7 +38,7 @@ export function computeDissolvePlan(
       uniqueMap.set(key, {
         sourceLID: item.sourceLID,
         index: item.index,
-        link: copyLink(item.link),
+        link: cloneLinkDB(item.link),
       });
     }
   }
@@ -74,7 +66,7 @@ export function computeDissolvePlan(
         if (inc.sourceLID === out.link.t) continue;
         toAdd.push({
           sourceLID: inc.sourceLID,
-          link: copyLink(out.link),
+          link: cloneLinkDB(out.link),
         });
       }
     }

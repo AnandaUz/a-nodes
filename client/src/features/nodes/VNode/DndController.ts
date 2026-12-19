@@ -327,6 +327,13 @@ export class DndController {
     let x = Math.round(worldPos.x - this.pointerOffset.x);
     if (!core.mode?.planMode) {
       x = Tools.getDiskPosition(x);
+    } else if (
+      !(
+        this.vNode.node.type === NODE_TYPES.REROUTE.id &&
+        this.vNode.node.planReroute
+      )
+    ) {
+      x = snapPlanXToDate(x).x;
     }
     const y = Math.round(worldPos.y - this.pointerOffset.y);
 
