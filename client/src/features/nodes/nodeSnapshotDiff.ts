@@ -87,12 +87,15 @@ export function diffDeskSnapshot(
 
   for (const rawData of snapshotNodes) {
     if (rawData.isLockedInOutFrame) continue;
-    if (
-      rawData.isExternalCloneSource ||
-      (rawData.pI &&
-        manager.pageNode?._id &&
-        String(rawData.pI) !== String(manager.pageNode._id))
-    ) {
+    const currentDeskId = manager.pageNode?._id
+      ? String(manager.pageNode._id)
+      : "root";
+    const rawParentId = rawData.pI ? String(rawData.pI) : "";
+    const isForeignNode =
+      currentDeskId === "root"
+        ? Boolean(rawParentId && rawParentId !== "root")
+        : Boolean(rawParentId && rawParentId !== currentDeskId);
+    if (rawData.isExternalCloneSource || isForeignNode) {
       manager.upsertExternalCloneSource(rawData);
       continue;
     }

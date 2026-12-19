@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import mongoose from "mongoose";
 import { Node } from "../models/Node";
 import { DeskChange } from "../models/DeskChange";
@@ -30,6 +31,7 @@ import {
 import {
   getNodesAndPageByNodeId,
   getDeskManifest,
+  getPlanSubtreeNodes,
 } from "./nodeRead.service";
 import {
   findQuickTargets,
@@ -52,6 +54,7 @@ export {
   type NodeOwnershipFields,
   getNodesAndPageByNodeId,
   getDeskManifest,
+  getPlanSubtreeNodes,
   findQuickTargets,
   createQuickNode,
   type QuickAddNodeInput,
@@ -98,6 +101,9 @@ const DIRTY_GROUP_FIELDS: Record<string, readonly string[]> = {
   plan: ["planY", "planReroute"],
 };
 
+const EXISTING_NODE_SELECT =
+  "_id pI UI T inTrash v t x y L f s A P D K c i o exData deadline dayCount planY planReroute lU lastOpId";
+
 interface LeanExistingNode {
   _id: mongoose.Types.ObjectId;
   pI?: mongoose.Types.ObjectId | null;
@@ -123,6 +129,8 @@ interface LeanExistingNode {
   i?: unknown;
   o?: unknown;
   exData?: unknown;
+  lU?: Date | string | null;
+  lastOpId?: string | null;
   [key: string]: unknown;
 }
 
@@ -167,7 +175,7 @@ export async function bulkSaveNodes(
   const existingDocs: LeanExistingNode[] =
     incomingIds.length > 0
       ? await Node.find({ _id: { $in: incomingIds } })
-          .select("_id pI UI T inTrash v t x y L f s A P D K c i o exData")
+          .select(EXISTING_NODE_SELECT)
           .lean<LeanExistingNode[]>()
       : [];
   const existingMap = new Map<string, LeanExistingNode>(
@@ -330,7 +338,10 @@ export async function bulkSaveNodes(
   const reassignedLIDs: Record<string, number> = {};
   const batchRemapByDesk = new Map<string, Map<number, number>>();
 
-  const buildOperationsForIndexes = async (targetIndexes: number[]) => {
+  const buildOperationsForIndexes = async (
+    targetIndexes: number[],
+    attemptOpId: string,
+  ) => {
     const ops: mongoose.AnyBulkWriteOperation<LeanExistingNode>[] = [];
     const opOrigIndexes: number[] = [];
     let existingOpsCount = 0;
@@ -613,6 +624,7 @@ export async function bulkSaveNodes(
       for (const key of Object.keys(setFields)) {
         delete unsetFields[key];
       }
+      setFields.lastOpId = attemptOpId;
 
       const hasNonNumericExistingV =
         Boolean(existingDoc) &&
@@ -672,6 +684,7 @@ export async function bulkSaveNodes(
         }
         delete mergedDoc.UI;
         delete mergedDoc.__v;
+        delete mergedDoc.lastOpId;
         mergedDocsById.set(idStr, mergedDoc);
       }
 
@@ -730,8 +743,9 @@ export async function bulkSaveNodes(
   let lastCasError: unknown = null;
 
   for (let attempt = 1; attempt <= 3; attempt++) {
+    const attemptOpId = randomUUID();
     const { ops, opOrigIndexes, existingOpsCount } =
-      await buildOperationsForIndexes(currentTargetIndexes);
+      await buildOperationsForIndexes(currentTargetIndexes, attemptOpId);
 
     if (ops.length === 0) {
       break;
@@ -797,7 +811,7 @@ export async function bulkSaveNodes(
     const freshDocs: LeanExistingNode[] =
       candidateIds.length > 0
         ? await Node.find({ _id: { $in: candidateIds } })
-            .select("_id pI UI T inTrash v t x y L f s A P D K c i o exData lU")
+            .select(EXISTING_NODE_SELECT)
             .lean<LeanExistingNode[]>()
         : [];
 
@@ -825,13 +839,8 @@ export async function bulkSaveNodes(
         const zeroMatched =
           typeof bulkResult?.matchedCount === "number" &&
           bulkResult.matchedCount === 0;
-        if (!zeroMatched && freshDoc && freshDoc.v === expectedV) {
-          if (freshDoc.lU) {
-            const freshTime = new Date(freshDoc.lU as unknown as string | number | Date).getTime();
-            isWritten = Math.abs(freshTime - now.getTime()) < 5000;
-          } else {
-            isWritten = true;
-          }
+        if (!zeroMatched && freshDoc && freshDoc.lastOpId === attemptOpId) {
+          isWritten = true;
         }
       }
 
@@ -1019,7 +1028,7 @@ export async function deleteNodeById(id: string, userId?: string) {
   const now = new Date();
   const deleted = await Node.findOneAndUpdate(
     { _id: new mongoose.Types.ObjectId(id) },
-    { $set: { inTrash: true, lU: now } },
+    { $set: { inTrash: true, lU: now }, $inc: { v: 1 } },
     { returnDocument: "after" },
   ).lean();
 
@@ -1063,16 +1072,16 @@ export async function deleteNodesByIds(ids: string[], userId?: string) {
 
   const allowedIds: mongoose.Types.ObjectId[] = [];
   const initialDeskIds = new Set<string>();
+  const deskByNodeId = new Map<string, string>();
 
   for (const doc of docs) {
     const isOwned = await isNodeOwnedByUser(doc, userId, ownedPages);
     if (isOwned) {
       allowedIds.push(doc._id);
-      if (doc.pI && isValidObjectId(String(doc.pI))) {
-        initialDeskIds.add(String(doc.pI));
-      } else {
-        initialDeskIds.add("root");
-      }
+      const nodeDesk =
+        doc.pI && isValidObjectId(String(doc.pI)) ? String(doc.pI) : "root";
+      initialDeskIds.add(nodeDesk);
+      deskByNodeId.set(String(doc._id), nodeDesk);
     }
   }
 
@@ -1083,7 +1092,7 @@ export async function deleteNodesByIds(ids: string[], userId?: string) {
   const now = new Date();
   const res = await Node.updateMany(
     { _id: { $in: allowedIds } },
-    { $set: { inTrash: true, lU: now } },
+    { $set: { inTrash: true, lU: now }, $inc: { v: 1 } },
   );
 
   try {
@@ -1091,8 +1100,8 @@ export async function deleteNodesByIds(ids: string[], userId?: string) {
       { c: { $in: allowedIds } },
       { $set: { lU: now } },
     );
-    const changes = allowedIds.map((objId, idx) => {
-      const desk = Array.from(initialDeskIds)[idx] || "root";
+    const changes = allowedIds.map((objId) => {
+      const desk = deskByNodeId.get(String(objId)) ?? "root";
       const scopedDeskKey = desk === "root" ? `root:${userId}` : desk;
       return {
         deskId: scopedDeskKey,

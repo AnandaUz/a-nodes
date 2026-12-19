@@ -692,4 +692,69 @@ describe("node.controller: SSE-рассылка на родительские д
     const callArgs = broadcastSpy.mock.calls.find((c: any[]) => c[0] === deskId);
     expect(callArgs[1].inlineNodes[0].UI).toBeUndefined();
   });
+
+  it("saveNodesController не рассылает inlineNodes в родительский канал root при сохранении на вложенной доске", async () => {
+    const childPageId = new mongoose.Types.ObjectId().toString();
+    const nodeId = new mongoose.Types.ObjectId().toString();
+    const userId = new mongoose.Types.ObjectId().toString();
+
+    vi.mocked(getUserOwnedPageIds).mockResolvedValue(new Set([childPageId]));
+    vi.mocked(getUserPageIds).mockResolvedValue(new Set([childPageId]));
+
+    (Node.find as any).mockImplementation((filter: any) => {
+      if (filter._id && filter._id.$in && !filter._id.$in.some) {
+        return createChainableQuery([]);
+      }
+      // resolveParentDeskIds: childPageId лежит на root (pI: null)
+      return createChainableQuery([
+        {
+          _id: new mongoose.Types.ObjectId(childPageId),
+          pI: null,
+        },
+      ]);
+    });
+
+    const req: any = {
+      body: {
+        nodes: [
+          {
+            _id: nodeId,
+            pI: childPageId,
+            t: "Нода вложенной доски",
+            T: 1,
+            dirtyFields: ["text"],
+            baseV: 1,
+            baseS: 0,
+          },
+        ],
+      },
+      user: { id: userId },
+      header: () => undefined,
+      headers: {},
+    };
+    const res: any = { json: vi.fn(), status: vi.fn().mockReturnThis() };
+
+    await saveNodesController(req, res);
+
+    // В канал вложенной доски inlineNodes прикреплены и очищены от служебных полей
+    const childCall = broadcastSpy.mock.calls.find((c: any[]) => c[0] === childPageId);
+    expect(childCall).toBeDefined();
+    expect(childCall[1].inlineNodes).toHaveLength(1);
+    expect(childCall[1].inlineNodes[0]._id).toBe(nodeId);
+    expect(childCall[1].inlineNodes[0].dirtyFields).toBeUndefined();
+    expect(childCall[1].inlineNodes[0].baseV).toBeUndefined();
+    expect(childCall[1].inlineNodes[0].baseS).toBeUndefined();
+
+    // В родительский канал root:<userId> inlineNodes НЕ рассылаются
+    const rootCall = broadcastSpy.mock.calls.find((c: any[]) => c[0] === `root:${userId}`);
+    expect(rootCall).toBeDefined();
+    expect(rootCall[1].inlineNodes).toBeUndefined();
+
+    // И в user:<userId> для deskId === "root" inlineNodes тоже отсутствуют
+    const userRootCall = broadcastSpy.mock.calls.find(
+      (c: any[]) => c[0] === `user:${userId}` && c[1]?.deskId === "root",
+    );
+    expect(userRootCall).toBeDefined();
+    expect(userRootCall[1].inlineNodes).toBeUndefined();
+  });
 });

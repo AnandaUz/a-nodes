@@ -7,6 +7,7 @@ export interface INodeDocument
   UI: mongoose.Types.ObjectId;
   pI?: mongoose.Types.ObjectId | null;
   c?: mongoose.Types.ObjectId | null;
+  lastOpId?: string;
 }
 
 const exDataSchema = new mongoose.Schema(
@@ -22,6 +23,7 @@ const exDataSchema = new mongoose.Schema(
     url: { type: String },
     h: { type: String },
     hh: { type: Number },
+    shape: { type: String },
   },
   { _id: false },
 );
@@ -29,6 +31,7 @@ const exDataSchema = new mongoose.Schema(
 const linkSchema = new mongoose.Schema(
   {
     t: { type: Number, required: true },
+    tId: { type: String },
     c: { type: String },
     w: { type: Number },
     a: { type: Number },
@@ -69,6 +72,7 @@ const nodeSchema = new mongoose.Schema<INodeDocument>({
   planReroute: { type: Boolean }, //reroute-нода, созданная на !стрПлан
   i: { type: Boolean },
   o: { type: Boolean },
+  lastOpId: { type: String },
 });
 
 // Ключевые индексы для выборок уровня и дельта-синхронизации

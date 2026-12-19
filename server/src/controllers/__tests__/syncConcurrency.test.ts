@@ -34,6 +34,13 @@ vi.mock("../../models/User", () => ({
   },
 }));
 
+vi.mock("../../models/DeskChange", () => ({
+  DeskChange: {
+    insertMany: vi.fn().mockResolvedValue([]),
+    create: vi.fn().mockResolvedValue({}),
+  },
+}));
+
 vi.mock("../../services/nodeAccess.service", async (importOriginal) => {
   const actual: any = await importOriginal();
   return {
@@ -44,8 +51,9 @@ vi.mock("../../services/nodeAccess.service", async (importOriginal) => {
 });
 
 import { Node } from "../../models/Node";
+import { DeskChange } from "../../models/DeskChange";
 import { getUserOwnedPageIds } from "../../services/nodeAccess.service";
-import { bulkSaveNodes } from "../../services/node.service";
+import { bulkSaveNodes, deleteNodesByIds } from "../../services/node.service";
 import { patchLIDInS, patchFlagInS, extractLIDFromS, extractFlagsFromS } from "../../../../shared/types/INodeDB";
 
 describe("Конкурентная синхронизация и версионирование (Два браузера)", () => {
@@ -727,5 +735,171 @@ describe("Конкурентная синхронизация и версион�
     const updateOp = ops[0].updateOne;
     expect(updateOp.update.$set.deadline).toBe("2026-12-30");
     expect(updateOp.update.$set.planY).toBe(220);
+  });
+
+  it("полевой merge сохраняет deadline, dayCount, planY и planReroute в БД и в mergedNodes при конкурентном обновлении text", async () => {
+    const nodeId = new mongoose.Types.ObjectId().toString();
+
+    (Node.find as any).mockImplementation((filter: any) => {
+      if (filter._id && filter._id.$in) {
+        return createChainableQuery([
+          {
+            _id: new mongoose.Types.ObjectId(nodeId),
+            pI: null,
+            UI: new mongoose.Types.ObjectId(userId),
+            T: 1,
+            v: 5,
+            t: "Старый текст",
+            deadline: "2026-12-31",
+            dayCount: 3,
+            planY: 420,
+            planReroute: true,
+          },
+        ]);
+      }
+      return createChainableQuery([]);
+    });
+
+    const result = await bulkSaveNodes(
+      [
+        {
+          _id: nodeId,
+          pI: "root",
+          t: "Новый текст",
+          dirtyFields: ["text"],
+          baseV: 2,
+        },
+      ],
+      userId,
+    );
+
+    expect(Node.bulkWrite).toHaveBeenCalledTimes(1);
+    const ops = (Node.bulkWrite as any).mock.calls[0][0];
+    const setFields = ops[0].updateOne.update.$set;
+    expect(setFields.t).toBe("Новый текст");
+    expect(setFields.deadline).toBe("2026-12-31");
+    expect(setFields.dayCount).toBe(3);
+    expect(setFields.planY).toBe(420);
+    expect(setFields.planReroute).toBe(true);
+
+    expect(result.mergedNodes).toHaveLength(1);
+    expect(result.mergedNodes?.[0]).toMatchObject({
+      _id: nodeId,
+      t: "Новый текст",
+      deadline: "2026-12-31",
+      dayCount: 3,
+      planY: 420,
+      planReroute: true,
+      v: 6,
+    });
+    expect(result.mergedNodes?.[0]?.lastOpId).toBeUndefined();
+  });
+
+  it("два параллельных батча bulkSaveNodes, меняющих разные поля одной ноды, сохраняют оба изменения через CAS (lastOpId) и merge", async () => {
+    const nodeId = new mongoose.Types.ObjectId().toString();
+    const otherAttemptOpId = "other-batch-op-uuid";
+
+    // Имитация состояния БД:
+    // 1-я выборка (до 1-го bulkWrite) — оба батча видят v=1, t="Исходный", x=10.
+    // На 1-й попытке нашего батча другой батч успел раньше: v стал 2, x=200, lastOpId=otherAttemptOpId.
+    // Поэтому bulkWrite возвращает matchedCount: 0, а 2-я выборка возвращает свежий документ с lastOpId=otherAttemptOpId.
+    // На 2-й попытке наш батч делает merge поверх x=200 и успешно пишет t="Обновлённый" с matchedCount: 1.
+    let findCallCount = 0;
+    (Node.find as any).mockImplementation((filter: any) => {
+      if (filter._id && filter._id.$in) {
+        findCallCount++;
+        if (findCallCount === 1) {
+          return createChainableQuery([
+            {
+              _id: new mongoose.Types.ObjectId(nodeId),
+              pI: null,
+              UI: new mongoose.Types.ObjectId(userId),
+              T: 1,
+              v: 1,
+              t: "Исходный",
+              x: 10,
+              y: 10,
+            },
+          ]);
+        }
+        return createChainableQuery([
+          {
+            _id: new mongoose.Types.ObjectId(nodeId),
+            pI: null,
+            UI: new mongoose.Types.ObjectId(userId),
+            T: 1,
+            v: 2,
+            t: "Исходный",
+            x: 200,
+            y: 10,
+            lU: new Date(),
+            lastOpId: otherAttemptOpId,
+          },
+        ]);
+      }
+      return createChainableQuery([]);
+    });
+
+    (Node.bulkWrite as any)
+      .mockResolvedValueOnce({ matchedCount: 0, upsertedIds: {} })
+      .mockResolvedValueOnce({ matchedCount: 1, upsertedIds: {} });
+
+    const result = await bulkSaveNodes(
+      [
+        {
+          _id: nodeId,
+          pI: "root",
+          t: "Обновлённый",
+          dirtyFields: ["text"],
+          baseV: 1,
+        },
+      ],
+      userId,
+    );
+
+    expect(Node.bulkWrite).toHaveBeenCalledTimes(2);
+    const retryOps = (Node.bulkWrite as any).mock.calls[1][0];
+    expect(retryOps[0].updateOne.filter.v).toBe(2);
+    expect(retryOps[0].updateOne.update.$set.t).toBe("Обновлённый");
+    expect(retryOps[0].updateOne.update.$set.x).toBe(200);
+    expect(result.versions[nodeId]).toBe(3);
+  });
+
+  it("deleteNodesByIds для нескольких нод на вложенной доске инкрементирует v и пишет точный deskId в DeskChange", async () => {
+    const nestedPageId = new mongoose.Types.ObjectId().toString();
+    const id1 = new mongoose.Types.ObjectId();
+    const id2 = new mongoose.Types.ObjectId();
+    const id3 = new mongoose.Types.ObjectId();
+
+    vi.mocked(getUserOwnedPageIds).mockResolvedValue(new Set([nestedPageId]));
+
+    (Node.find as any).mockImplementation((filter: any) => {
+      if (filter._id && filter._id.$in) {
+        return createChainableQuery([
+          { _id: id1, pI: new mongoose.Types.ObjectId(nestedPageId), T: 1 },
+          { _id: id2, pI: new mongoose.Types.ObjectId(nestedPageId), T: 1 },
+          { _id: id3, pI: new mongoose.Types.ObjectId(nestedPageId), T: 1 },
+        ]);
+      }
+      return createChainableQuery([]);
+    });
+
+    await deleteNodesByIds([id1.toString(), id2.toString(), id3.toString()], userId);
+
+    expect(Node.updateMany).toHaveBeenCalledWith(
+      { _id: { $in: [id1, id2, id3] } },
+      expect.objectContaining({
+        $set: expect.objectContaining({ inTrash: true }),
+        $inc: { v: 1 },
+      }),
+    );
+
+    expect(DeskChange.insertMany).toHaveBeenCalledTimes(1);
+    const changes = (DeskChange.insertMany as any).mock.calls[0][0];
+    expect(changes).toHaveLength(3);
+    for (const change of changes) {
+      expect(change.deskId).toBe(nestedPageId);
+      expect(change.op).toBe("delete");
+    }
   });
 });

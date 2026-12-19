@@ -2,6 +2,7 @@ import type { Request, Response } from "express";
 import crypto from "crypto";
 import mongoose from "mongoose";
 import { Node } from "../models/Node";
+import { patchLIDInS } from "../../../shared/types/INodeDB";
 import type { AuthRequest } from "../middleware/auth.middleware";
 import {
   bulkSaveNodes,
@@ -12,6 +13,7 @@ import {
   findQuickTargets,
   getDeskManifest,
   getNodesAndPageByNodeId,
+  getPlanSubtreeNodes,
   isValidObjectId,
   resolveParentDeskIds,
 } from "../services/node.service";
@@ -37,6 +39,8 @@ export interface BroadcastAffectedDesksOptions {
   senderId?: string | undefined;
   serverTime?: Date | string | undefined;
   extraPayload?: Record<string, unknown> | undefined;
+  inlineNodes?: unknown[] | undefined;
+  inlineTargetDeskId?: string | undefined;
   removedOutIdsByDesk?: Map<string, string[]> | undefined;
 }
 
@@ -47,6 +51,8 @@ export async function broadcastAffectedDesks({
   senderId,
   serverTime = new Date(),
   extraPayload,
+  inlineNodes,
+  inlineTargetDeskId,
   removedOutIdsByDesk,
 }: BroadcastAffectedDesksOptions): Promise<string[]> {
   const affectedDesks = new Set<string>(deskIds);
@@ -92,6 +98,10 @@ export async function broadcastAffectedDesks({
     const channelId = deskId === "root" && userId ? `root:${userId}` : deskId;
     const removedForThisDesk = removedOutIdsByDesk?.get(deskId);
 
+    const shouldAttachInline =
+      Boolean(inlineNodes && inlineNodes.length > 0 && inlineTargetDeskId) &&
+      deskId === inlineTargetDeskId;
+
     const payload = {
       type: "nodes_updated",
       deskId,
@@ -101,6 +111,7 @@ export async function broadcastAffectedDesks({
         ? { removedIds: removedForThisDesk }
         : {}),
       ...extraPayload,
+      ...(shouldAttachInline ? { inlineNodes } : {}),
     };
 
     sseService.broadcastToDesk(channelId, payload, senderId);
@@ -157,6 +168,23 @@ export const getNodesByParentNodeId = async (req: Request, res: Response) => {
       console.error("[getNodesByParentNodeId Error]:", err);
     }
     const message = err instanceof Error ? err.message : "Ошибка загрузки desk";
+    res.status(status).json({ message });
+  }
+};
+
+export const getPlanSubtreeController = async (req: Request, res: Response) => {
+  try {
+    const nodeId = req.params["nodeId"] as string;
+    const userId = (req as AuthRequest).user?.id;
+    const result = await getPlanSubtreeNodes(nodeId, userId);
+    res.json(result);
+  } catch (err: unknown) {
+    const status = (err as { status?: number })?.status || 500;
+    if (status >= 500) {
+      console.error("[getPlanSubtree Error]:", err);
+    }
+    const message =
+      err instanceof Error ? err.message : "Ошибка загрузки поддерева планёра";
     res.status(status).json({ message });
   }
 };
@@ -388,28 +416,105 @@ export const saveNodesController = async (req: Request, res: Response) => {
       Array.isArray(saveResult) ? saveResult : saveResult.ids
     ).filter((id): id is string => typeof id === "string");
 
+    const rejectedDeletedIds =
+      (!Array.isArray(saveResult) && saveResult.rejectedDeletedIds) || [];
+    const versions = (!Array.isArray(saveResult) && saveResult.versions) || {};
+    const mergedNodes =
+      (!Array.isArray(saveResult) && (saveResult as any).mergedNodes) ||
+      undefined;
+    const reassignedLIDs =
+      (!Array.isArray(saveResult) && (saveResult as any).reassignedLIDs) ||
+      undefined;
+
+    const rejectedDeletedSet = new Set<string>(rejectedDeletedIds);
+    const mergedMap = new Map<string, Record<string, any>>();
+    if (Array.isArray(mergedNodes)) {
+      for (const m of mergedNodes) {
+        if (m && m._id) mergedMap.set(String(m._id), m);
+      }
+    }
+
+    const savedEntries: Array<{ raw: any; id: string }> = [];
+    for (let idx = 0; idx < nodes.length; idx++) {
+      const n = nodes[idx];
+      const assignedId =
+        (Array.isArray(saveResult) ? saveResult[idx] : saveResult.ids?.[idx]) ||
+        n?._id;
+      const idStr = assignedId ? String(assignedId) : "";
+      if (!idStr) continue;
+      if (rejectedDeletedSet.has(idStr)) continue;
+      if (!Array.isArray(saveResult) && versions[idStr] === undefined) {
+        continue;
+      }
+      savedEntries.push({ raw: n, id: idStr });
+    }
+
     let inlineNodes: any[] | undefined = undefined;
-    if (nodes.length > 0 && nodes.length <= 10) {
-      const eligible = nodes.every(
-        (n: any) => n.T !== 4 && !n.c && !n.isPage && (n.pI === undefined || n.pI === nodes[0].pI),
-      );
-      if (eligible) {
-        inlineNodes = nodes.map((n: any, idx: number) => {
-          const { UI: _ui, __v: _v, ...rest } = n;
-          const assignedId =
-            (Array.isArray(saveResult) ? saveResult[idx] : saveResult.ids?.[idx]) || n._id;
-          const assignedV =
-            (!Array.isArray(saveResult) && saveResult.versions?.[assignedId]) || n.v || 1;
-          return {
-            ...rest,
-            _id: assignedId,
-            v: assignedV,
-            lU: serverTime,
-          };
-        });
-        const jsonStr = JSON.stringify(inlineNodes);
-        if (jsonStr.length > 16 * 1024) {
-          inlineNodes = undefined;
+    let inlineTargetDeskId: string | undefined = undefined;
+    if (savedEntries.length > 0 && savedEntries.length <= 10) {
+      const builtItems: Array<{ doc: Record<string, any>; deskId: string | undefined }> = [];
+      let allEligible = true;
+      for (const { raw, id } of savedEntries) {
+        const mergedDoc = mergedMap.get(id);
+        const effectiveType = mergedDoc?.T ?? raw.T;
+        const effectiveClone = mergedDoc?.c ?? raw.c;
+        if (effectiveType === 4 || effectiveClone || raw.isPage) {
+          allEligible = false;
+          break;
+        }
+        const {
+          UI: _ui,
+          __v: _v,
+          dirtyFields: _df,
+          baseV: _bv,
+          baseS: _bs,
+          restore: _res,
+          lastOpId: _lop,
+          ...cleanRaw
+        } = raw;
+        const baseDoc: Record<string, any> = mergedDoc
+          ? { ...mergedDoc }
+          : { ...cleanRaw };
+        delete baseDoc.UI;
+        delete baseDoc.__v;
+        delete baseDoc.dirtyFields;
+        delete baseDoc.baseV;
+        delete baseDoc.baseS;
+        delete baseDoc.restore;
+        delete baseDoc.lastOpId;
+
+        const assignedV = versions[id] ?? baseDoc.v ?? 1;
+        baseDoc._id = id;
+        baseDoc.v = assignedV;
+        baseDoc.lU = serverTime;
+
+        const newLID = reassignedLIDs?.[id];
+        if (typeof newLID === "number" && typeof baseDoc.s === "number") {
+          baseDoc.s = patchLIDInS(baseDoc.s, newLID);
+        }
+
+        const rawPI = mergedDoc ? mergedDoc.pI : raw.pI;
+        const resolvedDesk =
+          rawPI === "root" || rawPI === null || rawPI === ""
+            ? "root"
+            : rawPI !== undefined
+              ? String(rawPI)
+              : !raw._id
+                ? "root"
+                : undefined;
+
+        builtItems.push({ doc: baseDoc, deskId: resolvedDesk });
+      }
+
+      if (allEligible && builtItems.length > 0) {
+        const firstDesk = builtItems[0]?.deskId;
+        if (firstDesk && builtItems.every((item) => item.deskId === firstDesk)) {
+          inlineTargetDeskId = firstDesk;
+          inlineNodes = builtItems.map((item) => item.doc);
+          if (JSON.stringify(inlineNodes).length > 16 * 1024) {
+            inlineNodes = undefined;
+            inlineTargetDeskId = undefined;
+          }
         }
       }
     }
@@ -421,7 +526,9 @@ export const saveNodesController = async (req: Request, res: Response) => {
       senderId,
       serverTime,
       removedOutIdsByDesk: movedOutMap,
-      extraPayload: inlineNodes ? { inlineNodes } : undefined,
+      ...(inlineNodes && inlineTargetDeskId
+        ? { inlineNodes, inlineTargetDeskId }
+        : {}),
     });
 
     const finalAffectedDesks = Array.from(
@@ -434,15 +541,6 @@ export const saveNodesController = async (req: Request, res: Response) => {
       }
     }
 
-    const rejectedDeletedIds =
-      (!Array.isArray(saveResult) && saveResult.rejectedDeletedIds) || [];
-    const versions = (!Array.isArray(saveResult) && saveResult.versions) || {};
-    const mergedNodes =
-      (!Array.isArray(saveResult) && (saveResult as any).mergedNodes) ||
-      undefined;
-    const reassignedLIDs =
-      (!Array.isArray(saveResult) && (saveResult as any).reassignedLIDs) ||
-      undefined;
     const responsePayload = {
       ids,
       versions,
