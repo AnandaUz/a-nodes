@@ -38,6 +38,7 @@ import {
   getDeskManifest,
   getPlanSubtreeNodes,
 } from "./nodeRead.service";
+import { runInTransaction, sessionArgs, sessionOptions } from "../utils/mongoTransaction";
 import {
   findQuickTargets,
   createQuickNode,
@@ -871,7 +872,12 @@ export async function bulkSaveNodes(
     let hasConflict = false;
 
     try {
-      bulkResult = await Node.bulkWrite(ops, { ordered: false });
+      bulkResult = await runInTransaction(async (txSession) => {
+        return await Node.bulkWrite(ops, {
+          ordered: false,
+          ...sessionOptions(txSession),
+        });
+      });
       if (
         typeof bulkResult?.matchedCount === "number" &&
         bulkResult.matchedCount < existingOpsCount
@@ -1023,26 +1029,13 @@ export async function bulkSaveNodes(
 
   await lidAllocator.flushMaxLIDs();
 
-  if (committedBodyUpserts.length > 0) {
-    await Promise.all(
-      committedBodyUpserts.map((entry) =>
-        upsertNodeBody(entry.nodeId, entry.userId, entry.fullText),
-      ),
-    );
-  }
-  if (committedBodyDeletes.length > 0) {
-    await deleteNodeBodiesByNodeIds(committedBodyDeletes);
-  }
-
-  if (committedRevisions.length > 0) {
-    await Promise.all(committedRevisions.map((rev) => maybeSaveNodeRevision(rev)));
-  }
-
   if (
     validNodeIndexes.length === 0 &&
     Object.keys(versions).length === 0 &&
     rejectedDeletedIds.length === 0 &&
-    nodes.length > 0
+    nodes.length > 0 &&
+    committedBodyUpserts.length === 0 &&
+    committedBodyDeletes.length === 0
   ) {
     return {
       ids: [],
@@ -1090,35 +1083,63 @@ export async function bulkSaveNodes(
     }
   }
 
-  if (validNodeIndexes.length > 0 && allSavedIds.length > 0) {
-    await touchClonesLU(allSavedIds, now);
-  }
+  const finalAffectedPages = await runInTransaction(async (txSession) => {
+    if (committedBodyUpserts.length > 0) {
+      await Promise.all(
+        committedBodyUpserts.map((entry) =>
+          upsertNodeBody(entry.nodeId, entry.userId, entry.fullText, txSession),
+        ),
+      );
+    }
+    if (committedBodyDeletes.length > 0) {
+      await deleteNodeBodiesByNodeIds(committedBodyDeletes, txSession);
+    }
 
-  const finalAffectedPages =
-    affectedPageIds.size > 0 || allSavedIds.length > 0
-      ? await cascadeTouchAffectedPages(affectedPageIds, allSavedIds, now)
-      : new Set<string>();
+    if (validNodeIndexes.length > 0 && allSavedIds.length > 0) {
+      await touchClonesLU(allSavedIds, now, txSession);
+    }
 
-  if (movedOutIdsByDesk.size > 0 && userId) {
-    const missingMovedDesks: string[] = [];
-    for (const desk of movedOutIdsByDesk.keys()) {
-      if (!deskSeqByDesk.has(desk)) {
-        missingMovedDesks.push(desk);
+    const touchedPages =
+      affectedPageIds.size > 0 || allSavedIds.length > 0
+        ? await cascadeTouchAffectedPages(
+            affectedPageIds,
+            allSavedIds,
+            now,
+            txSession,
+          )
+        : new Set<string>();
+
+    if (movedOutIdsByDesk.size > 0 && userId) {
+      const missingMovedDesks: string[] = [];
+      for (const desk of movedOutIdsByDesk.keys()) {
+        if (!deskSeqByDesk.has(desk)) {
+          missingMovedDesks.push(desk);
+        }
       }
-    }
-    if (missingMovedDesks.length > 0) {
-      const movedSeqs = await allocateDeskSeqs(missingMovedDesks, userId);
-      for (const [dId, dSeq] of movedSeqs.entries()) {
-        deskSeqByDesk.set(dId, dSeq);
+      if (missingMovedDesks.length > 0) {
+        const movedSeqs = await allocateDeskSeqs(
+          missingMovedDesks,
+          userId,
+          txSession,
+        );
+        for (const [dId, dSeq] of movedSeqs.entries()) {
+          deskSeqByDesk.set(dId, dSeq);
+        }
       }
-    }
-    const changes: DeskChangeEntry[] = [];
-    for (const [desk, movedIds] of movedOutIdsByDesk.entries()) {
-      for (const mId of movedIds) {
-        changes.push({ deskId: desk, nodeId: mId, op: "move_out" });
+      const changes: DeskChangeEntry[] = [];
+      for (const [desk, movedIds] of movedOutIdsByDesk.entries()) {
+        for (const mId of movedIds) {
+          changes.push({ deskId: desk, nodeId: mId, op: "move_out" });
+        }
       }
+      await recordDeskChanges(changes, userId, now, deskSeqByDesk, txSession);
     }
-    await recordDeskChanges(changes, userId, now, deskSeqByDesk);
+
+    return touchedPages;
+  });
+
+  if (committedRevisions.length > 0) {
+    await Promise.all(committedRevisions.map((rev) => maybeSaveNodeRevision(rev)));
   }
 
   const mergedNodes = Array.from(mergedDocsById.values());
@@ -1211,7 +1232,6 @@ export async function deleteNodesByIds(ids: string[], userId?: string) {
   }
 
   const now = new Date();
-  const seqByDesk = await allocateDeskSeqs(initialDeskIds, userId);
   const idsByDesk = new Map<string, mongoose.Types.ObjectId[]>();
   for (const objId of allowedIds) {
     const dId = deskByNodeId.get(String(objId)) ?? "root";
@@ -1220,49 +1240,68 @@ export async function deleteNodesByIds(ids: string[], userId?: string) {
     else idsByDesk.set(dId, [objId]);
   }
 
-  let modifiedCount = 0;
-  if (idsByDesk.size <= 1) {
-    const singleDesk = Array.from(idsByDesk.keys())[0] ?? "root";
-    const seq = seqByDesk.get(singleDesk);
-    const res = await Node.updateMany(
-      { _id: { $in: allowedIds } },
-      buildVersionedUpdate({ inTrash: true }, {}, now, { seq }),
-    );
-    modifiedCount = res.modifiedCount ?? 0;
-  } else {
-    const results = await Promise.all(
-      Array.from(idsByDesk.entries()).map(([dId, dObjIds]) =>
-        Node.updateMany(
-          { _id: { $in: dObjIds } },
-          buildVersionedUpdate({ inTrash: true }, {}, now, {
-            seq: seqByDesk.get(dId),
-          }),
-        ),
-      ),
-    );
-    for (const r of results) {
-      modifiedCount += r.modifiedCount ?? 0;
-    }
-  }
+  const { modifiedCount, seqByDesk, affectedPages } = await runInTransaction(
+    async (txSession) => {
+      const txSeqByDesk = await allocateDeskSeqs(
+        initialDeskIds,
+        userId,
+        txSession,
+      );
+      let txModifiedCount = 0;
+      if (idsByDesk.size <= 1) {
+        const singleDesk = Array.from(idsByDesk.keys())[0] ?? "root";
+        const seq = txSeqByDesk.get(singleDesk);
+        const res = await Node.updateMany(
+          { _id: { $in: allowedIds } },
+          buildVersionedUpdate({ inTrash: true }, {}, now, { seq }),
+          ...sessionArgs(txSession),
+        );
+        txModifiedCount = res.modifiedCount ?? 0;
+      } else {
+        const results = await Promise.all(
+          Array.from(idsByDesk.entries()).map(([dId, dObjIds]) =>
+            Node.updateMany(
+              { _id: { $in: dObjIds } },
+              buildVersionedUpdate({ inTrash: true }, {}, now, {
+                seq: txSeqByDesk.get(dId),
+              }),
+              ...sessionArgs(txSession),
+            ),
+          ),
+        );
+        for (const r of results) {
+          txModifiedCount += r.modifiedCount ?? 0;
+        }
+      }
 
-  try {
-    await touchClonesLU(allowedIds, now);
-  } catch {}
-  await recordDeskChanges(
-    allowedIds.map((objId) => ({
-      deskId: deskByNodeId.get(String(objId)) ?? "root",
-      nodeId: objId,
-      op: "delete" as const,
-    })),
-    userId,
-    now,
-    seqByDesk,
-  );
+      try {
+        await touchClonesLU(allowedIds, now, txSession);
+      } catch {}
+      await recordDeskChanges(
+        allowedIds.map((objId) => ({
+          deskId: deskByNodeId.get(String(objId)) ?? "root",
+          nodeId: objId,
+          op: "delete" as const,
+        })),
+        userId,
+        now,
+        txSeqByDesk,
+        txSession,
+      );
 
-  const affectedPages = await cascadeTouchAffectedPages(
-    initialDeskIds,
-    allowedIds,
-    now,
+      const txAffectedPages = await cascadeTouchAffectedPages(
+        initialDeskIds,
+        allowedIds,
+        now,
+        txSession,
+      );
+
+      return {
+        modifiedCount: txModifiedCount,
+        seqByDesk: txSeqByDesk,
+        affectedPages: txAffectedPages,
+      };
+    },
   );
 
   const deskSeqObj = Object.fromEntries(seqByDesk);

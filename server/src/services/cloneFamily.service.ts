@@ -22,6 +22,11 @@ import {
   clearDeskDeleteChanges,
   cascadeTouchAffectedPages,
 } from "./nodeMutation.helper";
+import {
+  applySessionToQuery,
+  runInTransaction,
+  sessionArgs,
+} from "../utils/mongoTransaction";
 
 export interface NodeMutationSnapshot {
   _id: string;
@@ -175,8 +180,9 @@ async function applyDeskSeqsToBulkOps(
   deskByDocId: Map<string, string>,
   deskIds: Iterable<string>,
   userId?: string,
+  session?: mongoose.ClientSession,
 ): Promise<Map<string, number>> {
-  const seqByDesk = await allocateDeskSeqs(deskIds, userId);
+  const seqByDesk = await allocateDeskSeqs(deskIds, userId, session);
   if (seqByDesk.size === 0) return seqByDesk;
   for (const op of bulkOps) {
     const idStr = String(op.updateOne.filter._id);
@@ -229,6 +235,7 @@ export async function promoteSurvivingClonesForPurgedOriginals(
   }>,
   userId?: string,
   now: Date = new Date(),
+  session?: mongoose.ClientSession,
 ): Promise<{
   promotedIds: string[];
   updatedIds: string[];
@@ -238,136 +245,153 @@ export async function promoteSurvivingClonesForPurgedOriginals(
     return { promotedIds: [], updatedIds: [], affectedPageIds: [] };
   }
 
-  const purgedIdSet = new Set(purgedOriginals.map((d) => String(d._id)));
-  const purgedObjIds = purgedOriginals.map((d) => d._id);
+  return await runInTransaction(
+    async (txSession) => {
+      const purgedIdSet = new Set(purgedOriginals.map((d) => String(d._id)));
+      const purgedObjIds = purgedOriginals.map((d) => d._id);
 
-  const rawClones = (await Node.find({
-    c: { $in: purgedObjIds },
-    inTrash: { $ne: true },
-  })
-    .select(FAMILY_SELECT)
-    .lean()) as LeanFamilyDoc[];
+      const rawClones = (await applySessionToQuery(
+        Node.find({
+          c: { $in: purgedObjIds },
+          inTrash: { $ne: true },
+        }),
+        txSession,
+      )
+        .select(FAMILY_SELECT)
+        .lean()) as LeanFamilyDoc[];
 
-  if (rawClones.length === 0) {
-    return { promotedIds: [], updatedIds: [], affectedPageIds: [] };
-  }
-
-  const clonesByOrigId = new Map<string, LeanFamilyDoc[]>();
-  for (const cl of rawClones) {
-    if (purgedIdSet.has(String(cl._id))) continue;
-    const origIdStr = cl.c ? String(cl.c) : "";
-    if (!origIdStr) continue;
-    const list = clonesByOrigId.get(origIdStr) ?? [];
-    list.push(cl);
-    clonesByOrigId.set(origIdStr, list);
-  }
-
-  if (clonesByOrigId.size === 0) {
-    return { promotedIds: [], updatedIds: [], affectedPageIds: [] };
-  }
-
-  const allocatedLIDsByPage = new Map<string, Set<number>>();
-  const bulkOps: ReturnType<typeof buildBulkUpdateFromSnapshot>[] = [];
-  const promotedIds: string[] = [];
-  const updatedIds: string[] = [];
-  const affectedDeskSet = new Set<string>();
-
-  for (const origDoc of purgedOriginals) {
-    const survivingClones = clonesByOrigId.get(String(origDoc._id));
-    if (!survivingClones || survivingClones.length === 0) continue;
-
-    const winner = selectWinningClone(origDoc, survivingClones);
-    const winnerIdStr = String(winner._id);
-    const winnerPageKey = getDeskKey(winner.pI);
-    const ownerForLID =
-      userId && isValidObjectId(userId)
-        ? userId
-        : winner.UI && isValidObjectId(String(winner.UI))
-          ? String(winner.UI)
-          : origDoc.UI && isValidObjectId(String(origDoc.UI))
-            ? String(origDoc.UI)
-            : "";
-
-    let winnerLID = extractLIDFromS(winner.s);
-    if (winnerLID === 0 && (winner.pI || ownerForLID)) {
-      let extraSet = allocatedLIDsByPage.get(winnerPageKey);
-      if (!extraSet) {
-        extraSet = new Set<number>();
-        allocatedLIDsByPage.set(winnerPageKey, extraSet);
+      if (rawClones.length === 0) {
+        return { promotedIds: [], updatedIds: [], affectedPageIds: [] };
       }
-      winnerLID = await allocateDeskFreeLID(
-        winnerPageKey,
-        ownerForLID,
-        extraSet,
-      );
-    }
 
-    const winnerNewS =
-      winnerLID > 0 ? patchLIDInS(winner.s, winnerLID) : (winner.s ?? null);
-    const winnerTitle =
-      origDoc.t && origDoc.t.length > 0 ? origDoc.t : (winner.t ?? "");
-    const winnerD =
-      winner.D !== undefined && winner.D !== null
-        ? winner.D
-        : (origDoc.D ?? null);
+      const clonesByOrigId = new Map<string, LeanFamilyDoc[]>();
+      for (const cl of rawClones) {
+        if (purgedIdSet.has(String(cl._id))) continue;
+        const origIdStr = cl.c ? String(cl.c) : "";
+        if (!origIdStr) continue;
+        const list = clonesByOrigId.get(origIdStr) ?? [];
+        list.push(cl);
+        clonesByOrigId.set(origIdStr, list);
+      }
 
-    bulkOps.push(
-      buildBulkUpdateFromSnapshot(
-        winner._id,
-        {
-          ...toMutationSnapshot(winner),
-          T: 1,
-          c: null,
-          A: null,
-          t: winnerTitle,
-          s: winnerNewS,
-          D: winnerD,
-        },
-        now,
-      ),
-    );
-    promotedIds.push(winnerIdStr);
-    updatedIds.push(winnerIdStr);
-    affectedDeskSet.add(winnerPageKey);
+      if (clonesByOrigId.size === 0) {
+        return { promotedIds: [], updatedIds: [], affectedPageIds: [] };
+      }
 
-    for (const cl of survivingClones) {
-      const clIdStr = String(cl._id);
-      if (clIdStr === winnerIdStr) continue;
-      const clPageKey = getDeskKey(cl.pI);
-      const nextA =
-        clPageKey === winnerPageKey && winnerLID > 0
-          ? patchMainNodeLIDInA(cl.A, winnerLID)
-          : null;
-      bulkOps.push(
-        buildBulkUpdateFromSnapshot(
-          cl._id,
-          {
-            ...toMutationSnapshot(cl),
-            c: winnerIdStr,
-            A: nextA,
-          },
-          now,
-        ),
-      );
-      updatedIds.push(clIdStr);
-      affectedDeskSet.add(clPageKey);
-    }
-  }
+      const allocatedLIDsByPage = new Map<string, Set<number>>();
+      const bulkOps: ReturnType<typeof buildBulkUpdateFromSnapshot>[] = [];
+      const promotedIds: string[] = [];
+      const updatedIds: string[] = [];
+      const affectedDeskSet = new Set<string>();
 
-  if (bulkOps.length > 0) {
-    const deskById = new Map<string, string>();
-    for (const cl of rawClones) {
-      deskById.set(String(cl._id), getDeskKey(cl.pI));
-    }
-    await applyDeskSeqsToBulkOps(bulkOps, deskById, affectedDeskSet);
-    await Node.bulkWrite(bulkOps);
-  }
+      for (const origDoc of purgedOriginals) {
+        const survivingClones = clonesByOrigId.get(String(origDoc._id));
+        if (!survivingClones || survivingClones.length === 0) continue;
 
-  return {
-    promotedIds,
-    updatedIds,
-    affectedPageIds: Array.from(affectedDeskSet),
-  };
+        const winner = selectWinningClone(origDoc, survivingClones);
+        const winnerIdStr = String(winner._id);
+        const winnerPageKey = getDeskKey(winner.pI);
+        const ownerForLID =
+          userId && isValidObjectId(userId)
+            ? userId
+            : winner.UI && isValidObjectId(String(winner.UI))
+              ? String(winner.UI)
+              : origDoc.UI && isValidObjectId(String(origDoc.UI))
+                ? String(origDoc.UI)
+                : "";
+
+        let winnerLID = extractLIDFromS(winner.s);
+        if (winnerLID === 0 && (winner.pI || ownerForLID)) {
+          let extraSet = allocatedLIDsByPage.get(winnerPageKey);
+          if (!extraSet) {
+            extraSet = new Set<number>();
+            allocatedLIDsByPage.set(winnerPageKey, extraSet);
+          }
+          winnerLID = await allocateDeskFreeLID(
+            winnerPageKey,
+            ownerForLID,
+            extraSet,
+            txSession,
+          );
+        }
+
+        const winnerNewS =
+          winnerLID > 0
+            ? patchLIDInS(winner.s, winnerLID)
+            : (winner.s ?? null);
+        const winnerTitle =
+          origDoc.t && origDoc.t.length > 0 ? origDoc.t : (winner.t ?? "");
+        const winnerD =
+          winner.D !== undefined && winner.D !== null
+            ? winner.D
+            : (origDoc.D ?? null);
+
+        bulkOps.push(
+          buildBulkUpdateFromSnapshot(
+            winner._id,
+            {
+              ...toMutationSnapshot(winner),
+              T: 1,
+              c: null,
+              A: null,
+              t: winnerTitle,
+              s: winnerNewS,
+              D: winnerD,
+            },
+            now,
+          ),
+        );
+        promotedIds.push(winnerIdStr);
+        updatedIds.push(winnerIdStr);
+        affectedDeskSet.add(winnerPageKey);
+
+        for (const cl of survivingClones) {
+          const clIdStr = String(cl._id);
+          if (clIdStr === winnerIdStr) continue;
+          const clPageKey = getDeskKey(cl.pI);
+          const nextA =
+            clPageKey === winnerPageKey && winnerLID > 0
+              ? patchMainNodeLIDInA(cl.A, winnerLID)
+              : null;
+          bulkOps.push(
+            buildBulkUpdateFromSnapshot(
+              cl._id,
+              {
+                ...toMutationSnapshot(cl),
+                c: winnerIdStr,
+                A: nextA,
+              },
+              now,
+            ),
+          );
+          updatedIds.push(clIdStr);
+          affectedDeskSet.add(clPageKey);
+        }
+      }
+
+      if (bulkOps.length > 0) {
+        const deskById = new Map<string, string>();
+        for (const cl of rawClones) {
+          deskById.set(String(cl._id), getDeskKey(cl.pI));
+        }
+        await applyDeskSeqsToBulkOps(
+          bulkOps,
+          deskById,
+          affectedDeskSet,
+          userId,
+          txSession,
+        );
+        await Node.bulkWrite(bulkOps, ...sessionArgs(txSession));
+      }
+
+      return {
+        promotedIds,
+        updatedIds,
+        affectedPageIds: Array.from(affectedDeskSet),
+      };
+    },
+    { session },
+  );
 }
 
 function getRepeatStatus(dValue: number | null | undefined, now: Date) {
@@ -403,20 +427,25 @@ export async function deleteNodesWithFamilyLogic(
 
   const objectIds = uniqueValidIds.map((id) => new mongoose.Types.ObjectId(id));
   const ownedPages = await getUserOwnedPageIds(userId);
-  const rawTargets = (await Node.find({
-    _id: { $in: objectIds },
-    inTrash: { $ne: true },
-  })
-    .select(FAMILY_SELECT)
-    .lean()) as LeanFamilyDoc[];
 
-  const ownedTargets: LeanFamilyDoc[] = [];
-  for (const doc of rawTargets) {
-    if (await isNodeOwnedByUser(doc, userId, ownedPages)) {
-      ownedTargets.push(doc);
+  return await runInTransaction(async (txSession) => {
+    const rawTargets = (await applySessionToQuery(
+      Node.find({
+        _id: { $in: objectIds },
+        inTrash: { $ne: true },
+      }),
+      txSession,
+    )
+      .select(FAMILY_SELECT)
+      .lean()) as LeanFamilyDoc[];
+
+    const ownedTargets: LeanFamilyDoc[] = [];
+    for (const doc of rawTargets) {
+      if (await isNodeOwnedByUser(doc, userId, ownedPages)) {
+        ownedTargets.push(doc);
+      }
     }
-  }
-  if (ownedTargets.length === 0) return emptyResult;
+    if (ownedTargets.length === 0) return emptyResult;
 
   const beforeMap = new Map<string, NodeMutationSnapshot>();
   const afterMap = new Map<string, NodeMutationSnapshot>();
@@ -454,10 +483,13 @@ export async function deleteNodesWithFamilyLogic(
       processedSources.add(sourceId);
 
       const sourceObjId = new mongoose.Types.ObjectId(sourceId);
-      const rawFamily = (await Node.find({
-        $or: [{ _id: sourceObjId }, { c: sourceObjId }],
-        inTrash: { $ne: true },
-      })
+      const rawFamily = (await applySessionToQuery(
+        Node.find({
+          $or: [{ _id: sourceObjId }, { c: sourceObjId }],
+          inTrash: { $ne: true },
+        }),
+        txSession,
+      )
         .select(FAMILY_SELECT)
         .lean()) as LeanFamilyDoc[];
 
@@ -535,10 +567,13 @@ export async function deleteNodesWithFamilyLogic(
       let survivingClones: LeanFamilyDoc[] = [];
 
       if (isOriginal) {
-        const rawClones = (await Node.find({
-          c: doc._id,
-          inTrash: { $ne: true },
-        })
+        const rawClones = (await applySessionToQuery(
+          Node.find({
+            c: doc._id,
+            inTrash: { $ne: true },
+          }),
+          txSession,
+        )
           .select(FAMILY_SELECT)
           .lean()) as LeanFamilyDoc[];
 
@@ -567,6 +602,7 @@ export async function deleteNodesWithFamilyLogic(
             winnerPageKey,
             userId,
             extraSet,
+            txSession,
           );
         }
 
@@ -635,8 +671,9 @@ export async function deleteNodesWithFamilyLogic(
       docDeskById,
       initialDeskIds,
       userId,
+      txSession,
     );
-    await Node.bulkWrite(bulkOps);
+    await Node.bulkWrite(bulkOps, ...sessionArgs(txSession));
   }
 
   const deletedIds = Array.from(deletedIdSet);
@@ -654,6 +691,7 @@ export async function deleteNodesWithFamilyLogic(
       userId,
       now,
       seqByDesk,
+      txSession,
     );
   }
 
@@ -661,6 +699,7 @@ export async function deleteNodesWithFamilyLogic(
     initialDeskIds,
     allMutatedIds,
     now,
+    txSession,
   );
 
   return {
@@ -672,6 +711,7 @@ export async function deleteNodesWithFamilyLogic(
     afterSnapshots: Array.from(afterMap.values()),
     serverTime: now,
   };
+  });
 }
 
 export async function applyFamilySnapshots(
@@ -697,9 +737,14 @@ export async function applyFamilySnapshots(
   const objectIds = Array.from(snapById.keys()).map(
     (id) => new mongoose.Types.ObjectId(id),
   );
-  const existingDocs = (await Node.find({ _id: { $in: objectIds } })
-    .select("_id pI UI T inTrash")
-    .lean()) as LeanFamilyDoc[];
+
+  return await runInTransaction(async (txSession) => {
+    const existingDocs = (await applySessionToQuery(
+      Node.find({ _id: { $in: objectIds } }),
+      txSession,
+    )
+      .select("_id pI UI T inTrash")
+      .lean()) as LeanFamilyDoc[];
 
   const bulkOps: Array<ReturnType<typeof buildBulkUpdateFromSnapshot>> = [];
   const updatedIds: string[] = [];
@@ -739,12 +784,13 @@ export async function applyFamilySnapshots(
       deskById,
       initialDeskIds,
       userId,
+      txSession,
     );
-    await Node.bulkWrite(bulkOps);
+    await Node.bulkWrite(bulkOps, ...sessionArgs(txSession));
   }
 
   if (restoredObjIds.length > 0) {
-    await clearDeskDeleteChanges(restoredObjIds);
+    await clearDeskDeleteChanges(restoredObjIds, undefined, txSession);
   }
 
   if (deletedEntries.length > 0) {
@@ -761,6 +807,7 @@ export async function applyFamilySnapshots(
       undefined,
       now,
       seqByScopedDesk,
+      txSession,
     );
   }
 
@@ -768,6 +815,7 @@ export async function applyFamilySnapshots(
     initialDeskIds,
     updatedIds,
     now,
+    txSession,
   );
 
   return {
@@ -775,6 +823,7 @@ export async function applyFamilySnapshots(
     affectedPageIds: Array.from(affectedPages),
     serverTime: now,
   };
+  });
 }
 
 export async function syncCloneFamilyRepeatMode(
@@ -804,12 +853,17 @@ export async function syncCloneFamilyRepeatMode(
 
   const ownedPages = await getUserOwnedPageIds(userId);
   const targetObjIds = validIds.map((id) => new mongoose.Types.ObjectId(id));
-  const rawTargets = (await Node.find({
-    _id: { $in: targetObjIds },
-    inTrash: { $ne: true },
-  })
-    .select(FAMILY_SELECT)
-    .lean()) as LeanFamilyDoc[];
+
+  return await runInTransaction(async (txSession) => {
+    const rawTargets = (await applySessionToQuery(
+      Node.find({
+        _id: { $in: targetObjIds },
+        inTrash: { $ne: true },
+      }),
+      txSession,
+    )
+      .select(FAMILY_SELECT)
+      .lean()) as LeanFamilyDoc[];
 
   const ownedTargets: LeanFamilyDoc[] = [];
   for (const doc of rawTargets) {
@@ -834,10 +888,13 @@ export async function syncCloneFamilyRepeatMode(
     }
   }
 
-  const rawMembers = (await Node.find({
-    $or: [{ _id: { $in: sourceObjIds } }, { c: { $in: sourceObjIds } }],
-    inTrash: { $ne: true },
-  })
+  const rawMembers = (await applySessionToQuery(
+    Node.find({
+      $or: [{ _id: { $in: sourceObjIds } }, { c: { $in: sourceObjIds } }],
+      inTrash: { $ne: true },
+    }),
+    txSession,
+  )
     .select(FAMILY_SELECT)
     .lean()) as LeanFamilyDoc[];
 
@@ -906,14 +963,21 @@ export async function syncCloneFamilyRepeatMode(
     for (const m of memberMap.values()) {
       deskById.set(String(m._id), getDeskKey(m.pI));
     }
-    await applyDeskSeqsToBulkOps(bulkOps, deskById, initialDeskIds, userId);
-    await Node.bulkWrite(bulkOps);
+    await applyDeskSeqsToBulkOps(
+      bulkOps,
+      deskById,
+      initialDeskIds,
+      userId,
+      txSession,
+    );
+    await Node.bulkWrite(bulkOps, ...sessionArgs(txSession));
   }
 
   const affectedPages = await cascadeTouchAffectedPages(
     initialDeskIds,
     updatedIds,
     now,
+    txSession,
   );
 
   return {
@@ -921,5 +985,6 @@ export async function syncCloneFamilyRepeatMode(
     affectedPageIds: Array.from(affectedPages),
     serverTime: now,
   };
+  });
 }
 

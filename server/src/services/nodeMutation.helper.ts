@@ -14,6 +14,7 @@ import {
 } from "../../../shared/types/INodeDB";
 import { isValidObjectId } from "./nodeAccess.service";
 import { touchPagesForOutDelta } from "./nodeOutProjection.service";
+import { applySessionToQuery, sessionArgs, sessionOptions } from "../utils/mongoTransaction";
 
 interface LeanLIDMetaDoc {
   maxLID?: number;
@@ -105,13 +106,17 @@ export function allocateNextFreeLID(
 export async function loadDeskUsedLIDs(
   deskId: string,
   userId?: string,
+  session?: mongoose.ClientSession,
 ): Promise<{ usedMap: Map<number, string>; maxLID: number }> {
   if (deskId !== "root" && !isValidObjectId(deskId)) {
     return { usedMap: new Map<number, string>(), maxLID: 0 };
   }
   const filter = buildDeskActiveFilter(deskId, userId);
   const deskDocs =
-    (await execSelectLean<LeanNodeSRow[]>(Node.find(filter), "_id s")) || [];
+    (await execSelectLean<LeanNodeSRow[]>(
+      applySessionToQuery(Node.find(filter), session),
+      "_id s",
+    )) || [];
   const usedMap = new Map<number, string>();
   let maxLID = 0;
   if (Array.isArray(deskDocs)) {
@@ -181,6 +186,7 @@ export async function getDeskSeq(
 export async function allocateDeskSeq(
   deskId: string,
   userId?: string,
+  session?: mongoose.ClientSession,
 ): Promise<number> {
   try {
     if (deskId === "root") {
@@ -193,7 +199,7 @@ export async function allocateDeskSeq(
           User.findOneAndUpdate(
             { _id: new mongoose.Types.ObjectId(userId) },
             { $inc: { deskSeq: 1 } },
-            { returnDocument: "after" },
+            { returnDocument: "after", ...sessionOptions(session) },
           ),
           "deskSeq",
         );
@@ -208,7 +214,7 @@ export async function allocateDeskSeq(
         Node.findOneAndUpdate(
           { _id: new mongoose.Types.ObjectId(deskId), T: 4 },
           { $inc: { deskSeq: 1 } },
-          { returnDocument: "after" },
+          { returnDocument: "after", ...sessionOptions(session) },
         ),
         "deskSeq",
       );
@@ -228,6 +234,7 @@ export async function allocateDeskSeq(
 export async function allocateDeskSeqs(
   deskIds: Iterable<string>,
   userId?: string,
+  session?: mongoose.ClientSession,
 ): Promise<Map<string, number>> {
   const uniqueDesks = Array.from(new Set(deskIds)).filter(Boolean);
   const seqByDesk = new Map<string, number>();
@@ -235,7 +242,7 @@ export async function allocateDeskSeqs(
 
   const entries = await Promise.all(
     uniqueDesks.map(async (dId) => {
-      const seq = await allocateDeskSeq(dId, userId);
+      const seq = await allocateDeskSeq(dId, userId, session);
       return [dId, seq] as const;
     }),
   );
@@ -253,6 +260,7 @@ export async function persistDeskMaxLID(
   deskId: string,
   userId: string | undefined,
   maxLID: number,
+  session?: mongoose.ClientSession,
 ): Promise<void> {
   if (!Number.isFinite(maxLID) || maxLID <= 0) return;
   try {
@@ -265,12 +273,14 @@ export async function persistDeskMaxLID(
         await User.updateOne(
           { _id: new mongoose.Types.ObjectId(userId) },
           { $max: { maxLID } },
+          ...sessionArgs(session),
         );
       }
     } else if (isValidObjectId(deskId) && typeof Node.updateOne === "function") {
       await Node.updateOne(
         { _id: new mongoose.Types.ObjectId(deskId), T: 4 },
         { $max: { maxLID } },
+        ...sessionArgs(session),
       );
     }
   } catch {
@@ -285,12 +295,13 @@ export async function persistDeskMaxLID(
 export async function getOrInitDeskMaxLID(
   deskId: string,
   userId?: string,
+  session?: mongoose.ClientSession,
 ): Promise<{ maxLID: number; usedMap?: Map<number, string>; fromMetadata: boolean }> {
   try {
     if (deskId === "root") {
       if (userId && isValidObjectId(userId) && typeof User.findById === "function") {
         const userMeta = await execSelectLean<LeanLIDMetaDoc>(
-          User.findById(userId),
+          applySessionToQuery(User.findById(userId), session),
           "maxLID",
         );
         if (
@@ -303,7 +314,7 @@ export async function getOrInitDeskMaxLID(
       }
     } else if (isValidObjectId(deskId) && typeof Node.findById === "function") {
       const pageMeta = await execSelectLean<LeanLIDMetaDoc>(
-        Node.findById(deskId),
+        applySessionToQuery(Node.findById(deskId), session),
         "maxLID T",
       );
       if (
@@ -319,8 +330,8 @@ export async function getOrInitDeskMaxLID(
     // Fallback на скан доски ниже
   }
 
-  const { usedMap, maxLID } = await loadDeskUsedLIDs(deskId, userId);
-  await persistDeskMaxLID(deskId, userId, maxLID);
+  const { usedMap, maxLID } = await loadDeskUsedLIDs(deskId, userId, session);
+  await persistDeskMaxLID(deskId, userId, maxLID, session);
   return { maxLID, usedMap, fromMetadata: false };
 }
 
@@ -332,8 +343,9 @@ export async function allocateDeskFreeLID(
   deskId: string,
   userId: string | undefined,
   extraUsedLIDs?: Set<number>,
+  session?: mongoose.ClientSession,
 ): Promise<number> {
-  const state = await getOrInitDeskMaxLID(deskId, userId);
+  const state = await getOrInitDeskMaxLID(deskId, userId, session);
   let effectiveMax = state.maxLID;
   if (extraUsedLIDs) {
     for (const extra of extraUsedLIDs) {
@@ -349,7 +361,7 @@ export async function allocateDeskFreeLID(
     const allocated = allocateNextFreeLID(mergedUsed, effectiveMax);
     if (allocated.lid > 0) {
       extraUsedLIDs?.add(allocated.lid);
-      await persistDeskMaxLID(deskId, userId, allocated.maxLID);
+      await persistDeskMaxLID(deskId, userId, allocated.maxLID, session);
     }
     return allocated.lid;
   }
@@ -358,12 +370,12 @@ export async function allocateDeskFreeLID(
   if (effectiveMax < S_BITMASKS.LID_MASK) {
     const candidate = Math.max(1, effectiveMax + 1);
     extraUsedLIDs?.add(candidate);
-    await persistDeskMaxLID(deskId, userId, candidate);
+    await persistDeskMaxLID(deskId, userId, candidate, session);
     return candidate;
   }
 
   // Переполнение LID_MASK — полный скан для поиска дырок
-  const { usedMap, maxLID } = await loadDeskUsedLIDs(deskId, userId);
+  const { usedMap, maxLID } = await loadDeskUsedLIDs(deskId, userId, session);
   const mergedUsed = new Set<number>(usedMap.keys());
   if (extraUsedLIDs) {
     for (const extra of extraUsedLIDs) mergedUsed.add(extra);
@@ -371,7 +383,7 @@ export async function allocateDeskFreeLID(
   const allocated = allocateNextFreeLID(mergedUsed, maxLID);
   if (allocated.lid > 0) {
     extraUsedLIDs?.add(allocated.lid);
-    await persistDeskMaxLID(deskId, userId, allocated.maxLID);
+    await persistDeskMaxLID(deskId, userId, allocated.maxLID, session);
   }
   return allocated.lid;
 }
@@ -620,6 +632,7 @@ export async function recordDeskChanges(
   userId?: string,
   now: Date = new Date(),
   seqByDesk?: Map<string, number> | number,
+  session?: mongoose.ClientSession,
 ): Promise<void> {
   if (entries.length === 0) return;
 
@@ -654,7 +667,10 @@ export async function recordDeskChanges(
 
   if (changes.length === 0) return;
   try {
-    await DeskChange.insertMany(changes, { ordered: false });
+    await DeskChange.insertMany(changes, {
+      ordered: false,
+      ...sessionOptions(session),
+    });
   } catch {
     // Ошибка записи журнала дельт не должна срывать мутацию нод
   }
@@ -664,6 +680,7 @@ export async function recordDeskChanges(
 export async function clearDeskDeleteChanges(
   nodeIds: Array<mongoose.Types.ObjectId | string>,
   extraDeskIds?: string[],
+  session?: mongoose.ClientSession,
 ): Promise<void> {
   const objIds = nodeIds
     .map((id) =>
@@ -685,12 +702,18 @@ export async function clearDeskDeleteChanges(
         orClauses.push({ nodeId: { $in: objIds } });
       }
       orClauses.push({ deskId: { $in: validExtraDesks } });
-      await DeskChange.deleteMany({ $or: orClauses });
+      await DeskChange.deleteMany(
+        { $or: orClauses },
+        ...sessionArgs(session),
+      );
     } else {
-      await DeskChange.deleteMany({
-        nodeId: { $in: objIds },
-        op: "delete",
-      });
+      await DeskChange.deleteMany(
+        {
+          nodeId: { $in: objIds },
+          op: "delete",
+        },
+        ...sessionArgs(session),
+      );
     }
   } catch {
     // Игнорируем сбои очистки журнала
@@ -701,6 +724,7 @@ export async function clearDeskDeleteChanges(
 export async function touchClonesLU(
   nodeIds: Array<string | mongoose.Types.ObjectId>,
   now: Date = new Date(),
+  session?: mongoose.ClientSession,
 ): Promise<void> {
   const validObjIds = nodeIds
     .map((id) =>
@@ -713,7 +737,11 @@ export async function touchClonesLU(
     .filter((id): id is mongoose.Types.ObjectId => Boolean(id));
 
   if (validObjIds.length === 0 || typeof Node.updateMany !== "function") return;
-  await Node.updateMany({ c: { $in: validObjIds } }, { $set: { lU: now } });
+  await Node.updateMany(
+    { c: { $in: validObjIds } },
+    { $set: { lU: now } },
+    ...sessionArgs(session),
+  );
 }
 
 /**
@@ -724,6 +752,7 @@ export async function cascadeTouchAffectedPages(
   initialPageIds: Iterable<string>,
   nodeIds: (string | mongoose.Types.ObjectId)[],
   now: Date = new Date(),
+  session?: mongoose.ClientSession,
 ): Promise<Set<string>> {
   const affectedPages = new Set<string>(initialPageIds);
   const validObjIds = nodeIds
@@ -737,10 +766,13 @@ export async function cascadeTouchAffectedPages(
     .filter((id): id is mongoose.Types.ObjectId => Boolean(id));
 
   if (validObjIds.length > 0 && typeof Node.distinct === "function") {
-    const clonePageIds = await Node.distinct("pI", {
-      c: { $in: validObjIds },
-      inTrash: { $ne: true },
-    });
+    const clonePageIds = await applySessionToQuery(
+      Node.distinct("pI", {
+        c: { $in: validObjIds },
+        inTrash: { $ne: true },
+      }),
+      session,
+    );
     for (const cPid of clonePageIds) {
       if (cPid && isValidObjectId(String(cPid))) {
         affectedPages.add(String(cPid));
@@ -749,7 +781,7 @@ export async function cascadeTouchAffectedPages(
   }
 
   if (affectedPages.size > 0) {
-    await touchPagesForOutDelta(Array.from(affectedPages), now);
+    await touchPagesForOutDelta(Array.from(affectedPages), now, session);
   }
   return affectedPages;
 }

@@ -23,6 +23,11 @@ import {
 import { promoteSurvivingClonesForPurgedOriginals } from "./cloneFamily.service";
 import { invalidatePageOutCache } from "./nodeOutProjection.service";
 import { deleteNodeBodiesByNodeIds } from "./nodeBody.service";
+import {
+  applySessionToQuery,
+  runInTransaction,
+  sessionArgs,
+} from "../utils/mongoTransaction";
 
 export interface TrashNodeItem {
   _id: string;
@@ -143,43 +148,50 @@ export async function restoreTrashNode(id: string, userId: string) {
     };
   }
 
-  const target = (await Node.findById(id)
-    .select("_id pI UI T s L f lU inTrash")
-    .lean()) as LeanRestoreDoc | null;
-  if (!target || !target.inTrash) {
-    return {
-      restoredIds: [] as string[],
-      deskId: null as string | null,
-      affectedPageIds: [] as string[],
-      serverTime: new Date(),
-    };
-  }
-
-  const isOwned = await isNodeOwnedByUser(target, userId);
-  if (!isOwned) {
-    const err = new Error("Нет прав на восстановление ноды") as Error & {
-      status?: number;
-    };
-    err.status = 403;
-    throw err;
-  }
-
-  const docsToRestore: LeanRestoreDoc[] = [target];
-  const rootLID = typeof target.s === "number" ? extractLIDFromS(target.s) : 0;
-
-  if (rootLID > 0) {
-    const deskTrashQuery: Record<string, unknown> = {
-      pI: target.pI ?? null,
-      inTrash: true,
-      _id: { $ne: target._id },
-    };
-    if (!target.pI) {
-      deskTrashQuery.UI = new mongoose.Types.ObjectId(userId);
+  return await runInTransaction(async (txSession) => {
+    const target = (await applySessionToQuery(
+      Node.findById(id),
+      txSession,
+    )
+      .select("_id pI UI T s L f lU inTrash")
+      .lean()) as LeanRestoreDoc | null;
+    if (!target || !target.inTrash) {
+      return {
+        restoredIds: [] as string[],
+        deskId: null as string | null,
+        affectedPageIds: [] as string[],
+        serverTime: new Date(),
+      };
     }
 
-    const candidates = (await Node.find(deskTrashQuery)
-      .select("_id s L f lU")
-      .lean()) as LeanRestoreDoc[];
+    const isOwned = await isNodeOwnedByUser(target, userId);
+    if (!isOwned) {
+      const err = new Error("Нет прав на восстановление ноды") as Error & {
+        status?: number;
+      };
+      err.status = 403;
+      throw err;
+    }
+
+    const docsToRestore: LeanRestoreDoc[] = [target];
+    const rootLID = typeof target.s === "number" ? extractLIDFromS(target.s) : 0;
+
+    if (rootLID > 0) {
+      const deskTrashQuery: Record<string, unknown> = {
+        pI: target.pI ?? null,
+        inTrash: true,
+        _id: { $ne: target._id },
+      };
+      if (!target.pI) {
+        deskTrashQuery.UI = new mongoose.Types.ObjectId(userId);
+      }
+
+      const candidates = (await applySessionToQuery(
+        Node.find(deskTrashQuery),
+        txSession,
+      )
+        .select("_id s L f lU")
+        .lean()) as LeanRestoreDoc[];
 
     const byParentLID = new Map<
       number,
@@ -263,6 +275,7 @@ export async function restoreTrashNode(id: string, userId: string) {
   const { usedMap, maxLID: initialMaxLID } = await loadDeskUsedLIDs(
     deskId,
     userId,
+    txSession,
   );
   const usedLIDs = new Set<number>(usedMap.keys());
   let maxLID = initialMaxLID;
@@ -295,12 +308,13 @@ export async function restoreTrashNode(id: string, userId: string) {
 
   const idsToRestore = docsToRestore.map((d) => d._id);
   const now = new Date();
-  const deskSeq = await allocateDeskSeq(deskId, userId);
+  const deskSeq = await allocateDeskSeq(deskId, userId, txSession);
 
   if (remapLIDs.size === 0 && patchedSByDocId.size === 0) {
     await Node.updateMany(
       { _id: { $in: idsToRestore } },
       buildVersionedUpdate({}, { inTrash: "" }, now, { seq: deskSeq }),
+      ...sessionArgs(txSession),
     );
   } else {
     const bulkOps = docsToRestore.map((doc) => {
@@ -326,17 +340,18 @@ export async function restoreTrashNode(id: string, userId: string) {
         },
       };
     });
-    await Node.bulkWrite(bulkOps);
+    await Node.bulkWrite(bulkOps, ...sessionArgs(txSession));
   }
 
-  await persistDeskMaxLID(deskId, userId, maxLID);
-  await clearDeskDeleteChanges(idsToRestore);
+  await persistDeskMaxLID(deskId, userId, maxLID, txSession);
+  await clearDeskDeleteChanges(idsToRestore, undefined, txSession);
 
   const restoredIdStrings = idsToRestore.map((objId) => String(objId));
   const affectedPages = await cascadeTouchAffectedPages(
     [deskId],
     idsToRestore,
     now,
+    txSession,
   );
 
   return {
@@ -345,6 +360,7 @@ export async function restoreTrashNode(id: string, userId: string) {
     affectedPageIds: Array.from(affectedPages),
     serverTime: now,
   };
+  });
 }
 
 async function purgeCollectedTree(
@@ -353,77 +369,91 @@ async function purgeCollectedTree(
 ): Promise<number> {
   if (initialDocs.length === 0) return 0;
 
-  const purgedMap = new Map<string, LeanPurgeDoc>();
-  const visitedPageIds = new Set<string>();
-  const affectedDeskIds = new Set<string>();
-  let frontierPageIds: mongoose.Types.ObjectId[] = [];
+  return await runInTransaction(async (txSession) => {
+    const purgedMap = new Map<string, LeanPurgeDoc>();
+    const visitedPageIds = new Set<string>();
+    const affectedDeskIds = new Set<string>();
+    let frontierPageIds: mongoose.Types.ObjectId[] = [];
 
-  for (const doc of initialDocs) {
-    const idStr = String(doc._id);
-    purgedMap.set(idStr, doc);
-    if (doc.pI && isValidObjectId(String(doc.pI))) {
-      affectedDeskIds.add(String(doc.pI));
-    }
-    if (doc.T === 4 && !visitedPageIds.has(idStr)) {
-      visitedPageIds.add(idStr);
-      affectedDeskIds.add(idStr);
-      frontierPageIds.push(doc._id);
-    }
-  }
-
-  while (frontierPageIds.length > 0) {
-    const children = (await Node.find({ pI: { $in: frontierPageIds } })
-      .select("_id T pI UI t x y s D")
-      .lean()) as LeanPurgeDoc[];
-
-    const nextFrontier: mongoose.Types.ObjectId[] = [];
-    for (const ch of children) {
-      const chIdStr = String(ch._id);
-      if (!purgedMap.has(chIdStr)) {
-        purgedMap.set(chIdStr, ch);
+    for (const doc of initialDocs) {
+      const idStr = String(doc._id);
+      purgedMap.set(idStr, doc);
+      if (doc.pI && isValidObjectId(String(doc.pI))) {
+        affectedDeskIds.add(String(doc.pI));
       }
-      if (ch.T === 4 && !visitedPageIds.has(chIdStr)) {
-        visitedPageIds.add(chIdStr);
-        affectedDeskIds.add(chIdStr);
-        nextFrontier.push(ch._id);
+      if (doc.T === 4 && !visitedPageIds.has(idStr)) {
+        visitedPageIds.add(idStr);
+        affectedDeskIds.add(idStr);
+        frontierPageIds.push(doc._id);
       }
     }
-    frontierPageIds = nextFrontier;
-  }
 
-  const allPurgedDocs = Array.from(purgedMap.values());
-  const allPurgedObjIds = allPurgedDocs.map((d) => d._id);
+    while (frontierPageIds.length > 0) {
+      const children = (await applySessionToQuery(
+        Node.find({ pI: { $in: frontierPageIds } }),
+        txSession,
+      )
+        .select("_id T pI UI t x y s D")
+        .lean()) as LeanPurgeDoc[];
 
-  // Промоут ближайших живых клонов, если удаляются оригиналы
-  const now = new Date();
-  const promoteResult = await promoteSurvivingClonesForPurgedOriginals(
-    allPurgedDocs,
-    userId,
-    now,
-  );
-
-  const res = await Node.deleteMany({ _id: { $in: allPurgedObjIds } });
-  await deleteNodeBodiesByNodeIds(allPurgedObjIds);
-
-  await clearDeskDeleteChanges(allPurgedObjIds, Array.from(visitedPageIds));
-
-  for (const pageId of promoteResult.affectedPageIds) {
-    if (pageId !== "root") {
-      affectedDeskIds.add(pageId);
+      const nextFrontier: mongoose.Types.ObjectId[] = [];
+      for (const ch of children) {
+        const chIdStr = String(ch._id);
+        if (!purgedMap.has(chIdStr)) {
+          purgedMap.set(chIdStr, ch);
+        }
+        if (ch.T === 4 && !visitedPageIds.has(chIdStr)) {
+          visitedPageIds.add(chIdStr);
+          affectedDeskIds.add(chIdStr);
+          nextFrontier.push(ch._id);
+        }
+      }
+      frontierPageIds = nextFrontier;
     }
-  }
-  if (affectedDeskIds.size > 0) {
-    invalidatePageOutCache(Array.from(affectedDeskIds));
-  }
-  if (promoteResult.updatedIds.length > 0) {
-    await cascadeTouchAffectedPages(
-      promoteResult.affectedPageIds,
-      promoteResult.updatedIds,
+
+    const allPurgedDocs = Array.from(purgedMap.values());
+    const allPurgedObjIds = allPurgedDocs.map((d) => d._id);
+
+    // Промоут ближайших живых клонов, если удаляются оригиналы
+    const now = new Date();
+    const promoteResult = await promoteSurvivingClonesForPurgedOriginals(
+      allPurgedDocs,
+      userId,
       now,
+      txSession,
     );
-  }
 
-  return res.deletedCount ?? 0;
+    const res = await Node.deleteMany(
+      { _id: { $in: allPurgedObjIds } },
+      ...sessionArgs(txSession),
+    );
+    await deleteNodeBodiesByNodeIds(allPurgedObjIds, txSession);
+
+    await clearDeskDeleteChanges(
+      allPurgedObjIds,
+      Array.from(visitedPageIds),
+      txSession,
+    );
+
+    for (const pageId of promoteResult.affectedPageIds) {
+      if (pageId !== "root") {
+        affectedDeskIds.add(pageId);
+      }
+    }
+    if (affectedDeskIds.size > 0) {
+      invalidatePageOutCache(Array.from(affectedDeskIds));
+    }
+    if (promoteResult.updatedIds.length > 0) {
+      await cascadeTouchAffectedPages(
+        promoteResult.affectedPageIds,
+        promoteResult.updatedIds,
+        now,
+        txSession,
+      );
+    }
+
+    return res.deletedCount ?? 0;
+  });
 }
 
 export async function purgeTrashNode(id: string, userId: string) {

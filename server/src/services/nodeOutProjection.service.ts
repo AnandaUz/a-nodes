@@ -24,6 +24,7 @@ import {
   buildVersionedUpdate,
   cascadeTouchAffectedPages,
 } from "./nodeMutation.helper";
+import { sessionArgs } from "../utils/mongoTransaction";
 
 interface CacheEntry {
   data: IOutFrameData[];
@@ -111,6 +112,7 @@ export function invalidatePageOutCache(
 export async function touchPagesForOutDelta(
   pageIds: (string | mongoose.Types.ObjectId)[],
   now: Date = new Date(),
+  session?: mongoose.ClientSession,
 ): Promise<void> {
   const validIds = pageIds
     .map((id) => String(id))
@@ -120,7 +122,11 @@ export async function touchPagesForOutDelta(
   if (validIds.length === 0) return;
 
   invalidatePageOutCache(validIds);
-  await Node.updateMany({ _id: { $in: validIds } }, { $set: { lU: now } });
+  await Node.updateMany(
+    { _id: { $in: validIds } },
+    { $set: { lU: now } },
+    ...sessionArgs(session),
+  );
 }
 
 const MAX_CLONE_CHAIN_DEPTH = 10;

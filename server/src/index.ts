@@ -10,6 +10,7 @@ import nodeRoutes from "./routes/node.routes";
 import digestRoutes from "./routes/digest.routes";
 import adminRoutes from "./routes/admin.routes";
 import attachmentRoutes from "./routes/attachment.routes";
+import backupRoutes from "./routes/backup.routes";
 import { sseService } from "./services/sse.service";
 import {
   startDbIntegrityWorker,
@@ -76,6 +77,7 @@ app.use("/nodes", nodeRoutes);
 app.use("/api/digest", digestRoutes);
 app.use("/api/admin", adminRoutes);
 app.use("/api/attachments", attachmentRoutes);
+app.use("/api/backup", backupRoutes);
 
 app.use(
   (

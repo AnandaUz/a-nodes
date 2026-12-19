@@ -33,6 +33,9 @@ Backend-слой на Express 5 + Mongoose: авторизация, многоп
   - [dbIntegrity.service.ts](file:///a:/a-node_2.0/server/src/services/dbIntegrity.service.ts) — Фоновый воркер автоочистки корзины старше 30 дней (с сохранением будущих отложенных задач) и самодиагностики целостности графа (сироты `pI`, висячие клоны `c`, дубли `lID`, циклы `parentLID`).
   - [admin.routes.ts](file:///a:/a-node_2.0/server/src/routes/admin.routes.ts) — Админ-эндпоинты `/api/admin/db-integrity` и `/api/admin/trash-cleanup`.
   - [dbIntegrity.ts](file:///a:/a-node_2.0/server/src/scripts/dbIntegrity.ts) — CLI-скрипт ручного запуска очистки корзины и аудита целостности (`--dry-run`).
+  - [mongoTransaction.ts](file:///a:/a-node_2.0/server/src/utils/mongoTransaction.ts) — Транзакционный хелпер `runInTransaction` (`startSession` + `withTransaction`) с автоматическим fallback для standalone-окружений и тестов.
+  - [backup.service.ts](file:///a:/a-node_2.0/server/src/services/backup.service.ts) — Ежедневные полные и часовые инкрементальные бэкапы в сжатом EJSON (`gzip`) в GCS/S3 с ротацией и точечным восстановлением (`restoreDesk` / `restoreUser`).
+  - [backup.routes.ts](file:///a:/a-node_2.0/server/src/routes/backup.routes.ts) — Cron-триггер `/api/backup/run` (по секретному ключу) и админ-эндпоинты `/api/backup/restore/desk`, `/api/backup/restore/user`.
   - [sse.service.ts](file:///a:/a-node_2.0/server/src/services/sse.service.ts) — Realtime-уведомления.
 
 ### Lifecycle

@@ -8,6 +8,7 @@ import {
   buildNodeBodyPreview,
   getUtf8ByteLength,
 } from "../../../shared/utils/nodeBody";
+import { sessionArgs, sessionOptions } from "../utils/mongoTransaction";
 
 export interface SplitNodeTextResult {
   shouldOffload: boolean;
@@ -49,6 +50,7 @@ export async function upsertNodeBody(
   nodeId: string | mongoose.Types.ObjectId,
   userId: string | mongoose.Types.ObjectId | undefined,
   fullText: string,
+  session?: mongoose.ClientSession,
 ): Promise<{ hash: string; byteLength: number; updatedAt: Date }> {
   const objNodeId =
     typeof nodeId === "string" ? new mongoose.Types.ObjectId(nodeId) : nodeId;
@@ -77,7 +79,7 @@ export async function upsertNodeBody(
       $set: updateDoc,
       $setOnInsert: { nodeId: objNodeId },
     },
-    { upsert: true },
+    { upsert: true, ...sessionOptions(session) },
   );
 
   return { hash, byteLength, updatedAt };
@@ -111,6 +113,7 @@ export async function getNodeBodiesMap(
 
 export async function deleteNodeBodiesByNodeIds(
   nodeIds: (string | mongoose.Types.ObjectId)[],
+  session?: mongoose.ClientSession,
 ): Promise<number> {
   const validObjIds = nodeIds
     .map((id) =>
@@ -124,7 +127,10 @@ export async function deleteNodeBodiesByNodeIds(
 
   if (validObjIds.length === 0) return 0;
 
-  const res = await NodeBody.deleteMany({ nodeId: { $in: validObjIds } });
+  const res = await NodeBody.deleteMany(
+    { nodeId: { $in: validObjIds } },
+    ...sessionArgs(session),
+  );
   return res.deletedCount ?? 0;
 }
 
