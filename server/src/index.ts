@@ -8,7 +8,12 @@ import userRoutes from "./routes/user.routes";
 import authRoutes from "./routes/auth.routes";
 import nodeRoutes from "./routes/node.routes";
 import digestRoutes from "./routes/digest.routes";
+import adminRoutes from "./routes/admin.routes";
 import { sseService } from "./services/sse.service";
+import {
+  startDbIntegrityWorker,
+  stopDbIntegrityWorker,
+} from "./services/dbIntegrity.service";
 import { authLimiter, apiLimiter } from "./middleware/rateLimiters";
 
 const app = express();
@@ -68,6 +73,7 @@ app.use("/api/users", userRoutes);
 app.use("/api/auth", authRoutes);
 app.use("/nodes", nodeRoutes);
 app.use("/api/digest", digestRoutes);
+app.use("/api/admin", adminRoutes);
 
 app.use(
   (
@@ -97,6 +103,7 @@ app.use(
 
 const start = async () => {
   await connectDB();
+  startDbIntegrityWorker();
   const server = app.listen(port, () => {
     console.log(`Server is running at http://localhost:${port}`);
   });
@@ -107,6 +114,7 @@ const start = async () => {
     }, 10_000);
     forceTimer.unref();
 
+    stopDbIntegrityWorker();
     sseService.closeAll();
     server.close(async () => {
       try {

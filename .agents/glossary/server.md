@@ -24,6 +24,9 @@ Backend-слой на Express 5 + Mongoose: авторизация, многоп
   - [dto.schemas.ts](file:///a:/a-node_2.0/server/src/schemas/dto.schemas.ts) — Строгие Zod-схемы входных DTO (`saveNodeItemSchema`, `exDataDtoSchema`, нормализация `f`).
   - [Node.ts](file:///a:/a-node_2.0/server/src/models/Node.ts) — Схема, `maxLID` и составные индексы MongoDB (`{ pI: 1, UI: 1, lU: 1 }`, `{ UI: 1, inTrash: 1, lU: -1 }`, `{ pI: 1, inTrash: 1, lU: -1 }`).
   - [syncNodeIndexes.ts](file:///a:/a-node_2.0/server/src/scripts/syncNodeIndexes.ts) — Идемпотентный скрипт синхронизации индексов `Node.syncIndexes()`.
+  - [dbIntegrity.service.ts](file:///a:/a-node_2.0/server/src/services/dbIntegrity.service.ts) — Фоновый воркер автоочистки корзины старше 30 дней (с сохранением будущих отложенных задач) и самодиагностики целостности графа (сироты `pI`, висячие клоны `c`, дубли `lID`, циклы `parentLID`).
+  - [admin.routes.ts](file:///a:/a-node_2.0/server/src/routes/admin.routes.ts) — Админ-эндпоинты `/api/admin/db-integrity` и `/api/admin/trash-cleanup`.
+  - [dbIntegrity.ts](file:///a:/a-node_2.0/server/src/scripts/dbIntegrity.ts) — CLI-скрипт ручного запуска очистки корзины и аудита целостности (`--dry-run`).
   - [sse.service.ts](file:///a:/a-node_2.0/server/src/services/sse.service.ts) — Realtime-уведомления.
 
 ### Lifecycle
