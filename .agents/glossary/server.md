@@ -17,6 +17,9 @@ Backend-слой на Express 5 + Mongoose: авторизация, многоп
   - [nodeRead.service.ts](file:///a:/a-node_2.0/server/src/services/nodeRead.service.ts) — Загрузка доски, курсорная дельта-синхронизация `?afterSeq`, кросс-досковые клоны и хлебные крошки.
   - [nodeOutProjection.service.ts](file:///a:/a-node_2.0/server/src/services/nodeOutProjection.service.ts) — Динамическая проекция OUT-фреймов (`buildPagesOutProjections`, `invalidatePageOutCache`, `touchPagesForOutDelta`).
   - [nodeQuickAdd.service.ts](file:///a:/a-node_2.0/server/src/services/nodeQuickAdd.service.ts) — Быстрое добавление заметок (`findQuickTargets`, `createQuickNode`).
+  - [nodeRevision.service.ts](file:///a:/a-node_2.0/server/src/services/nodeRevision.service.ts) — Снимки истории текста `NodeRevision` (коалесценция 5 мин, крупное сокращение, откат).
+  - [textMerge3Way.ts](file:///a:/a-node_2.0/server/src/services/textMerge3Way.ts) — Построчный 3-way merge текста `t` при конкурентных правках.
+  - [NodeRevision.ts](file:///a:/a-node_2.0/server/src/models/NodeRevision.ts) — Mongoose-модель `NodeRevision` с TTL-индексом 60 дней.
   - [node.controller.ts](file:///a:/a-node_2.0/server/src/controllers/node.controller.ts) — REST-обработчики `/nodes/*` и идемпотентный кэш/in-flight дедупликация `X-Mutation-Id` с изоляцией по `userId`.
   - [dto.schemas.ts](file:///a:/a-node_2.0/server/src/schemas/dto.schemas.ts) — Строгие Zod-схемы входных DTO (`saveNodeItemSchema`, `exDataDtoSchema`, нормализация `f`).
   - [Node.ts](file:///a:/a-node_2.0/server/src/models/Node.ts) — Схема, `maxLID` и составные индексы MongoDB (`{ pI: 1, UI: 1, lU: 1 }`, `{ UI: 1, inTrash: 1, lU: -1 }`, `{ pI: 1, inTrash: 1, lU: -1 }`).

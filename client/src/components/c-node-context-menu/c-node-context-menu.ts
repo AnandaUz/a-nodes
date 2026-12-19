@@ -5,6 +5,7 @@ import type { LNode } from "@/features/nodes/LNode/LNode";
 import type { LNode_OutProxy } from "@/features/nodes/LNode/LNode_OutProxy";
 import Tools from "@/features/core/Tools";
 import { router } from "@/router";
+import { openNodeRevisionsModal } from "@/components/c-node-revisions-modal";
 
 export class CNodeContextMenu extends CPopup {
   targetNode: LNode | null = null;
@@ -17,6 +18,9 @@ export class CNodeContextMenu extends CPopup {
       this.listen(this, "pointerdown", (e) => e.stopPropagation());
       this.querySelector(".action-copy-id")?.addEventListener("click", () => {
         this.copyNodeId();
+      });
+      this.querySelector(".action-history")?.addEventListener("click", () => {
+        this.openHistory();
       });
     }
   }
@@ -59,11 +63,25 @@ export class CNodeContextMenu extends CPopup {
       this.querySelector(".action-copy-id")?.addEventListener("click", () => {
         this.copyNodeId();
       });
+      this.querySelector(".action-history")?.addEventListener("click", () => {
+        this.openHistory();
+      });
     } else {
       this.innerHTML = html;
       this.querySelector(".action-copy-id")?.addEventListener("click", () => {
         this.copyNodeId();
       });
+      this.querySelector(".action-history")?.addEventListener("click", () => {
+        this.openHistory();
+      });
+    }
+  }
+
+  private openHistory() {
+    const node = this.targetNode;
+    this.close();
+    if (node) {
+      openNodeRevisionsModal(node);
     }
   }
 

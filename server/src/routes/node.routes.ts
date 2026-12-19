@@ -7,12 +7,15 @@ import {
   deskEventsController,
   getDeskManifestController,
   getNodesByParentNodeId,
+  getNodeRevisionsController,
+  getPlanSubtreeController,
   getQuickTargetsController,
   getSSETicketController,
   getTrashNodesController,
   purgeTrashNodeController,
   quickAddNodeController,
   reorderOutNodesController,
+  restoreNodeRevisionController,
   restoreTrashNodeController,
   saveNodesController,
   syncRepeatFamilyController,
@@ -58,6 +61,9 @@ router.post("/apply-family-snapshots", validateBody(applyFamilySnapshotsDtoSchem
 router.put("/repeat-family", validateBody(repeatFamilyDtoSchema), syncRepeatFamilyController); // синхронизация repeatMode на всю семью клонов
 router.get("/:nodeId/events", deskEventsController); // SSE поток событий деска
 router.get("/:nodeId/manifest", getDeskManifestController); // Манифест версий деска
+router.get("/:nodeId/plan-subtree", getPlanSubtreeController); // Дедлайны дочерних страниц для планёра
+router.get("/:id/revisions", getNodeRevisionsController); // история текстовых ревизий ноды
+router.post("/:id/revisions/:revId/restore", restoreNodeRevisionController); // восстановить текстовую ревизию
 router.get("/:nodeId", getNodesByParentNodeId); // вложенный desk
 router.put("/saveNodes", validateBody(saveNodesDtoSchema), saveNodesController); // сохранить
 router.put("/reorder-out", validateBody(reorderOutDtoSchema), reorderOutNodesController); // порядок OUT-нод

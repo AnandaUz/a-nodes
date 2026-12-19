@@ -335,6 +335,7 @@ export interface INodeDB {
   v?: number | undefined;
   baseV?: number | undefined;
   baseS?: number | null | undefined;
+  baseT?: string | null | undefined;
   dirtyFields?: DirtyFieldGroup[] | undefined;
   restore?: boolean | undefined;
 }
@@ -819,8 +820,8 @@ export function buildPostponedSyncedSnapshot(
   hasPostponedRemoteGroups: boolean;
   safeBaseV: number;
 } {
-  const { dirtyFields: _df, baseS: _bs, restore: _r, ...cleanServer } = serverSnap;
-  const { dirtyFields: _sdf, baseS: _sbs, restore: _sr, ...cleanSent } = sentDb;
+  const { dirtyFields: _df, baseS: _bs, baseT: _bt, restore: _r, ...cleanServer } = serverSnap;
+  const { dirtyFields: _sdf, baseS: _sbs, baseT: _sbt, restore: _sr, ...cleanSent } = sentDb;
   const baseFallback: INodeDB = prevBaseline ?? cleanSent;
   const effectiveSent: INodeDB =
     prevBaseline && Array.isArray(sentDb.dirtyFields)
@@ -868,6 +869,9 @@ export function toDBWithDirtyFields(node: ILNode): INodeSnapshot {
     if ((node.lastSyncedSnapshot.s ?? null) !== (snap.s ?? null)) {
       snap.baseS = node.lastSyncedSnapshot.s ?? 0;
     }
+    if ((node.lastSyncedSnapshot.t ?? null) !== (snap.t ?? null)) {
+      snap.baseT = node.lastSyncedSnapshot.t ?? "";
+    }
   }
   return snap;
 }
@@ -890,6 +894,12 @@ export function toDBPatch(node: ILNode): INodeSnapshot {
     (node.lastSyncedSnapshot.s ?? null) !== (fullSnap.s ?? null)
   ) {
     patch.baseS = node.lastSyncedSnapshot.s ?? 0;
+  }
+  if (
+    dirtyFields.includes("text") &&
+    (node.lastSyncedSnapshot.t ?? null) !== (fullSnap.t ?? null)
+  ) {
+    patch.baseT = node.lastSyncedSnapshot.t ?? "";
   }
   for (const group of dirtyFields) {
     for (const key of DIRTY_FIELD_GROUP_KEYS[group]) {

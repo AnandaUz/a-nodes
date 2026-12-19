@@ -44,6 +44,8 @@ import {
   type QuickAddNodeInput,
   type QuickTargetItem,
 } from "./nodeQuickAdd.service";
+import { mergeText3Way } from "./textMerge3Way";
+import { maybeSaveNodeRevision, type SaveRevisionInput } from "./nodeRevision.service";
 
 export {
   syncPageOutSnapshot,
@@ -303,6 +305,7 @@ export async function bulkSaveNodes(
   const rejectedDeletedIds: string[] = [];
   const mergedNodeIds = new Set<string>();
   const mergedDocsById = new Map<string, Record<string, any>>();
+  const committedRevisions: SaveRevisionInput[] = [];
 
   const lidAllocator = createDeskLIDAllocator(userId);
 
@@ -321,6 +324,7 @@ export async function bulkSaveNodes(
       nextV: number;
       opIdx: number;
     }> = [];
+    const pendingRevisionByOrigIdx = new Map<number, SaveRevisionInput>();
     let existingOpsCount = 0;
 
     for (const index of targetIndexes) {
@@ -514,6 +518,14 @@ export async function bulkSaveNodes(
               delete unsetFields["s"];
             }
           }
+          if (dirtyGroups.has("text") && node.baseT !== undefined) {
+            const baseT = typeof node.baseT === "string" ? node.baseT : "";
+            const serverT = typeof existingDoc.t === "string" ? existingDoc.t : "";
+            const clientT = typeof setFields.t === "string" ? setFields.t : "";
+            const { merged } = mergeText3Way(baseT, serverT, clientT);
+            setFields.t = merged;
+            delete unsetFields.t;
+          }
         } else {
           if (
             node?.t === undefined &&
@@ -521,6 +533,13 @@ export async function bulkSaveNodes(
             existingDoc.t !== undefined
           ) {
             setFields.t = existingDoc.t;
+          } else if (node.baseT !== undefined) {
+            const baseT = typeof node.baseT === "string" ? node.baseT : "";
+            const serverT = typeof existingDoc.t === "string" ? existingDoc.t : "";
+            const clientT = typeof setFields.t === "string" ? setFields.t : "";
+            const { merged } = mergeText3Way(baseT, serverT, clientT);
+            setFields.t = merged;
+            delete unsetFields.t;
           }
           if (node?.x === undefined && existingDoc.x !== undefined) {
             setFields.x = existingDoc.x;
@@ -583,11 +602,33 @@ export async function bulkSaveNodes(
       delete setFields.v;
       delete setFields.baseV;
       delete setFields.baseS;
+      delete setFields.baseT;
       delete setFields.restore;
       delete unsetFields.v;
       delete unsetFields.baseV;
       delete unsetFields.baseS;
+      delete unsetFields.baseT;
       delete unsetFields.restore;
+
+      if (existingDoc && idStr) {
+        const hasTextUpdate =
+          setFields.t !== undefined || unsetFields.t !== undefined;
+        if (hasTextUpdate) {
+          const prevText =
+            typeof existingDoc.t === "string" ? existingDoc.t : "";
+          const nextText = typeof setFields.t === "string" ? setFields.t : "";
+          if (prevText !== nextText && prevText.trim().length > 0) {
+            pendingRevisionByOrigIdx.set(index, {
+              nodeId: idStr,
+              userId: String(existingDoc.UI || userId),
+              prevV: existingV,
+              prevText,
+              nextText,
+              now,
+            });
+          }
+        }
+      }
 
       setFields.lastOpId = attemptOpId;
 
@@ -719,7 +760,7 @@ export async function bulkSaveNodes(
       mergedDocsById.set(meta.idStr, mergedDoc);
     }
 
-    return { ops, opOrigIndexes, existingOpsCount };
+    return { ops, opOrigIndexes, existingOpsCount, pendingRevisionByOrigIdx };
   };
 
   const upsertedByOriginalIndex = new Map<number, string>();
@@ -730,7 +771,7 @@ export async function bulkSaveNodes(
 
   for (let attempt = 1; attempt <= 3; attempt++) {
     const attemptOpId = randomUUID();
-    const { ops, opOrigIndexes, existingOpsCount } =
+    const { ops, opOrigIndexes, existingOpsCount, pendingRevisionByOrigIdx } =
       await buildOperationsForIndexes(currentTargetIndexes, attemptOpId);
 
     if (ops.length === 0) {
@@ -773,6 +814,10 @@ export async function bulkSaveNodes(
         const nextV = expectedVersionByOrigIdx.get(origIdx);
         if (resolvedId && nextV !== undefined) {
           versions[String(resolvedId)] = nextV;
+        }
+        const revCandidate = pendingRevisionByOrigIdx.get(origIdx);
+        if (revCandidate) {
+          committedRevisions.push(revCandidate);
         }
       });
       break;
@@ -864,6 +909,10 @@ export async function bulkSaveNodes(
   }
 
   await lidAllocator.flushMaxLIDs();
+
+  if (committedRevisions.length > 0) {
+    await Promise.all(committedRevisions.map((rev) => maybeSaveNodeRevision(rev)));
+  }
 
   if (
     validNodeIndexes.length === 0 &&

@@ -104,6 +104,7 @@ export const saveNodeItemSchema = z.object({
   v: z.number().int().min(0).nullable().optional(),
   baseV: z.number().int().min(0).nullable().optional(),
   baseS: uint32Schema.nullable().optional(),
+  baseT: z.string().max(200000).nullable().optional(),
   dirtyFields: z.array(dirtyFieldGroupSchema).max(12).nullable().optional(),
   restore: z.boolean().nullable().optional(),
   w: finiteNumberSchema.nullable().optional(),

@@ -23,6 +23,14 @@ export interface RestoreTrashResult {
   affectedPageIds: string[];
 }
 
+export interface NodeRevisionItem {
+  _id: string;
+  nodeId: string;
+  v: number;
+  t: string;
+  createdAt: string;
+}
+
 class API {
   private API_URL = import.meta.env.VITE_API_URL;
   readonly clientId: string =
@@ -432,6 +440,28 @@ class API {
       affectedPageIds: string[];
       serverTime: string;
     };
+  }
+
+  async getNodeRevisions(nodeId: string): Promise<NodeRevisionItem[]> {
+    const res = await this.fetchWithAuth(`/nodes/${encodeURIComponent(nodeId)}/revisions`);
+    if (!res.ok) {
+      throw new Error(`Ошибка загрузки истории текста: HTTP ${res.status}`);
+    }
+    return (await res.json()) as NodeRevisionItem[];
+  }
+
+  async restoreNodeRevision(
+    nodeId: string,
+    revId: string,
+  ): Promise<{ success: boolean; node: INodeDB; serverTime: string }> {
+    const res = await this.fetchWithAuth(
+      `/nodes/${encodeURIComponent(nodeId)}/revisions/${encodeURIComponent(revId)}/restore`,
+      { method: "POST" },
+    );
+    if (!res.ok) {
+      throw new Error(`Ошибка восстановления ревизии: HTTP ${res.status}`);
+    }
+    return (await res.json()) as { success: boolean; node: INodeDB; serverTime: string };
   }
 }
 

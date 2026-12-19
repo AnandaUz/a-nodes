@@ -454,6 +454,7 @@ export class PersistenceQueue {
             const {
               dirtyFields: _ignoredDirty,
               baseS: _ignoredBaseS,
+              baseT: _ignoredBaseT,
               restore: _ignoredRestore,
               ...cleanSynced
             } = item.db;

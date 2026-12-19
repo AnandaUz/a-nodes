@@ -28,7 +28,9 @@
   - [deskSnapshotStore.ts](file:///a:/a-node_2.0/client/src/services/storage/deskSnapshotStore.ts) — IndexedDB-снапшоты с `withStorageLock`.
   - [nodeSnapshotDiff.ts](file:///a:/a-node_2.0/client/src/features/nodes/nodeSnapshotDiff.ts) — Точечный diff дельт, санитация связей и разрешение коллизий `lID`.
 - **Server**:
-  - [node.service.ts](file:///a:/a-node_2.0/server/src/services/node.service.ts) — Полевой merge при конфликте версий `baseV < v`, защита от воскрешения `inTrash`.
+  - [node.service.ts](file:///a:/a-node_2.0/server/src/services/node.service.ts) — Полевой и текстовый 3-way merge (`baseT` + `mergeText3Way`) при конфликте версий `baseV < v`, защита от воскрешения `inTrash`.
+  - [textMerge3Way.ts](file:///a:/a-node_2.0/server/src/services/textMerge3Way.ts) — Построчный/абзацный 3-way merge поля `t`.
+  - [nodeRevision.service.ts](file:///a:/a-node_2.0/server/src/services/nodeRevision.service.ts) — История текстовых ревизий `NodeRevision` с окном коалесценции 5 мин и защитой от крупного сокращения.
   - [nodeMutation.helper.ts](file:///a:/a-node_2.0/server/src/services/nodeMutation.helper.ts) — Атомарное выделение `lID` через `maxLID` (страница/пользователь) без полного скана доски, `DeskChange` и `cascadeTouchAffectedPages`.
   - [nodeRead.service.ts](file:///a:/a-node_2.0/server/src/services/nodeRead.service.ts) — Курсорная дельта-синхронизация `?afterSeq` по индексу `{ pI: 1, seq: 1 }` и fallback `since - 1000ms`.
   - [sse.service.ts](file:///a:/a-node_2.0/server/src/services/sse.service.ts) — Шина `RealtimeBus` и stateless HMAC-тикеты.

@@ -31,6 +31,10 @@ import {
   syncCloneFamilyRepeatMode,
   type NodeMutationSnapshot,
 } from "../services/cloneFamily.service";
+import {
+  getNodeRevisions,
+  restoreNodeRevision,
+} from "../services/nodeRevision.service";
 
 export interface BroadcastAffectedDesksOptions {
   deskIds: Iterable<string>;
@@ -1134,5 +1138,58 @@ export const syncRepeatFamilyController = async (req: Request, res: Response) =>
   } catch (err: unknown) {
     console.error("[syncRepeatFamily Error]:", err);
     return res.status(500).json({ message: "Ошибка синхронизации режима повтора" });
+  }
+};
+
+export const getNodeRevisionsController = async (req: Request, res: Response) => {
+  try {
+    const userId = (req as AuthRequest).user?.id;
+    if (!userId) {
+      return res.status(401).json({ message: "Требуется авторизация" });
+    }
+    const id = String(req.params.id || "");
+    const revisions = await getNodeRevisions(id, userId);
+    return res.json(revisions);
+  } catch (err: unknown) {
+    const status = (err as { status?: number })?.status;
+    if (status) {
+      return res.status(status).json({ message: (err as Error).message });
+    }
+    console.error("[getNodeRevisions Error]:", err);
+    return res.status(500).json({ message: "Ошибка получения истории ревизий" });
+  }
+};
+
+export const restoreNodeRevisionController = async (req: Request, res: Response) => {
+  try {
+    const userId = (req as AuthRequest).user?.id;
+    if (!userId) {
+      return res.status(401).json({ message: "Требуется авторизация" });
+    }
+    const senderId = (req.headers["x-client-id"] as string | undefined) || undefined;
+    const id = String(req.params.id || "");
+    const revId = String(req.params.revId || "");
+    const result = await restoreNodeRevision(id, revId, userId);
+
+    await broadcastAffectedDesks({
+      deskIds: [result.deskId],
+      nodeIds: [id],
+      userId,
+      senderId,
+      serverTime: result.serverTime,
+    });
+
+    return res.json({
+      success: true,
+      node: result.node,
+      serverTime: result.serverTime.toISOString(),
+    });
+  } catch (err: unknown) {
+    const status = (err as { status?: number })?.status;
+    if (status) {
+      return res.status(status).json({ message: (err as Error).message });
+    }
+    console.error("[restoreNodeRevision Error]:", err);
+    return res.status(500).json({ message: "Ошибка восстановления ревизии" });
   }
 };
