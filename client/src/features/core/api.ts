@@ -178,9 +178,16 @@ class API {
     );
   }
 
-  async loadNodes(parentId?: string, since?: string | Date, signal?: AbortSignal) {
+  async loadNodes(
+    parentId?: string,
+    since?: string | Date,
+    signal?: AbortSignal,
+    afterSeq?: number,
+  ) {
     let query = "";
-    if (since) {
+    if (typeof afterSeq === "number" && Number.isInteger(afterSeq) && afterSeq >= 0) {
+      query = `?afterSeq=${afterSeq}`;
+    } else if (since) {
       const sinceStr = since instanceof Date ? since.toISOString() : since;
       query = `?since=${encodeURIComponent(sinceStr)}`;
     }
@@ -242,6 +249,7 @@ class API {
           reassignedLIDs?: Record<string, number>;
           affectedPageIds?: string[];
           movedOutIdsByDesk?: Record<string, string[]>;
+          deskSeqByDesk?: Record<string, number>;
         }
       | string[];
     return result;
@@ -272,11 +280,13 @@ class API {
       ids?: string[];
       serverTime?: string;
       affectedPageIds?: string[];
+      deskSeqByDesk?: Record<string, number>;
     };
     return {
       ok: true,
       serverTime: json?.serverTime,
       affectedPageIds: json?.affectedPageIds,
+      deskSeqByDesk: json?.deskSeqByDesk,
       ids: json?.ids ?? ids,
     };
   }

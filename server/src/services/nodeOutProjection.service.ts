@@ -20,6 +20,7 @@ import {
   PUBLIC_READONLY_PAGE_IDS,
 } from "./nodeAccess.service";
 import {
+  allocateDeskSeq,
   buildVersionedUpdate,
   cascadeTouchAffectedPages,
 } from "./nodeMutation.helper";
@@ -674,6 +675,13 @@ export async function reorderOutNodes(
   }
 
   if (bulkOps.length > 0) {
+    const deskSeq = await allocateDeskSeq(targetPageId, userId);
+    if (deskSeq > 0) {
+      for (const op of bulkOps) {
+        const setObj = op.updateOne.update.$set as Record<string, unknown> | undefined;
+        if (setObj) setObj.seq = deskSeq;
+      }
+    }
     await Node.bulkWrite(bulkOps);
     await cascadeTouchAffectedPages([targetPageId], updatedIds, now);
   }

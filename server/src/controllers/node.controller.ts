@@ -158,9 +158,18 @@ export const getNodesByParentNodeId = async (req: Request, res: Response) => {
         return res.status(400).json({ message: "Некорректный параметр since" });
       }
     }
+    const afterSeqParam = req.query["afterSeq"] as string | undefined;
+    let afterSeq: number | undefined;
+    if (afterSeqParam !== undefined && afterSeqParam !== "") {
+      const parsedSeq = Number(afterSeqParam);
+      if (!Number.isInteger(parsedSeq) || parsedSeq < 0) {
+        return res.status(400).json({ message: "Некорректный параметр afterSeq" });
+      }
+      afterSeq = parsedSeq;
+    }
     const userId = (req as AuthRequest).user?.id;
 
-    const result = await getNodesAndPageByNodeId(nodeId, userId, since);
+    const result = await getNodesAndPageByNodeId(nodeId, userId, since, afterSeq);
     res.json(result);
   } catch (err: unknown) {
     const status = (err as { status?: number })?.status || 500;

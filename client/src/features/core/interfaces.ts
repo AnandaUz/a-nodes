@@ -11,6 +11,7 @@ export interface DeskSnapshot {
   breadcrumbs?: BreadcrumbItem[] | undefined;
   removedIds?: string[] | undefined;
   serverTime?: string | undefined;
+  deskSeq?: number | undefined;
 }
 export interface Command {
   execute: () => void;

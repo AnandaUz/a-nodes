@@ -21,8 +21,8 @@
   - [serverPersistence.ts](file:///a:/a-node_2.0/client/src/features/core/serverPersistence.ts) — Дебаунс-сохранение, `applyDelta`, обработка ошибок и keepalive.
   - [PersistenceQueue.ts](file:///a:/a-node_2.0/client/src/features/core/persistence/PersistenceQueue.ts) — Очередь исходящих мутаций, батчинг частичных патчей (`toDBPatch`), мёрж `lastSyncedSnapshot` и повторные попытки с backoff.
   - [PersistenceSaver.ts](file:///a:/a-node_2.0/client/src/features/core/persistence/PersistenceSaver.ts) — Дебаунс-сохранение батчей, генерация и переиспользование `X-Mutation-Id` при ретраях.
-  - [PersistenceHydrator.ts](file:///a:/a-node_2.0/client/src/features/core/persistence/PersistenceHydrator.ts) — Гидратация графа узлов из кэша IndexedDB и сервера.
-  - [PersistenceDeltaSync.ts](file:///a:/a-node_2.0/client/src/features/core/persistence/PersistenceDeltaSync.ts) — Точечная синхронизация дельт и слияние изменений.
+  - [PersistenceHydrator.ts](file:///a:/a-node_2.0/client/src/features/core/persistence/PersistenceHydrator.ts) — Гидратация графа узлов из кэша IndexedDB и сверка с сервером по `deskSeq`.
+  - [PersistenceDeltaSync.ts](file:///a:/a-node_2.0/client/src/features/core/persistence/PersistenceDeltaSync.ts) — Точечная синхронизация дельт по курсору `lastDeskSeq` (fallback `since`) и слияние изменений.
   - [syncStatus.ts](file:///a:/a-node_2.0/client/src/features/core/syncStatus.ts) — Менеджер состояний синхронизации.
   - [tabSyncChannel.ts](file:///a:/a-node_2.0/client/src/services/storage/tabSyncChannel.ts) — Межвкладочный обмен событиями мутаций.
   - [deskSnapshotStore.ts](file:///a:/a-node_2.0/client/src/services/storage/deskSnapshotStore.ts) — IndexedDB-снапшоты с `withStorageLock`.
@@ -30,7 +30,7 @@
 - **Server**:
   - [node.service.ts](file:///a:/a-node_2.0/server/src/services/node.service.ts) — Полевой merge при конфликте версий `baseV < v`, защита от воскрешения `inTrash`.
   - [nodeMutation.helper.ts](file:///a:/a-node_2.0/server/src/services/nodeMutation.helper.ts) — Атомарное выделение `lID` через `maxLID` (страница/пользователь) без полного скана доски, `DeskChange` и `cascadeTouchAffectedPages`.
-  - [nodeRead.service.ts](file:///a:/a-node_2.0/server/src/services/nodeRead.service.ts) — Окно перекрытия дельты `since - 1000ms`.
+  - [nodeRead.service.ts](file:///a:/a-node_2.0/server/src/services/nodeRead.service.ts) — Курсорная дельта-синхронизация `?afterSeq` по индексу `{ pI: 1, seq: 1 }` и fallback `since - 1000ms`.
   - [sse.service.ts](file:///a:/a-node_2.0/server/src/services/sse.service.ts) — Шина `RealtimeBus` и stateless HMAC-тикеты.
 
 ### Lifecycle

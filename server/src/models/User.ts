@@ -15,6 +15,7 @@ export interface IUserDocument extends IUser, Document {
   refreshSessions?: IRefreshSession[];
   tokensRevokedBefore?: Date;
   maxLID?: number;
+  deskSeq?: number;
 }
 
 const userSchema = new Schema<IUserDocument>({
@@ -87,6 +88,9 @@ const userSchema = new Schema<IUserDocument>({
     },
   },
   maxLID: {
+    type: Number,
+  },
+  deskSeq: {
     type: Number,
   },
 });

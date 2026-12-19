@@ -14,7 +14,7 @@ Backend-слой на Express 5 + Mongoose: авторизация, многоп
   - [node.service.ts](file:///a:/a-node_2.0/server/src/services/node.service.ts) — Фасад и запись (`bulkSaveNodes` с частичными патчами `dirtyFields`, удаление, миграция `UI`) + реэкспорт подсервисов.
   - [nodeMutation.helper.ts](file:///a:/a-node_2.0/server/src/services/nodeMutation.helper.ts) — Единое ядро мутаций: ленивая аллокация `lID` с метаданными `maxLID`, ремаппинг ссылок (`L`, `f`, `A`, `K`, `P`), инкремент `v`/`lU`, пакетная запись/очистка `DeskChange` и каскадная инвалидация `out`-кэша.
   - [nodeAccess.service.ts](file:///a:/a-node_2.0/server/src/services/nodeAccess.service.ts) — Проверка прав и владения страницами (`canUserAccessPage`, `getUserPageIds`).
-  - [nodeRead.service.ts](file:///a:/a-node_2.0/server/src/services/nodeRead.service.ts) — Загрузка доски, дельта-синхронизация, кросс-досковые клоны и хлебные крошки.
+  - [nodeRead.service.ts](file:///a:/a-node_2.0/server/src/services/nodeRead.service.ts) — Загрузка доски, курсорная дельта-синхронизация `?afterSeq`, кросс-досковые клоны и хлебные крошки.
   - [nodeOutProjection.service.ts](file:///a:/a-node_2.0/server/src/services/nodeOutProjection.service.ts) — Динамическая проекция OUT-фреймов (`buildPagesOutProjections`, `invalidatePageOutCache`, `touchPagesForOutDelta`).
   - [nodeQuickAdd.service.ts](file:///a:/a-node_2.0/server/src/services/nodeQuickAdd.service.ts) — Быстрое добавление заметок (`findQuickTargets`, `createQuickNode`).
   - [node.controller.ts](file:///a:/a-node_2.0/server/src/controllers/node.controller.ts) — REST-обработчики `/nodes/*` и идемпотентный кэш/in-flight дедупликация `X-Mutation-Id` с изоляцией по `userId`.

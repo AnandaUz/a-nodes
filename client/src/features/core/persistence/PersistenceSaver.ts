@@ -89,6 +89,14 @@ export class PersistenceSaver {
               deltaSync.lastServerTime = returnedServerTime;
             }
           }
+          const returnedSeq =
+            !Array.isArray(saveRes) && saveRes?.deskSeqByDesk?.[deskId];
+          if (
+            typeof returnedSeq === "number" &&
+            (deltaSync.lastDeskSeq === null || returnedSeq > deltaSync.lastDeskSeq)
+          ) {
+            deltaSync.lastDeskSeq = returnedSeq;
+          }
           queue.resetRetry();
           deltaSync.lastSyncAt = Date.now();
           hasChanges = true;
@@ -253,6 +261,16 @@ export class PersistenceSaver {
             delRes && typeof delRes === "object" ? delRes.serverTime : undefined;
           if (delServerTime) {
             deltaSync.lastServerTime = delServerTime;
+          }
+          const delSeq =
+            delRes && typeof delRes === "object"
+              ? delRes.deskSeqByDesk?.[deskId]
+              : undefined;
+          if (
+            typeof delSeq === "number" &&
+            (deltaSync.lastDeskSeq === null || delSeq > deltaSync.lastDeskSeq)
+          ) {
+            deltaSync.lastDeskSeq = delSeq;
           }
           const delAffectedDesks =
             (delRes && typeof delRes === "object" && delRes.affectedPageIds) || [

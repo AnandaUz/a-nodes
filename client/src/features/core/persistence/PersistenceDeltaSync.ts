@@ -5,6 +5,7 @@ import type { LNode } from "@/features/nodes/LNode/LNode";
 
 export class PersistenceDeltaSync {
   lastServerTime: string | null = null;
+  lastDeskSeq: number | null = null;
   serverClockOffsetMs: number | null = null;
   isFetchingDelta = false;
   hasPendingDelta = false;
@@ -58,17 +59,30 @@ export class PersistenceDeltaSync {
       do {
         this.hasPendingDelta = false;
         this.lastDeltaFetchTime = Date.now();
-        const since = this.lastServerTime ?? undefined;
-        const response = await api.loadNodes(deskId, since, signal);
+        const response =
+          typeof this.lastDeskSeq === "number"
+            ? await api.loadNodes(deskId, undefined, signal, this.lastDeskSeq)
+            : await api.loadNodes(
+                deskId,
+                this.lastServerTime ?? undefined,
+                signal,
+              );
         if (isUnmounted()) return;
         if (response) {
           this.lastSyncAt = Date.now();
+          if (typeof response.deskSeq === "number") {
+            this.lastDeskSeq = response.deskSeq;
+          }
           if (response.serverTime) {
             this.lastServerTime = response.serverTime;
             this.updateServerClockOffset(response.serverTime);
           } else if (targetServerTime) {
             this.lastServerTime = targetServerTime;
             this.updateServerClockOffset(targetServerTime);
+          }
+
+          if (response.unchanged) {
+            continue;
           }
 
           const deltaNodes = (response.nodes || []).filter(

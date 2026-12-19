@@ -113,6 +113,13 @@ export class ServerPersistence {
     this.deltaSync.lastServerTime = v;
   }
 
+  get lastDeskSeq(): number | null {
+    return this.deltaSync.lastDeskSeq;
+  }
+  set lastDeskSeq(v: number | null) {
+    this.deltaSync.lastDeskSeq = v;
+  }
+
   get serverClockOffsetMs(): number | null {
     return this.deltaSync.serverClockOffsetMs;
   }
@@ -246,18 +253,26 @@ export class ServerPersistence {
   }
 
   async init(): Promise<void> {
-    const { hasCache, cachedSnapshot, lastBreadcrumbs, lastServerTime } =
-      await this.hydrator.initHydration(
-        this.opts.deskId,
-        this.queue.restoredDirtyNodes,
-        this.queue.pendingDeleteIds,
-      );
+    const {
+      hasCache,
+      cachedSnapshot,
+      lastBreadcrumbs,
+      lastServerTime,
+      lastDeskSeq,
+    } = await this.hydrator.initHydration(
+      this.opts.deskId,
+      this.queue.restoredDirtyNodes,
+      this.queue.pendingDeleteIds,
+    );
 
     if (this.isUnmounted || core.serverPersistence !== this) return;
     if (lastBreadcrumbs) this.lastBreadcrumbs = lastBreadcrumbs;
     if (lastServerTime) {
       this.deltaSync.lastServerTime = lastServerTime;
       this.deltaSync.updateServerClockOffset(lastServerTime);
+    }
+    if (typeof lastDeskSeq === "number") {
+      this.deltaSync.lastDeskSeq = lastDeskSeq;
     }
 
     if (this.queue.hasQueuedMutations()) {
@@ -286,6 +301,9 @@ export class ServerPersistence {
             this.deltaSync.lastServerTime = res.lastServerTime;
             this.deltaSync.updateServerClockOffset(res.lastServerTime);
           }
+          if (typeof res.lastDeskSeq === "number") {
+            this.deltaSync.lastDeskSeq = res.lastDeskSeq;
+          }
           if (res.lastBreadcrumbs) this.lastBreadcrumbs = res.lastBreadcrumbs;
           if (res.lastSyncAt) this.deltaSync.lastSyncAt = res.lastSyncAt;
           if (res.serverClockOffsetMs !== null && res.serverClockOffsetMs !== undefined) {
@@ -312,6 +330,7 @@ export class ServerPersistence {
       const res = await this.hydrator.runBackgroundLoad({
         deskId: this.opts.deskId,
         cachedSnapshot,
+        cachedDeskSeq: this.deltaSync.lastDeskSeq,
         backgroundAbortController: this.backgroundAbortController,
         restoredDirtyNodes: this.queue.restoredDirtyNodes,
         serverClockOffsetMs: this.deltaSync.serverClockOffsetMs,
@@ -326,6 +345,9 @@ export class ServerPersistence {
       if (res.lastServerTime) {
         this.deltaSync.lastServerTime = res.lastServerTime;
         this.deltaSync.updateServerClockOffset(res.lastServerTime);
+      }
+      if (typeof res.lastDeskSeq === "number") {
+        this.deltaSync.lastDeskSeq = res.lastDeskSeq;
       }
       if (res.lastBreadcrumbs) this.lastBreadcrumbs = res.lastBreadcrumbs;
       if (res.lastSyncAt) this.deltaSync.lastSyncAt = res.lastSyncAt;
@@ -551,6 +573,9 @@ export class ServerPersistence {
           ...(breadcrumbs.length > 0 ? { breadcrumbs } : {}),
           ...(this.deltaSync.lastServerTime
             ? { serverTime: this.deltaSync.lastServerTime }
+            : {}),
+          ...(typeof this.deltaSync.lastDeskSeq === "number"
+            ? { deskSeq: this.deltaSync.lastDeskSeq }
             : {}),
         });
       } catch {}

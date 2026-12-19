@@ -13,6 +13,7 @@ import {
 import { cascadeTouchAffectedPages } from "./node.service";
 import {
   loadDeskUsedLIDs,
+  allocateDeskSeq,
   allocateNextFreeLID,
   persistDeskMaxLID,
   remapNodeReferencesInFields,
@@ -293,11 +294,12 @@ export async function restoreTrashNode(id: string, userId: string) {
 
   const idsToRestore = docsToRestore.map((d) => d._id);
   const now = new Date();
+  const deskSeq = await allocateDeskSeq(deskId, userId);
 
   if (remapLIDs.size === 0 && patchedSByDocId.size === 0) {
     await Node.updateMany(
       { _id: { $in: idsToRestore } },
-      buildVersionedUpdate({}, { inTrash: "" }, now),
+      buildVersionedUpdate({}, { inTrash: "" }, now, { seq: deskSeq }),
     );
   } else {
     const bulkOps = docsToRestore.map((doc) => {
@@ -319,7 +321,7 @@ export async function restoreTrashNode(id: string, userId: string) {
       return {
         updateOne: {
           filter: { _id: doc._id },
-          update: buildVersionedUpdate(setFields, { inTrash: "" }, now),
+          update: buildVersionedUpdate(setFields, { inTrash: "" }, now, { seq: deskSeq }),
         },
       };
     });

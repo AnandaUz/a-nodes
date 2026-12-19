@@ -14,6 +14,7 @@ import {
 } from "./nodeAccess.service";
 import {
   allocateDeskFreeLID,
+  allocateDeskSeq,
   allocateNextFreeLID,
   buildDeskActiveFilter,
   buildVersionedUpdate,
@@ -181,11 +182,12 @@ export async function createQuickNode(input: QuickAddNodeInput) {
       let pLID = extractLIDFromS(parentNode.s);
       if (!pLID) {
         pLID = await allocateDeskFreeLID(targetPageId, resolvedUserId);
+        const parentSeq = await allocateDeskSeq(targetPageId, resolvedUserId);
         const nowParent = new Date();
         const updatedParentS = patchLIDInS(parentNode.s, pLID);
         await Node.updateOne(
           { _id: parentNode._id },
-          buildVersionedUpdate({ s: updatedParentS }, {}, nowParent),
+          buildVersionedUpdate({ s: updatedParentS }, {}, nowParent, { seq: parentSeq }),
         );
       }
       targetParentLID = pLID;
@@ -277,6 +279,10 @@ export async function createQuickNode(input: QuickAddNodeInput) {
 
   const newL = packL(targetTab, finalIndex, targetParentLID);
   const now = new Date();
+  const deskSeq = await allocateDeskSeq(
+    isRoot ? "root" : targetPageId,
+    resolvedUserId,
+  );
 
   const nodeData: Record<string, unknown> = {
     t: cleanText,
@@ -286,6 +292,7 @@ export async function createQuickNode(input: QuickAddNodeInput) {
     s: finalS,
     v: 1,
     lU: now,
+    ...(deskSeq > 0 ? { seq: deskSeq } : {}),
   };
 
   if (targetParentLID === undefined) {

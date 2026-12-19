@@ -48,11 +48,13 @@ export class PersistenceHydrator {
     cachedSnapshot: DeskSnapshot | null;
     lastBreadcrumbs: BreadcrumbItem[] | null;
     lastServerTime: string | null;
+    lastDeskSeq: number | null;
   }> {
     let hasCache = false;
     let cachedSnapshot: DeskSnapshot | null = null;
     let lastBreadcrumbs: BreadcrumbItem[] | null = null;
     let lastServerTime: string | null = null;
+    let lastDeskSeq: number | null = null;
 
     try {
       const [cached, idbPending] = await Promise.all([
@@ -119,11 +121,15 @@ export class PersistenceHydrator {
         if (cached?.serverTime) {
           lastServerTime = cached.serverTime;
         }
+        if (typeof cached?.deskSeq === "number") {
+          lastDeskSeq = cached.deskSeq;
+        }
         const effectiveCached: DeskSnapshot = {
           nodes: mergedNodes,
           pageNode: cached?.pageNode ?? null,
           ...(cached?.breadcrumbs ? { breadcrumbs: cached.breadcrumbs } : {}),
           ...(cached?.serverTime ? { serverTime: cached.serverTime } : {}),
+          ...(lastDeskSeq !== null ? { deskSeq: lastDeskSeq } : {}),
         };
         hasCache = true;
         cachedSnapshot = effectiveCached;
@@ -141,12 +147,13 @@ export class PersistenceHydrator {
       console.warn("[ServerPersistence] Ошибка чтения кэша:", e);
     }
 
-    return { hasCache, cachedSnapshot, lastBreadcrumbs, lastServerTime };
+    return { hasCache, cachedSnapshot, lastBreadcrumbs, lastServerTime, lastDeskSeq };
   }
 
   async loadFreshSnapshot(options: {
     deskId: string;
     cachedSnapshot?: DeskSnapshot | null;
+    cachedDeskSeq?: number | null | undefined;
     signal?: AbortSignal;
     restoredDirtyNodes: Map<string, INodeDB>;
     serverClockOffsetMs: number | null;
@@ -158,6 +165,7 @@ export class PersistenceHydrator {
     onPersistPendingMutations?: () => void;
   }): Promise<{
     lastServerTime: string | null;
+    lastDeskSeq: number | null;
     lastBreadcrumbs: BreadcrumbItem[] | null;
     lastSyncAt: number | null;
     serverClockOffsetMs: number | null;
@@ -165,6 +173,7 @@ export class PersistenceHydrator {
     const {
       deskId,
       cachedSnapshot,
+      cachedDeskSeq,
       signal,
       restoredDirtyNodes,
       serverClockOffsetMs,
@@ -177,14 +186,25 @@ export class PersistenceHydrator {
     } = options;
 
     let lastServerTime: string | null = null;
+    let lastDeskSeq: number | null =
+      typeof cachedDeskSeq === "number" ? cachedDeskSeq : null;
     let lastBreadcrumbs: BreadcrumbItem[] | null = null;
     let lastSyncAt: number | null = null;
     let currentClockOffsetMs = serverClockOffsetMs;
 
-    const response = await api.loadNodes(deskId, undefined, signal);
+    const useCursorCheck =
+      Boolean(cachedSnapshot) &&
+      typeof cachedDeskSeq === "number" &&
+      Number.isInteger(cachedDeskSeq) &&
+      cachedDeskSeq >= 0;
+
+    const response = useCursorCheck
+      ? await api.loadNodes(deskId, undefined, signal, cachedDeskSeq as number)
+      : await api.loadNodes(deskId, undefined, signal);
     if (isUnmounted())
       return {
         lastServerTime,
+        lastDeskSeq,
         lastBreadcrumbs,
         lastSyncAt,
         serverClockOffsetMs: currentClockOffsetMs,
@@ -199,6 +219,20 @@ export class PersistenceHydrator {
           currentClockOffsetMs = serverMs - Date.now();
         }
       }
+      if (typeof response.deskSeq === "number") {
+        lastDeskSeq = response.deskSeq;
+      }
+
+      if (useCursorCheck && response.unchanged) {
+        return {
+          lastServerTime,
+          lastDeskSeq,
+          lastBreadcrumbs: cachedSnapshot?.breadcrumbs ?? null,
+          lastSyncAt,
+          serverClockOffsetMs: currentClockOffsetMs,
+        };
+      }
+
       if (Array.isArray(response.nodes)) {
         let removedStale = false;
         for (const sNode of response.nodes) {
@@ -216,6 +250,40 @@ export class PersistenceHydrator {
           onPersistPendingMutations?.();
         }
       }
+
+      if (useCursorCheck && response.breadcrumbs === undefined) {
+        const deltaNodes = (response.nodes || []).filter(
+          (n: { _id?: string }) => !isPendingOrInFlightDelete(n._id),
+        );
+        const removedIds = Array.isArray(response.removedIds)
+          ? (response.removedIds as string[])
+          : [];
+        if (
+          core.nodeManager &&
+          (deltaNodes.length > 0 || response.pageNode || removedIds.length > 0)
+        ) {
+          const { nodes: protectedNodes, ids: protectedIds } =
+            getProtectedDirtySet();
+          core.nodeManager.applyDeltaSnapshot(
+            {
+              nodes: deltaNodes,
+              pageNode: response.pageNode || null,
+              ...(removedIds.length > 0 ? { removedIds } : {}),
+            },
+            protectedNodes,
+            protectedIds,
+          );
+          onCacheCurrentNodes();
+        }
+        return {
+          lastServerTime,
+          lastDeskSeq,
+          lastBreadcrumbs: cachedSnapshot?.breadcrumbs ?? null,
+          lastSyncAt,
+          serverClockOffsetMs: currentClockOffsetMs,
+        };
+      }
+
       const nodes = (response.nodes || []).filter(
         (n: { _id?: string }) => !isPendingOrInFlightDelete(n._id),
       );
@@ -224,6 +292,7 @@ export class PersistenceHydrator {
         pageNode: response.pageNode || null,
         breadcrumbs: response.breadcrumbs || [],
         ...(lastServerTime ? { serverTime: lastServerTime } : {}),
+        ...(lastDeskSeq !== null ? { deskSeq: lastDeskSeq } : {}),
       };
       if (response.breadcrumbs) {
         lastBreadcrumbs = response.breadcrumbs;
@@ -236,6 +305,7 @@ export class PersistenceHydrator {
       if (cachedSnapshot && areSnapshotsEqual(cachedSnapshot, freshSnapshot)) {
         return {
           lastServerTime,
+          lastDeskSeq,
           lastBreadcrumbs,
           lastSyncAt,
           serverClockOffsetMs: currentClockOffsetMs,
@@ -244,6 +314,7 @@ export class PersistenceHydrator {
       if (isUnmounted())
         return {
           lastServerTime,
+          lastDeskSeq,
           lastBreadcrumbs,
           lastSyncAt,
           serverClockOffsetMs: currentClockOffsetMs,
@@ -265,6 +336,7 @@ export class PersistenceHydrator {
 
     return {
       lastServerTime,
+      lastDeskSeq,
       lastBreadcrumbs,
       lastSyncAt,
       serverClockOffsetMs: currentClockOffsetMs,
@@ -274,6 +346,7 @@ export class PersistenceHydrator {
   async runBackgroundLoad(options: {
     deskId: string;
     cachedSnapshot: DeskSnapshot | null;
+    cachedDeskSeq?: number | null | undefined;
     backgroundAbortController: AbortController;
     restoredDirtyNodes: Map<string, INodeDB>;
     serverClockOffsetMs: number | null;
@@ -286,6 +359,7 @@ export class PersistenceHydrator {
     onStatusChange: () => void;
   }): Promise<{
     lastServerTime: string | null;
+    lastDeskSeq: number | null;
     lastBreadcrumbs: BreadcrumbItem[] | null;
     lastSyncAt: number | null;
     serverClockOffsetMs: number | null;

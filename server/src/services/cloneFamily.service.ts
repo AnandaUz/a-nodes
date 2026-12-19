@@ -16,6 +16,7 @@ import {
 } from "./nodeAccess.service";
 import {
   allocateDeskFreeLID,
+  allocateDeskSeqs,
   buildVersionedUpdate,
   recordDeskChanges,
   clearDeskDeleteChanges,
@@ -162,6 +163,31 @@ function buildBulkUpdateFromSnapshot(
       update: buildVersionedUpdate(setObj, unsetObj, now),
     },
   };
+}
+
+async function applyDeskSeqsToBulkOps(
+  bulkOps: Array<{
+    updateOne: {
+      filter: { _id: mongoose.Types.ObjectId };
+      update: Record<string, unknown>;
+    };
+  }>,
+  deskByDocId: Map<string, string>,
+  deskIds: Iterable<string>,
+  userId?: string,
+): Promise<Map<string, number>> {
+  const seqByDesk = await allocateDeskSeqs(deskIds, userId);
+  if (seqByDesk.size === 0) return seqByDesk;
+  for (const op of bulkOps) {
+    const idStr = String(op.updateOne.filter._id);
+    const desk = deskByDocId.get(idStr) ?? "root";
+    const seq = seqByDesk.get(desk);
+    const setObj = op.updateOne.update.$set as Record<string, unknown> | undefined;
+    if (typeof seq === "number" && seq > 0 && setObj) {
+      setObj.seq = seq;
+    }
+  }
+  return seqByDesk;
 }
 
 function selectWinningClone(
@@ -329,6 +355,11 @@ export async function promoteSurvivingClonesForPurgedOriginals(
   }
 
   if (bulkOps.length > 0) {
+    const deskById = new Map<string, string>();
+    for (const cl of rawClones) {
+      deskById.set(String(cl._id), getDeskKey(cl.pI));
+    }
+    await applyDeskSeqsToBulkOps(bulkOps, deskById, affectedDeskSet);
     await Node.bulkWrite(bulkOps);
   }
 
@@ -597,7 +628,14 @@ export async function deleteNodesWithFamilyLogic(
     }
   }
 
+  let seqByDesk = new Map<string, number>();
   if (bulkOps.length > 0) {
+    seqByDesk = await applyDeskSeqsToBulkOps(
+      bulkOps,
+      docDeskById,
+      initialDeskIds,
+      userId,
+    );
     await Node.bulkWrite(bulkOps);
   }
 
@@ -615,6 +653,7 @@ export async function deleteNodesWithFamilyLogic(
       })),
       userId,
       now,
+      seqByDesk,
     );
   }
 
@@ -689,7 +728,18 @@ export async function applyFamilySnapshots(
     }
   }
 
+  let seqByDesk = new Map<string, number>();
   if (bulkOps.length > 0) {
+    const deskById = new Map<string, string>();
+    for (const doc of existingDocs) {
+      deskById.set(String(doc._id), getDeskKey(doc.pI));
+    }
+    seqByDesk = await applyDeskSeqsToBulkOps(
+      bulkOps,
+      deskById,
+      initialDeskIds,
+      userId,
+    );
     await Node.bulkWrite(bulkOps);
   }
 
@@ -698,6 +748,10 @@ export async function applyFamilySnapshots(
   }
 
   if (deletedEntries.length > 0) {
+    const seqByScopedDesk = new Map<string, number>();
+    for (const [dKey, dSeq] of seqByDesk.entries()) {
+      seqByScopedDesk.set(dKey === "root" ? `root:${userId}` : dKey, dSeq);
+    }
     await recordDeskChanges(
       deletedEntries.map((entry) => ({
         deskId: entry.deskId,
@@ -706,6 +760,7 @@ export async function applyFamilySnapshots(
       })),
       undefined,
       now,
+      seqByScopedDesk,
     );
   }
 
@@ -847,6 +902,11 @@ export async function syncCloneFamilyRepeatMode(
   }
 
   if (bulkOps.length > 0) {
+    const deskById = new Map<string, string>();
+    for (const m of memberMap.values()) {
+      deskById.set(String(m._id), getDeskKey(m.pI));
+    }
+    await applyDeskSeqsToBulkOps(bulkOps, deskById, initialDeskIds, userId);
     await Node.bulkWrite(bulkOps);
   }
 
